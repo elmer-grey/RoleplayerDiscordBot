@@ -37,7 +37,7 @@ public static class VampireWeaponsCatalog
     {
         /// <summary>
         /// Актуальная версия схемы. Источник истины — embedded JSON.
-        /// При значении на диске меньше, чем в embedded — VampireStartService Шаг 0
+        /// При значении на диске меньше, чем в embedded — VampireStartService Шаг 2
         /// пересеет файл целиком.
         /// </summary>
         [JsonPropertyName("schema_version")] public int SchemaVersion { get; set; }
@@ -77,7 +77,7 @@ public static class VampireWeaponsCatalog
 
     /// <summary>
     /// Сравнить версию на диске с embedded и при необходимости пересеять.
-    /// Вызывается из <c>VampireStartService</c> Шаг 0.
+    /// Вызывается из <c>VampireStartService</c> Шаг 2.
     /// </summary>
     public static CatalogUpdater.UpgradeResult UpgradeIfStale()
         => CatalogUpdater.UpgradeIfStaleAsync(FilePath, ResourceName);

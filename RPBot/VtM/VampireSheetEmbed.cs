@@ -83,12 +83,16 @@ public static class VampireSheetEmbed
                 Value = string.Join("\n", headerLines),
                 IsInline = false,
             });
+            // Разделитель: видимая пустая строка между «Идентификация» и
+            // первой секцией характеристик.
+            AddSectionBreak(eb);
         }
 
         // Характеристики — full-width заголовок секции, затем три inline-колонки
-        // (Физ / Соц / Мент). Без full-width заголовка Discord ставит имя
-        // первой колонки в одну строку с двумя ZWSP, и визуально оно
-        // «слипается» с содержимым. Схема одинакова для всех секций листа.
+        // (Физ / Соц / Мент). Заголовки групп живут внутри Value колонок
+        // («**Физические:**»). Между заголовком секции и колонками —
+        // впритык (минимум 1 ZWSP, иначе ArgumentException). Между
+        // секциями — отдельный разделитель (AddSectionBreak).
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Характеристики**",
@@ -113,9 +117,13 @@ public static class VampireSheetEmbed
             Value = BuildCharacteristicColumn(character, VampireParameterCatalog.Mental, "Ментальные"),
             IsInline = true,
         });
+        // Разделитель: видимая пустая строка между «Характеристики» и
+        // «Способности».
+        AddSectionBreak(eb);
 
         // Способности — full-width заголовок, затем три inline-колонки
         // (Таланты / Навыки / Знания) со специализациями при value ≥ 4.
+        // Заголовки групп выводятся внутри Value колонок («**Таланты:**»).
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Способности**",
@@ -140,9 +148,12 @@ public static class VampireSheetEmbed
             Value = BuildAbilityColumn(character, VampireParameterCatalog.Knowledges),
             IsInline = true,
         });
+        // Разделитель между «Способности» и «Преимущества».
+        AddSectionBreak(eb);
 
         // Преимущества — full-width заголовок, затем три inline-колонки
-        // (Дисциплины / Факты биографии / Добродетели).
+        // (Дисциплины / Факты биографии / Добродетели). Заголовки групп —
+        // внутри Value колонок.
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Преимущества**",
@@ -167,6 +178,8 @@ public static class VampireSheetEmbed
             Value = BuildVirtuesColumn(character),
             IsInline = true,
         });
+        // Разделитель между «Преимущества» и «Дополнительно».
+        AddSectionBreak(eb);
 
         // Нижний ряд: четыре inline-колонки. Объединяем их общим full-width
         // заголовком «Дополнительно», чтобы шапки колонок не «слипались»
@@ -197,10 +210,31 @@ public static class VampireSheetEmbed
         });
                 eb.AddField(new EmbedFieldBuilder
                 {
-                    Name = "**Здоровье и опыт**",
-                    Value = BuildHealthExperienceBlock(character),
+                    Name = "**Здоровье**",
+                    Value = character.Health != null
+                        ? BuildHealthTableV20(character.Health)
+                        : BuildHealthTableV20(new HealthState(VampireFinishingResolver.HealthTrackSize)),
                     IsInline = true,
                 });
+
+        // Изъян (он же слабость) — отдельный full-width блок под здоровьем.
+        if (!string.IsNullOrWhiteSpace(character.Weakness))
+        {
+            eb.AddField(new EmbedFieldBuilder
+            {
+                Name = "**Изъян**",
+                Value = character.Weakness,
+                IsInline = false,
+            });
+        }
+
+        // Опыт — отдельный full-width блок под изъяном.
+        eb.AddField(new EmbedFieldBuilder
+        {
+            Name = "**Опыт**",
+            Value = $"{character.ExperienceCurrent} / {character.ExperienceTotal}",
+            IsInline = false,
+        });
 
         eb.Footer = new EmbedFooterBuilder
         {
@@ -211,6 +245,23 @@ public static class VampireSheetEmbed
     }
 
     // ─── Блоки ────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Добавить между секциями листа «разделитель» — ZWSP в Name и Value.
+    /// Discord рендерит это как одну пустую строку (визуальный enter
+    /// между блоками). Value не должен быть полностью пустым/whitespace —
+    /// иначе Discord.Net бросает ArgumentException. Один ZWSP — минимум,
+    /// который проходит валидацию и при этом невидим в Discord.
+    /// </summary>
+    private static void AddSectionBreak(EmbedBuilder eb)
+    {
+        eb.AddField(new EmbedFieldBuilder
+        {
+            Name = "\u200B",
+            Value = "\u200B",
+            IsInline = false,
+        });
+    }
 
     private static List<string> BuildHeaderLines(VampireCharacter c)
     {
@@ -476,56 +527,10 @@ public static class VampireSheetEmbed
         (c.ActiveAtavismEntries != null && c.ActiveAtavismEntries.Count > 0)
         || (c.ActiveAtavisms != null && c.ActiveAtavisms.Count > 0);
 
-    /// <summary>Колонка «Здоровье и опыт»: V20 стр. 92 шкала + штраф по таблице + Изъян + Опыт.</summary>
-    public static string BuildHealthExperienceBlock(VampireCharacter c)
-    {
-        var sb = new StringBuilder();
-        if (c.Health != null)
-        {
-            sb.AppendLine(BuildHealthTableV20(c.Health));
-        }
-        else
-        {
-            // Фоллбэк для устаревших чарников (Health == null после десериализации).
-            // Миграция в VampireStorage.EnsureHealthOnLoad проинициализирует Health
-            // при следующей загрузке, но на случай холодного кеша всё равно
-            // показываем полноценную пустую шкалу из 7 ячеек — без страшной
-            // надписи «не инициализировано», которая создаёт впечатление, что
-            // модуль сломан.
-            var fallback = new HealthState(VampireFinishingResolver.HealthTrackSize);
-            sb.AppendLine(BuildHealthTableV20(fallback));
-        }
-        if (!string.IsNullOrWhiteSpace(c.Weakness))
-        {
-            sb.Append("**Изъян:** ").AppendLine(c.Weakness);
-        }
-        sb.Append("**Опыт:** ").Append(c.ExperienceCurrent).Append(" / ").Append(c.ExperienceTotal);
-        return sb.ToString();
-    }
-
-    /// <summary>Шкала здоровья в формате V20 стр. 92: рендер шкалы + штраф по таблице.</summary>
+    /// <summary>Колонка «Здоровье»: V20 стр. 92 в виде таблицы 3×7 (статус, штраф, ячейка). Изъян и Опыт вынесены в отдельные блоки ниже.</summary>
     public static string BuildHealthTableV20(HealthState h)
     {
-        var sb = new StringBuilder();
-        sb.Append("**Здоровье:** ").AppendLine(h.Render());
-        int? penalty = h.TablePenalty;
-        if (penalty.HasValue)
-        {
-            int p = penalty.Value;
-            if (p < 0)
-                sb.Append("**Штраф:** -").Append(-p);
-            else
-                sb.Append("**Штраф:** 0");
-        }
-                else
-                {
-                    sb.Append("**Штраф:** —");
-                }
-        if (h.IsIncapacitated) sb.Append("  ·  *Небоеспособен*");
-        if (h.IsTorpor) sb.Append("  ·  *Торпор*");
-        if (h.IsDestroyed) sb.Append("  ·  *Уничтожен*");
-        if (h.IsDead) sb.Append("  ·  *Финальная смерть*");
-        return sb.ToString();
+        return VampireHealthEmbed.BuildHealthTableRows(h);
     }
     // ─── Утилиты ──────────────────────────────────────────────────────────
 

@@ -11,28 +11,25 @@ namespace RPBot.VtM;
 /// Пошаговая инициализация VtM-модуля на сервере. Вызывается из
 /// <c>/vampire_start</c>:
 /// <list type="number">
-///   <item><b>Шаг 0.</b> Апгрейд JSON-справочников из embedded-ресурсов
-///         (по полю <c>schema_version</c>): расстройства, клановые изъяны,
-///         оружие. Если на диске файл старее embedded — пересеивается
-///         целиком. Выполняется всегда, до всех остальных проверок —
-///         гарантирует, что данные в памяти после первой загрузки будут
-///         актуальны.</item>
-///   <item>Проверка <see cref="ServerConfig.VtMRollChannelID"/>.
-///         Если 0 — стоп, инструкция, как задать.</item>
-///   <item>Копирование шаблона <c>weapons.json</c> из embedded-ресурса.</item>
-///   <item>Отправка тестового персонажа в DM тому, кто вызвал команду.</item>
-///   <item>Тестовый бросок в VtMRollChannel.</item>
+///   <item><b>Шаг 1.</b> Проверка <see cref="ServerConfig.VtMRollChannelID"/>.
+///         Если 0 — стоп, инструкция, как задать канал.</item>
+///   <item><b>Шаг 2.</b> Работа с JSON-справочниками: копирование
+///         шаблона <c>weapons.json</c> при первом запуске + апгрейд
+///         всех каталогов из embedded-ресурсов (по полю
+///         <c>schema_version</c>): расстройства, клановые изъяны, оружие.
+///         Если на диске файл старее embedded — пересеивается целиком.
+///         Не требует Discord API — только диск.</item>
+///   <item><b>Шаг 3.</b> Отправка тестового персонажа в DM тому, кто вызвал команду.</item>
+///   <item><b>Шаг 4.</b> Тестовый бросок в VtMRollChannel.</item>
 /// </list>
 /// </summary>
 public static class VampireStartService
 {
     public sealed class StartResult
     {
-        /// <summary>Список событий по каталогам для шага 0 (диагностика).</summary>
+        /// <summary>Список событий по каталогам для шага 2 (диагностика).</summary>
         public System.Collections.Generic.List<(string Catalog, CatalogUpdater.UpgradeResult Result)> Upgrades { get; } = new();
         public bool StoppedAtVtMRollCheck { get; set; }
-        public bool WeaponsSeeded { get; set; }
-        public string? WeaponsPath { get; set; }
         public bool DmSent { get; set; }
         public bool TestRollPosted { get; set; }
         public string? ChannelName { get; set; }
@@ -42,40 +39,11 @@ public static class VampireStartService
         {
             var lines = new System.Collections.Generic.List<string>();
 
-            // Шаг 0 — отчёт об апгрейдах.
-            if (Upgrades.Count > 0)
-            {
-                lines.Add("**Шаг 0 — апгрейд JSON-справочников:**");
-                foreach (var (catalog, r) in Upgrades)
-                {
-                    var emoji = r switch
-                    {
-                        CatalogUpdater.UpgradeResult.Upgraded => "🔄",
-                        CatalogUpdater.UpgradeResult.Seeded => "📥",
-                        CatalogUpdater.UpgradeResult.UpToDate => "✅",
-                        CatalogUpdater.UpgradeResult.DowngradeRefused => "🛡️",
-                        CatalogUpdater.UpgradeResult.ResourceMissing => "⚠️",
-                        _ => "•",
-                    };
-                    var word = r switch
-                    {
-                        CatalogUpdater.UpgradeResult.Upgraded => "обновлён",
-                        CatalogUpdater.UpgradeResult.Seeded => "скопирован из шаблона",
-                        CatalogUpdater.UpgradeResult.UpToDate => "актуален",
-                        CatalogUpdater.UpgradeResult.DowngradeRefused => "на диске новее, оставлено",
-                        CatalogUpdater.UpgradeResult.ResourceMissing => "embedded-ресурс не найден",
-                        _ => r.ToString(),
-                    };
-                    lines.Add($"{emoji} `{catalog}` — {word}.");
-                }
-                lines.Add("");
-            }
-
             if (StoppedAtVtMRollCheck)
             {
-                lines.Add("❌ Инициализация остановлена на шаге 0.");
+                lines.Add("❌ Инициализация остановлена на шаге 1.");
                 lines.Add("");
-                lines.Add("**Шаг 0 — задать канал для VtM-бросков:**");
+                lines.Add("**Шаг 1 — задать канал для VtM-бросков:**");
                 lines.Add("1. Создайте канал, куда бот будет публиковать броски.");
                 lines.Add("2. В Discord ПКМ по каналу → «Копировать ID канала».");
                 linesAddHelp(lines);
@@ -87,18 +55,47 @@ public static class VampireStartService
                 lines.Add($"❌ Ошибка: {Error}");
                 return string.Join("\n", lines);
             }
-            lines.Add($"✅ Шаг 0 — VtMRollChannel задан: <#{VtMRollChannelIdSnapshot}>.");
-            if (WeaponsSeeded)
-                lines.Add($"✅ Шаг 2 — словарь оружия скопирован: `{WeaponsPath}`.");
+
+            // Шаг 1 — VtMRollChannel задан.
+            lines.Add($"✅ **Шаг 1** — VtMRollChannel задан: <#{VtMRollChannelIdSnapshot}>.");
+
+            // Шаг 2 — JSON-справочники: галочка + список файлов одним блоком,
+            // без отдельных эмодзи-маркеров (только `✅` на самом шаге).
+            // Каждая строка рассказывает, ЧТО ИМЕННО бот сделал с файлом
+            // (а не просто «актуален»): скопировал / обновил / проверил /
+            // оставил как есть.
+            lines.Add("✅ **Шаг 2** — JSON-справочники:");
+            if (Upgrades.Count > 0)
+            {
+                foreach (var (catalog, r) in Upgrades)
+                {
+                    var word = r switch
+                    {
+                        CatalogUpdater.UpgradeResult.Upgraded => "обновлён с предыдущей версии до текущей",
+                        CatalogUpdater.UpgradeResult.Seeded => "создан впервые из шаблона сборки",
+                        CatalogUpdater.UpgradeResult.UpToDate => "проверен, версия совпадает — без изменений",
+                        CatalogUpdater.UpgradeResult.DowngradeRefused => "на диске новее, чем в сборке — оставлено без изменений",
+                        CatalogUpdater.UpgradeResult.ResourceMissing => "шаблон в сборке не найден — файл не тронут",
+                        _ => r.ToString(),
+                    };
+                    lines.Add($"• `{catalog}` — {word}.");
+                }
+            }
             else
-                lines.Add($"ℹ️ Шаг 2 — словарь оружия уже был, путь: `{WeaponsPath}`.");
+            {
+                lines.Add("(апгрейд не выполнялся)");
+            }
+
+            // Шаг 3 — тестовый персонаж в DM.
             lines.Add(DmSent
-                ? "✅ Шаг 3 — тестовый персонаж отправлен в ЛС."
-                : "⚠️ Шаг 3 — не удалось отправить ЛС (проверьте, что ЛС открыты).");
+                ? "✅ **Шаг 3** — тестовый персонаж отправлен в ЛС."
+                : "⚠️ **Шаг 3** — не удалось отправить ЛС (проверьте, что ЛС открыты).");
+
+            // Шаг 4 — тестовый бросок в VtMRollChannel.
             if (TestRollPosted)
-                lines.Add($"✅ Шаг 4 — тестовый бросок опубликован в <#{VtMRollChannelIdSnapshot}>.");
+                lines.Add($"✅ **Шаг 4** — тестовый бросок опубликован в <#{VtMRollChannelIdSnapshot}>.");
             else if (ChannelName != null)
-                lines.Add($"⚠️ Шаг 4 — канал <#{VtMRollChannelIdSnapshot}> недоступен.");
+                lines.Add($"⚠️ **Шаг 4** — канал <#{VtMRollChannelIdSnapshot}> недоступен.");
             return string.Join("\n", lines);
         }
 
@@ -128,10 +125,10 @@ public static class VampireStartService
     {
         var result = new StartResult();
 
-        // ─── Шаг 0. Проверка VtMRollChannelID. ──────────────────────────
+        // ─── Шаг 1. Проверка VtMRollChannelID. ──────────────────────────
         // Без канала бот не сможет публиковать тестовый бросок на шаге 4 —
-        // останавливаемся с подсказкой. Каталоги данных апгрейдим ПОСЛЕ
-        // этой проверки (нужен хоть какой-то валидный cfg).
+        // останавливаемся с подсказкой. Каталоги данных обрабатываем
+        // ПОСЛЕ этой проверки (нужен хоть какой-то валидный cfg).
         if (cfg.VtMRollChannelID == 0UL)
         {
             result.StoppedAtVtMRollCheck = true;
@@ -139,27 +136,16 @@ public static class VampireStartService
         }
         VtMRollChannelIdSnapshot = cfg.VtMRollChannelID;
 
-        // ─── Шаг 1. Апгрейд JSON-справочников по schema_version. ─────
-        // Делаем после Шага 0, но до Шага 2 (копирование оружия) —
-        // чтобы данные в памяти (на следующих .Load()) были гарантированно
-        // актуальны. Не требует Discord API — только диск.
+        // ─── Шаг 2. JSON-справочники. ──────────────────────────────────
+        // Один проход на каждый каталог: UpgradeIfStale сам делает
+        // первичный seed при отсутствии файла (возвращает Seeded),
+        // иначе — Upgraded/UpToDate/DowngradeRefused/ResourceMissing.
+        // Никакого отдельного EnsureSeeded не требуется — это бы
+        // привело к двойной проверке диска и двойной строке в выводе.
+        // Шаг целиком не требует Discord API — только диск.
         result.Upgrades.Add(("derangements", VampireDerangementCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("clan_flaws", VampireClanFlawCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("weapons", VampireWeaponsCatalog.UpgradeIfStale()));
-
-        // ─── Шаг 2. Копирование шаблона словаря оружия. ──────────────────
-        // Шаг 1 уже мог пересеять weapons.json — здесь делаем только
-        // первый запуск (когда файла ещё не было вовсе). После Шага 1
-        // файл всегда существует → WeaponsSeeded = false, что и нужно
-        // для повторных запусков.
-        var (seedOk, weaponsPath) = VampireWeaponsCatalog.EnsureSeeded();
-        result.WeaponsSeeded = seedOk && !System.IO.File.Exists(weaponsPath);
-        result.WeaponsPath = weaponsPath;
-        if (!seedOk)
-        {
-            result.Error = "Не удалось скопировать шаблон weapons.json из ресурсов сборки.";
-            return result;
-        }
 
         // ─── Шаг 3. Тестовый персонаж в DM. ──────────────────────────────
         var dm = await command.User.CreateDMChannelAsync();
@@ -183,9 +169,9 @@ public static class VampireStartService
         // а slash уже задеферен в VampireStartSlashModule — повторный
         // ack кидает InvalidOperationException
         // ("Cannot respond twice to the same interaction").
-        var rollEb = BuildTestRollEmbed(command.User);
+        var (rollEb, rollAttachments) = BuildTestRollEmbed(command.User);
         var rollResult = await VampireRollChannelPublisher.PublishForStartAsync(
-            command.GuildId!.Value, rollEb);
+            command.GuildId!.Value, rollEb, rollAttachments);
         result.TestRollPosted = rollResult.IsPublished;
         result.ChannelName = rollResult.IsPublished
             ? "VtMRollChannel"
@@ -246,37 +232,46 @@ public static class VampireStartService
         Sire = "Сэр Арчибальд Монтегю",
         Weakness = "Утончённый вкус — Вентру не способен питаться кровью людей низкого социального положения.",
 
-        // Атрибуты 7/5/3 (Физические/Социальные/Ментальные).
+        // Атрибуты: V20 (стр. 84) — у каждой характеристики уже есть 1
+        // пункт, поверх распределяется **7/5/3 очков приоритета** между
+        // тремя характеристиками одной группы. Потолок старта = 5.
+        // Физ = 7: Сила 5 (1+4), Ловкость 3 (1+2), Стойкость 2 (1+1).
+        // Соц = 5: Обаяние 4 (1+3), Манипулирование 2 (1+1), Внешность 2 (1+1).
+        // Мент = 3: 1+1+1 (приоритет 0 в ментальных, +1 к двум и база
+        // третьей — итог 2/2/2).
         AttributesStruct = new VampireAttributes
         {
-            Strength = 4,
-            Dexterity = 2,
-            Stamina = 1,
-            Charisma = 2,
+            Strength = 5,
+            Dexterity = 3,
+            Stamina = 2,
+            Charisma = 4,
             Manipulation = 2,
-            Appearance = 1,
-            Perception = 1,
-            Intelligence = 1,
-            Wits = 1,
+            Appearance = 2,
+            Perception = 2,
+            Intelligence = 2,
+            Wits = 2,
         },
         AttributesPriority = "PhysicalFirst",
 
         // Способности 13/9/5 (Таланты/Навыки/Знания).
+        // Без применения свободных очков. На Шаге 3 максимум 3 в любой
+        // способности (правила V20, см. VampireAbilitiesResolver).
         AbilitiesStruct = new VampireAbilities
         {
-            // Таланты (13): Атлетика 4, Бдительность 4, Лидерство 4, Запугивание 1.
-            Атлетика = 4,
-            Бдительность = 4,
+            // Таланты = 13: Атлетика 3, Бдительность 3, Лидерство 3,
+            // Запугивание 2, Эмпатия 2.
+            Атлетика = 3,
+            Бдительность = 3,
             Драка = 0,
-            Запугивание = 1,
+            Запугивание = 2,
             Красноречие = 0,
-            Лидерство = 4,
+            Лидерство = 3,
             УличноеЧутьё = 0,
             Хитрость = 0,
             ШестоеЧувство = 0,
-            Эмпатия = 0,
-            // Навыки (9): Скрытность 3, Этикет 3, Вождение 1, Фехтование 1, Ремесло 1.
-            Вождение = 1,
+            Эмпатия = 2,
+            // Навыки = 9: Скрытность 3, Этикет 3, Фехтование 2, Ремесло 1.
+            Вождение = 0,
             Воровство = 0,
             Выживание = 0,
             Исполнение = 0,
@@ -284,15 +279,15 @@ public static class VampireStartService
             Ремесло = 1,
             Скрытность = 3,
             Стрельба = 0,
-            Фехтование = 1,
+            Фехтование = 2,
             Этикет = 3,
-            // Знания (5): Оккультизм 2, Расследование 2, Политика 1.
+            // Знания = 5: Оккультизм 3, Расследование 2.
             ГуманитарныеНауки = 0,
             ЕстественныеНауки = 0,
             Информатика = 0,
             Медицина = 0,
-            Оккультизм = 2,
-            Политика = 1,
+            Оккультизм = 3,
+            Политика = 0,
             Расследование = 2,
             Финансы = 0,
             Электроника = 0,
@@ -300,34 +295,63 @@ public static class VampireStartService
         },
         AbilitiesPriority = "TalentsFirst",
 
-        // Клановая дисциплина — Доминирование 1.
+        // Клановая дисциплина — Доминирование 3 (все 3 пункта клан-старта).
+        // Вентру начинает с 1 за клан, но в тест-листе показываем полную
+        // шкалу, чтобы админ видел формат «●●●» + специализация.
         Disciplines = new System.Collections.Generic.Dictionary<string, int>
         {
-            ["Доминирование"] = 1,
+            ["Доминирование"] = 3,
         },
 
-        // Добродетели (база 1/1/1 + 1 за приоритет поколения = 2/2/2).
+        // Добродетели: V20 (стр. 103) — у каждой добродетели уже есть 1
+        // пункт, поверх распределяется **7 очков приоритета** между
+        // Совестью/Самоконтролем (Смелость — отдельно, +1 за поколение).
+        // Потолок старта = 5. Сумма Совесть+Самоконтроль = 1+1+7 = 9.
+        // Тестовый набор: Совесть 5 (1+4), Самоконтроль 4 (1+3),
+        // Смелость 1 (база). Сумма = 5+4 = 9.
         Virtues = new System.Collections.Generic.Dictionary<string, int>
         {
-            [VampireParameterCatalog.VirtueConscience] = 2,
-            [VampireParameterCatalog.VirtueSelfControl] = 2,
-            [VampireParameterCatalog.VirtueCourage] = 2,
+            [VampireParameterCatalog.VirtueConscience] = 5,
+            [VampireParameterCatalog.VirtueSelfControl] = 4,
+            [VampireParameterCatalog.VirtueCourage] = 1,
         },
 
-        // Факты биографии (5 пунктов): Стая 2 + Ресурсы 1 + Союзники 1 + Влияние 1.
+        // Факты биографии (5 очков): 3 + 1 + 1 = 5.
+        // Показываем «3» как максимально допустимый стартовый ранг в одном фоне.
         Backgrounds = new System.Collections.Generic.Dictionary<string, int>
         {
-            ["Стая"] = 2,
+            ["Стая"] = 3,
             ["Ресурсы"] = 1,
             ["Союзники"] = 1,
-            ["Влияние"] = 1,
         },
 
-        // Одна специализация, чтобы в листе был виден формат «способность: сфера».
+        // Специализации: на характеристики (≥4) и на способности (≥4).
+        // Лист показывает специализацию при value ≥ 4.
         Specializations = new System.Collections.Generic.Dictionary<string, string>
         {
+            ["Сила"] = "фехтование тяжёлым оружием",
             ["Ремесло"] = "кузнечное дело",
         },
+
+        // Достоинства (Merits) — 7 очков на старте.
+        Merits = new System.Collections.Generic.Dictionary<string, int>
+        {
+            ["Связи"] = 2,
+            ["Влияние"] = 2,
+            ["Состояние"] = 3,
+        },
+
+        // Недостатки (Flaws) — сумма ≥ 7 пунктов не требуется, выбираются
+        // произвольно. В тест-листе — типичный набор Вентру.
+        Flaws = new System.Collections.Generic.Dictionary<string, int>
+        {
+            ["Заклеймён"] = 2,
+            ["Враг"] = 1,
+        },
+
+        // Без freebie: ExperienceCurrent=0 (опыт не начислен).
+        ExperienceCurrent = 0,
+        ExperienceTotal = 0,
 
         // Hunger (V20): стартует с 1; на Шаге 5 не редактируется.
         Hunger = 1,
@@ -341,42 +365,50 @@ public static class VampireStartService
     /// <summary>
     /// Собрать embed «тестового броска» для Шага 4 <c>/vampire_start</c>.
     ///
-    /// Бросаем 5 кубов по правилам V5: 3 regular + 2 hunger. Учитываем
-    /// специализацию: каждая regular-десятка считается за 2 успеха.
-    /// Голодные десятки дают один обычный успех (без удвоения) и
-    /// триггерят Messy Critical, если regular без «+» после поедания
-    /// X→6–9, но содержит крит. Голодная 1-ца — Bestial Failure при
-    /// тех же условиях.
+    /// Бросаем 5 кубов: 3 regular + 2 hunger. Значения фиксированы
+    /// (regular: 1, 6, 10; hunger: 1, 10) — наглядный кейс.
+    ///
+    /// Правила (V20-гибрид):
+    ///   • regular: единицы едят ЛЮБОЙ успех (6–9, 10, в т.ч. удвоенный
+    ///     от специализации). Специализация удваивает 10 (V20 стр. 286).
+    ///   • hunger: голодные 10 = +1, 1 = Bestial Failure. Специализация
+    ///     в hunger НЕ действует (в V5 это правило, в V20 специализация
+    ///     ограничена regular-пулом — в обоих случаях в hunger-кубах
+    ///     удвоения 10 нет).
+    ///   • Mutual crit (X+10 в обоих пулах) кидает bonus-куб.
+    ///
+    /// Специализация в тесте: «Сила» = 1+4 = 5 (есть, в листе показана).
+    /// regular 10 = 2 успеха, regular 6 = 1 успех (сырой: 3), regular 1
+    /// ест 1 успех → regular = 2.
+    /// hunger 10 = 1 успех, hunger 1 = Bestial (−1).
+    /// Итого: **2 успеха** + 🩸 Bestial Failure.
     /// </summary>
-    /// <remarks>
-    /// Этот бросок выполняется на каждый <c>/vampire_start</c> — служит
-    /// наглядной проверкой, что VtM-модуль живой, кубики кидаются и
-    /// канал VtMRollChannelID работает. Параметр «специализация» —
-    /// константа «тест», чтобы продемонстрировать удвоение 10.
-    /// </remarks>
-    private static Embed BuildTestRollEmbed(IUser user)
+    private static (Embed Embed, IReadOnlyList<FileAttachment>? Attachments) BuildTestRollEmbed(IUser user)
     {
-        const string Specialization = "тест";
-        const int RegularCount = 3;
-        const int HungerCount = 2;
+        // Фиксированные значения — чтобы админ видел ожидаемый результат.
+        // regular [1, 6, 10] + hunger [1, 10] → есть и X, и 10 в обоих
+        // пулах → mutual crit → бросаем bonus-куб (6 — тоже константа).
+        var regularDice = new[] { 1, 6, 10 };
+        var hungerDice = new[] { 1, 10 };
+        const int BonusDie = 6;
 
-        var rng = new SystemRandomAdapter();
-        var roll = VampireDicePool.RollV5(
-            poolSize: RegularCount + HungerCount,
-            hunger: HungerCount,
-            rng: rng);
-
-        int successes = VampireDicePool.CountSuccessesHybrid(
-            roll.RegularDice, roll.HungerDice, Specialization);
+        // Специализация «Сила» в тест-листе есть (Сила = 5, шкала
+        // поднята 1+4 от базы, видна в листе). Удвоение применяется
+        // к regular-10, в hunger-пул специализация не идёт.
+        const string Spec = "Сила";
+        var totalSuccesses = VampireDicePool.CountSuccessesHybrid(regularDice, hungerDice, Spec);
+        var roll = VampireDicePool.EvaluateV5(regularDice, hungerDice, bonusDie: BonusDie);
 
         var eb = new EmbedBuilder
         {
-            Title = "🎲 Тестовый бросок (5d10)",
+            Title = "🎲 Тестовый бросок (5d10 + bonus)",
             Color = new Color(0x808080),
             Description =
                 $"Автоматический тестовый бросок, отправленный {user.Mention} " +
                 $"через `/vampire_start`. Если ты это видишь — VtM-модуль живой, " +
-                $"кубики кидаются, канал VtMRollChannelID работает.",
+                $"кубики кидаются, канал VtMRollChannelID работает.\n" +
+                $"**Фикс. значения:** regular = `1, 6, 10`, hunger = `1, 10`, bonus = `6` " +
+                $"(взаимный крит X+10 в обоих пулах). Специализация в regular-пуле: `Сила`.",
         };
 
         // Кубики regular.
@@ -391,26 +423,38 @@ public static class VampireStartService
             FormatDice(roll.HungerDice),
             inline: false);
 
-        // Специализация: каждая regular-10 = 2 успеха.
-        var regTens = 0;
-        for (int i = 0; i < roll.RegularDice.Length; i++)
-            if (roll.RegularDice[i] == 10) regTens++;
+        // Доп. кубик — кидается, если и в regular, и в hunger есть и X, и 10.
         eb.AddField(
-            "🎯 Специализация",
-            $"«{Specialization}» → каждая 10 на regular = 2 успеха (×{regTens} шт.)",
+            "🎲 Bonus",
+            $"**{BonusDie}**" + (BonusDie >= VampireDicePool.SuccessThreshold ? " (успех)" : ""),
             inline: false);
 
-        // Результат с гибридным подсчётом.
+        // Флаги результата.
         var flags = new List<string>();
         if (roll.IsMessyCritical) flags.Add("🩸 Messy Critical");
         if (roll.IsBestialFailure) flags.Add("🩸 Bestial Failure");
         if (roll.IsBotch) flags.Add("☠️ Ботч");
 
+        // V20-гибрид: regular 10 удваивается (специализация «Сила»),
+        // единицы едят успехи в обоих пулах.
+        // regular: 10 удвоена (2) + 6 (1) − X (1) = 2
+        // hunger:  10 (1) + 1 (-1) = 0
+        // bonus-куб 6 (mutual crit) — даёт +1 успех в mutual-пул, но
+        // здесь показываем V20-hybrid (без mutual-crit), bonus не учтён.
+        int regTens = regularDice.Count(d => d == 10);
+        int regSixes = regularDice.Count(d => d >= 6 && d < 10);
+        int regOnes = regularDice.Count(d => d == 1);
+        int regGross = regTens * 2 + regSixes;
+        int regNet = Math.Max(0, regGross - regOnes);
+        int hungTens = hungerDice.Count(d => d == 10);
+        int hungOnes = hungerDice.Count(d => d == 1);
+        int hungNet = hungTens - hungOnes;
+
         var resultValue = new StringBuilder();
-        if (successes > 0) resultValue.Append("✅ Успех: **").Append(successes).Append("**");
-        else if (roll.IsBotch) resultValue.Append("☠️ Ботч: 0 успехов");
+        if (totalSuccesses > 0) resultValue.Append("✅ Успех: **").Append(totalSuccesses).Append("**");
         else resultValue.Append("⚪ Провал: 0 успехов");
         if (flags.Count > 0) resultValue.Append(" (").Append(string.Join(", ", flags)).Append(')');
+        resultValue.Append($" _(regular: {regNet}, hunger: {hungNet}, bonus: {BonusDie})_");
 
         eb.AddField("📊 Результат", resultValue.ToString(), inline: false);
 
@@ -420,7 +464,19 @@ public static class VampireStartService
         {
             Text = "VtM V20 /vampire_start — проверка канала VtMRollChannelID.",
         };
-        return eb.Build();
+
+        // PNG-кубы: regular + hunger + bonus, склеенные в одну горизонтальную
+        // полосу (в одну строку). Если файлов нет — остаётся текстовая форма.
+        var missing = new List<int>();
+        var strip = VampireDiceImageProvider.BuildStrip(
+            regularDice, hungerDice, bonusDie: BonusDie, missing: missing);
+        IReadOnlyList<FileAttachment>? attachments = null;
+        if (strip is FileAttachment s)
+        {
+            attachments = new FileAttachment[] { s };
+        }
+
+        return (eb.Build(), attachments);
     }
 
     /// <summary>

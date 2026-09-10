@@ -148,7 +148,7 @@ public class VampireStorageTests : IsolatedDataTestBase
         });
         await s.SaveAsync();
 
-        var path = Path.Combine(BotConfig.GetDataDirectory(), "vtm", "characters_777.json");
+        var path = Path.Combine(BotConfig.GetDataDirectory(), "vtm_characters", "characters_777.json");
                 Assert.True(File.Exists(path));
                 var text = await File.ReadAllTextAsync(path);
                 Assert.Contains("\"bob\"", text);

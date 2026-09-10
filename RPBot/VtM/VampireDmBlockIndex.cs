@@ -50,7 +50,7 @@ namespace RPBot.VtM
     /// Хранилище тоггл-индекса видимых блоков под листом в DM.
     /// </summary>
     /// <remarks>
-    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm/dm_blocks_{userId}.json</c>.</para>
+    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm_characters/dm_blocks_{userId}.json</c>.</para>
     /// <para>Тоггл-логика как у музыкальной очереди: при нажатии кнопки под листом
     /// бот смотрит, есть ли регистрация для этого <see cref="DmBlockKind"/>:
     /// если есть — удаляет сообщение и обнуляет запись, иначе отправляет новое
@@ -80,7 +80,7 @@ namespace RPBot.VtM
             if (userId == 0)
                 throw new ArgumentException("userId обязателен", nameof(userId));
             var dataDir = BotConfig.GetDataDirectory();
-            var vtmDir = Path.Combine(dataDir, "vtm");
+            var vtmDir = Path.Combine(dataDir, "vtm_characters");
             Directory.CreateDirectory(vtmDir);
             _filePath = Path.Combine(vtmDir, $"dm_blocks_{userId}.json");
         }

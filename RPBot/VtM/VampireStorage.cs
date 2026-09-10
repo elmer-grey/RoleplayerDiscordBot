@@ -13,7 +13,7 @@ namespace RPBot.VtM
     /// Хранилище VtM-персонажей в JSON-файле на гильдию.
     /// </summary>
     /// <remarks>
-    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm/characters_{guildId}.json</c>.</para>
+    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm_characters/characters_{guildId}.json</c>.</para>
     /// <para>Ключ внутри файла — <see cref="VampireCharacter.PlayerName"/> (Discord username).</para>
     /// <para>Запись идёт через <see cref="SafeJsonIO.WriteAtomicAsync"/> — при падении
     /// процесса прежний файл остаётся валидным.</para>
@@ -43,7 +43,7 @@ namespace RPBot.VtM
                         public VampireStorage(ulong guildId)
         {
             var dataDir = BotConfig.GetDataDirectory();
-            var vtmDir = Path.Combine(dataDir, "vtm");
+            var vtmDir = Path.Combine(dataDir, "vtm_characters");
             Directory.CreateDirectory(vtmDir);
             _filePath = Path.Combine(vtmDir, $"characters_{guildId}.json");
         }

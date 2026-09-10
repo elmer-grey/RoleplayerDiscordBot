@@ -36,7 +36,7 @@ public static class VampireDerangementCatalog
     {
         /// <summary>
         /// Актуальная версия схемы этого документа. Источник истины — embedded JSON.
-        /// При значении на диске меньше, чем в embedded — VampireStartService Шаг 0
+        /// При значении на диске меньше, чем в embedded — VampireStartService Шаг 2
         /// пересеет файл целиком.
         /// </summary>
         [JsonPropertyName("schema_version")] public int SchemaVersion { get; set; }
@@ -76,7 +76,7 @@ public static class VampireDerangementCatalog
 
     /// <summary>
     /// Сравнить версию на диске с embedded и при необходимости пересеять.
-    /// Вызывается из <c>VampireStartService</c> Шаг 0 (апгрейд словарей).
+    /// Вызывается из <c>VampireStartService</c> Шаг 2 (апгрейд словарей).
     /// </summary>
     /// <remarks>
     /// Полная перезапись из embedded, без merge — это сознательное решение:

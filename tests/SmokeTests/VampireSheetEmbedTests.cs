@@ -318,10 +318,16 @@ public class VampireSheetEmbedTests
     public void Build_BottomRow_HasThreeColumns()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
+        // В нижнем ряду 4 inline-колонки: Достоинства/Суть/Мораль/Здоровье.
+        // Изъян и Опыт вынесены в отдельные full-width блоки.
         var bottom = embed.Fields
-            .Where(f => f.Name.Contains("Достоинства") || f.Name.Contains("Суть") || f.Name.Contains("Здоровье и опыт"))
+            .Where(f => f.Name.Contains("Достоинства")
+                     || f.Name.Contains("Суть")
+                     || f.Name.Contains("Мораль")
+                     || f.Name.Contains("Здоровье"))
+            .Where(f => f.Inline)
             .ToList();
-        Assert.Equal(3, bottom.Count);
+        Assert.Equal(4, bottom.Count);
     }
 
     [Fact]
@@ -383,14 +389,17 @@ public class VampireSheetEmbedTests
     public void Build_HealthExperience_HasAllParts()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var h = embed.Fields.First(f => f.Name.Contains("Здоровье и опыт"));
-        var body = h.Value.ToString()!;
-        Assert.Contains("Здоровье", body);
-        Assert.Contains("Штраф", body);
-        Assert.Contains("Изъян", body);
-        Assert.Contains("Приступы ярости", body);
-        Assert.Contains("Опыт", body);
-        Assert.Contains("12 / 40", body);
+        // Здоровье, Изъян, Опыт теперь — три отдельных блока.
+        var health = embed.Fields.First(f => f.Name == "**Здоровье**");
+        Assert.Contains("Помят", health.Value.ToString());
+        Assert.Contains("Совсем плох", health.Value.ToString());
+        Assert.Contains("Небоеспособен", health.Value.ToString());
+
+        var isyan = embed.Fields.First(f => f.Name == "**Изъян**");
+        Assert.Contains("Приступы ярости", isyan.Value.ToString());
+
+        var xp = embed.Fields.First(f => f.Name == "**Опыт**");
+        Assert.Contains("12 / 40", xp.Value.ToString());
     }
 
     [Fact]
@@ -399,13 +408,15 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         c.Health = null;
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name.Contains("Здоровье и опыт"));
-        // При Health == null показываем полноценную пустую шкалу из 7 ячеек
+        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
+        // При Health == null показываем полноценную пустую шкалу из 7 уровней
         // (а не страшное "не инициализировано", как раньше).
-        Assert.Contains("**Здоровье:**", h.Value.ToString());
+        Assert.Contains("Помят", h.Value.ToString());
+        Assert.Contains("Небоеспособен", h.Value.ToString());
         Assert.DoesNotContain("не инициализировано", h.Value.ToString());
-        // 7 пустых ячеек = 7 букв "S" (CellState.Empty) в Render().
-        Assert.Contains("SSSSSSS", h.Value.ToString());
+        // Пустая шкала: в каждой из 7 строк таблицы по одному "□" (CellState.Empty).
+        var emptyCells = h.Value.ToString()!.Count(ch => ch == '□');
+        Assert.Equal(7, emptyCells);
     }
 
     [Fact]
@@ -414,12 +425,10 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         c.Health!.ApplyNonLethal(1); // одна косая черта — штраф 0 по таблице
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name.Contains("Здоровье и опыт"));
+        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
         var body = h.Value.ToString()!;
-        Assert.Contains("Здоровье:", body);
-        Assert.Contains("Штраф", body);
-        // Один нелетальный → ячейка с косой чертой, штраф по таблице = 0.
-        Assert.Contains("0", body);
+        // Штраф = 0 при нелетальном → строка «Итого штраф по таблице» не появляется.
+        Assert.DoesNotContain("Итого штраф по таблице", body);
     }
 
     [Fact]
@@ -428,8 +437,8 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         for (int i = 0; i < 7; i++) c.Health!.ApplyLethal(1);
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name.Contains("Здоровье и опыт"));
-        Assert.Contains("Небоеспособен", h.Value.ToString());
+        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
+        Assert.Contains("⚠ *Небоеспособен*", h.Value.ToString());
     }
 
     // ─── Прочее ──────────────────────────────────────────────────────────
@@ -478,7 +487,8 @@ public class VampireSheetEmbedTests
         Assert.Contains(embed.Fields, f => f.Name.Contains("Характеристики"));
         Assert.Contains(embed.Fields, f => f.Name.Contains("Достоинства и недостатки"));
         Assert.Contains(embed.Fields, f => f.Name.Contains("Суть"));
-        Assert.Contains(embed.Fields, f => f.Name.Contains("Здоровье и опыт"));
+        Assert.Contains(embed.Fields, f => f.Name.Contains("Здоровье"));
+        Assert.Contains(embed.Fields, f => f.Name.Contains("Опыт"));
     }
 
     // ── Шаг 6: финальный лист = формулы Шага 5 ─────────────────────

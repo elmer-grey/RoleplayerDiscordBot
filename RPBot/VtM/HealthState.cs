@@ -24,6 +24,66 @@ public enum CellState
 }
 
 /// <summary>
+/// Описание одной строки таблицы здоровья V20 (стр. 92).
+/// <para>Индекс 0 — самый лёгкий уровень («Помят»); индекс 6 — «Небоеспособен».</para>
+/// </summary>
+public readonly record struct HealthRow(int Index, string Name, int Penalty)
+{
+    /// <summary>Пустой штраф (для «Помят» и «Небоеспособен»).</summary>
+    public string PenaltyText => Penalty switch
+    {
+        0 => " ",
+        _ => Penalty.ToString("+#;-#;0"),
+    };
+}
+
+/// <summary>
+/// 7 уровней здоровья по таблице VtM V20 (стр. 92).
+/// Названия и штрафы канонические, источник — английский V20 и перевод
+/// «Мира Тьмы».
+/// </summary>
+public static class HealthTable
+{
+    public const int Size = 7;
+
+    public static readonly IReadOnlyList<HealthRow> Rows = new HealthRow[]
+    {
+        new HealthRow(0, "Помят",           0),
+        new HealthRow(1, "Легко ранен",    -1),
+        new HealthRow(2, "Ранен",          -1),
+        new HealthRow(3, "Серьёзно ранен", -2),
+        new HealthRow(4, "Тяжело ранен",   -2),
+        new HealthRow(5, "Совсем плох",    -5),
+        new HealthRow(6, "Небоеспособен",   0),
+    };
+
+    /// <summary>Символ ячейки для индекса <paramref name="rowIndex"/>.</summary>
+    /// <remarks>
+    /// Визуально:
+    /// <list type="bullet">
+    ///   <item>пустая — <c>□</c> (контур);</item>
+    ///   <item>нелетальный урон — <c>╱</c> (одна косая черта);</item>
+    ///   <item>летальный урон — <c>✕</c> (крест);</item>
+    ///   <item>агравированный урон — <c>■</c> (полностью закрашенный квадрат).</item>
+    /// </list>
+    /// Те же символы использует <see cref="HealthState.Render"/> для отладки.
+    /// </remarks>
+    public static string CellGlyph(HealthState h, int rowIndex)
+    {
+        if (h == null || rowIndex < 0 || rowIndex >= h.Size) return "□";
+        var c = h.Cells[rowIndex];
+        return c switch
+        {
+            CellState.Empty     => "□",
+            CellState.NonLethal => "╱",
+            CellState.Lethal    => "✕",
+            CellState.Aggravated => "■",
+            _ => "?",
+        };
+    }
+}
+
+/// <summary>
 /// Шкала здоровья VtM-персонажа с правилами заполнения.
 /// </summary>
 /// <remarks>

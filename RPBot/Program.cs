@@ -4207,13 +4207,20 @@ await Task.CompletedTask;
                             CleanupServices();
 
                 // Остановим UI корректно
-                try
+                // ✅ Round 7-X: на рестарте НЕ диспозим UI — Terminal.Gui 1.19
+                // не переживает повторный Application.Init() в одном процессе,
+                // и статический _ui уже используется всеми итерациями Program.
+                // Диспозим только при штатном завершении процесса.
+                if (!_shouldRestart)
                 {
-                    _ui?.Dispose();
-                    _ui = null;
-                    _uiStarted = false;
+                    try
+                    {
+                        _ui?.Dispose();
+                        _ui = null;
+                        _uiStarted = false;
+                    }
+                    catch (Exception ex) { Console.WriteLine($"Error disposing UI: {ex}"); }
                 }
-                catch (Exception ex) { Console.WriteLine($"Error disposing UI: {ex}"); }
 
                 // ✅ R6 fix: очищаем все pending-UI кнопки «Продолжить» —
                 // Discord-клиент сейчас уходит в shutdown, отвечать на них всё равно некому.

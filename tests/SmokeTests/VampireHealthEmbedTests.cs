@@ -29,7 +29,11 @@ public class VampireHealthEmbedTests
     {
         var c = new VampireCharacter { CharacterId = Guid.NewGuid() };
         var text = AllText(VampireHealthEmbed.Build(c));
-        Assert.Contains("шкала не задана", text);
+        // При Health == null показываем пустую 7-уровневую шкалу
+        // (V20 шкала фиксирована), а не «не задана».
+        Assert.Contains("Помят", text);
+        Assert.Contains("Небоеспособен", text);
+        Assert.Contains("Совсем плох", text);
     }
 
     [Fact]
@@ -37,15 +41,17 @@ public class VampireHealthEmbedTests
     {
         var c = WithHealth();
         var text = AllText(VampireHealthEmbed.Build(c));
-        Assert.DoesNotContain("Небоеспособен", text);
+        // На пустой шкале строка «Небоеспособен» встречается только как имя
+        // уровня в таблице, без восклицательного знака «⚠ *Небоеспособен*».
+        Assert.DoesNotContain("⚠ *Небоеспособен*", text);
     }
 
     [Fact]
     public void Build_DamagedHealth_ShowsPenalty()
     {
-            var c = WithHealth(size: 7, h => h.ApplyAggravated(2));
+        var c = WithHealth(size: 7, h => h.ApplyAggravated(2));
         var text = AllText(VampireHealthEmbed.Build(c));
-        Assert.Contains("Состояние", text);
+        Assert.Contains("Здоровье", text);
         Assert.Contains("Штраф", text);
     }
 
@@ -54,15 +60,16 @@ public class VampireHealthEmbedTests
     {
         var c = WithHealth(size: 7, h => h.ApplyAggravated(10));
         var text = AllText(VampireHealthEmbed.Build(c));
-        Assert.Contains("Небоеспособен", text);
+        // Предупреждение о небоеспособности должно быть отдельной строкой.
+        Assert.Contains("⚠ *Небоеспособен*", text);
     }
 
     [Fact]
-    public void Build_AlwaysContainsTrackField()
+    public void Build_AlwaysContainsHealthField()
     {
         var c = WithHealth();
         var embed = VampireHealthEmbed.Build(c);
-        Assert.Contains(embed.Fields, f => f.Name == "Шкала");
+        Assert.Contains(embed.Fields, f => f.Name == "**Здоровье**");
     }
 
     [Fact]

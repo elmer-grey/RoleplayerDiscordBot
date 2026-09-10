@@ -45,7 +45,7 @@ namespace RPBot.VtM
     /// Хранилище индекса видимых сообщений с листами персонажей по гильдии.
     /// </summary>
     /// <remarks>
-    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm/display_index_{guildId}.json</c>.</para>
+    /// <para>Путь к файлу: <c>&lt;DataRoot&gt;/Data/vtm_characters/display_index_{guildId}.json</c>.</para>
     /// <para>Используется для глобальной синхронизации: при изменении персонажа
     /// бот пересобирает embed и обновляет все зарегистрированные сообщения.
     /// Если сообщение удалено (NotFound) — запись убирается из индекса.</para>
@@ -70,7 +70,7 @@ namespace RPBot.VtM
         public VampireDisplayIndex(ulong guildId)
         {
             var dataDir = BotConfig.GetDataDirectory();
-            var vtmDir = Path.Combine(dataDir, "vtm");
+            var vtmDir = Path.Combine(dataDir, "vtm_characters");
             Directory.CreateDirectory(vtmDir);
             _filePath = Path.Combine(vtmDir, $"display_index_{guildId}.json");
         }

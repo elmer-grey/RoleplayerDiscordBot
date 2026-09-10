@@ -213,15 +213,17 @@ public static class VampireWizardComponents
             cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary);
         }
 
-        // Ряд 4: описание (bio) — пропустить или задать.
+        // Ряд 4: описание (bio) — единая кнопка. Если поле пустое —
+        // "Описание" (откроет модал для ввода). Если заполнено —
+        // "Описание: <превью>" (тоже модал, можно редактировать или
+        // оставить пустым) + отдельная "Очистить".
         if (string.IsNullOrWhiteSpace(draft.Bio))
         {
-            cb.WithButton("Добавить описание", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary)
-              .WithButton("Пропустить описание", BuildCustomId(VampireWizardAction.SkipBio, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton("Описание", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary);
         }
         else
         {
-            cb.WithButton("Изменить описание", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary)
+            cb.WithButton($"Описание: {TruncateLabel(draft.Bio, 18)}", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary)
               .WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary);
         }
 

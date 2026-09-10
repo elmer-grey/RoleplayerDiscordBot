@@ -6,7 +6,7 @@ namespace RPBot.VtM;
 /// VtM-персонаж для хранения и последующих бросков.
 /// </summary>
 /// <remarks>
-/// Сериализуется в <c>Data/vtm/characters_{guildId}.json</c> через
+/// Сериализуется в <c>Data/vtm_characters/characters_{guildId}.json</c> через
 /// <see cref="VampireStorage"/>. JSON-формат — с camelCase.
 /// </remarks>
 public sealed class VampireCharacter

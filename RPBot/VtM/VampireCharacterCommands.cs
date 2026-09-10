@@ -211,26 +211,46 @@ internal sealed class VampireCharacterCommands
     }
 
     /// <summary><c>/vampire_create</c> — открыть визард в ЛС.</summary>
+    /// <remarks>
+    /// Команда может занимать больше 3 секунд (открытие DM-канала +
+    /// рендер первого экрана визарда), поэтому сразу делаем
+    /// <c>DeferAsync</c> — Discord не таймаутит «Приложение не отвечает».
+    /// В конце отвечаем через <c>FollowupAsync</c> (т.к. после Defer
+    /// первичный <c>RespondAsync</c> уже нельзя).
+    /// </remarks>
     public async Task HandleCreateAsync(SocketSlashCommand command)
     {
+        // DeferAsync сразу — иначе Discord через 3 сек покажет
+        // «Приложение не отвечает» (CreateDMChannelAsync + рендер
+        // первого экрана в ЛС могут занять >3 сек на медленном канале).
+        try
+        {
+            await command.DeferAsync(ephemeral: true);
+        }
+        catch (Exception deferEx)
+        {
+            BotLogger.Warn(LogCategory.Cmd, $"[VampireCreate] DeferAsync failed: {deferEx.Message}");
+            // Если Defer упал — реагируем обычным способом.
+        }
+
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.FollowupAsync("Команда доступна только на сервере.", ephemeral: true);
             return;
         }
 
         var guild = (command.Channel as SocketGuildChannel)?.Guild;
         if (guild == null)
         {
-            await command.RespondAsync("Не удалось получить гильдию для запуска визарда.", ephemeral: true);
+            await command.FollowupAsync("Не удалось получить гильдию для запуска визарда.", ephemeral: true);
             return;
         }
 
         var user = guild.GetUser(command.User.Id);
         if (user == null)
         {
-            await command.RespondAsync("Не удалось определить пользователя на сервере.", ephemeral: true);
+            await command.FollowupAsync("Не удалось определить пользователя на сервере.", ephemeral: true);
             return;
         }
 
@@ -271,7 +291,7 @@ internal sealed class VampireCharacterCommands
         }
         catch (Exception ex)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 $"Не удалось открыть личные сообщения: {ex.Message}. " +
                 "Разблокируйте ЛС в настройках Discord и повторите.",
                 ephemeral: true);
@@ -284,13 +304,13 @@ internal sealed class VampireCharacterCommands
         }
         catch (Exception ex)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 $"Ошибка при отправке первого экрана визарда в ЛС: {ex.Message}",
                 ephemeral: true);
             return;
         }
 
-        await command.RespondAsync(
+        await command.FollowupAsync(
             "📨 Запрос на создание персонажа получен. Продолжение — в личных сообщениях с ботом.",
             ephemeral: true);
     }

@@ -1,7 +1,7 @@
 {
   "$schema": "./weapons.schema.md",
   "schema_version": 1,
-  "_comment": "Стандартный список оружия VtM V20 (стр. 281-282). Damage — это количество успехов, которые нужно нанести (V20 стр. 301: damage level = base successes × weapon damage). Range/Rate/Clip даны для справки, в текущем /vampire_damage не учитываются. damage_type по V20: lethal (огнестрел, дробящее, колющее). aggravated зарезервирован для огня, серебра, солнца. Поле schema_version увеличивается при изменении состава/полей — VampireStartService Шаг 0 пересеет файл на диске.",
+  "_comment": "Стандартный список оружия VtM V20 (стр. 281-282). Damage — это количество успехов, которые нужно нанести (V20 стр. 301: damage level = base successes × weapon damage). Range/Rate/Clip даны для справки, в текущем /vampire_damage не учитываются. damage_type по V20: lethal (огнестрел, дробящее, колющее). aggravated зарезервирован для огня, серебра, солнца. Поле schema_version увеличивается при изменении состава/полей — VampireStartService Шаг 2 пересеет файл на диске.",
   "weapons": [
     {
       "id": "fists",
