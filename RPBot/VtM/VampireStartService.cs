@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
@@ -25,6 +26,14 @@ namespace RPBot.VtM;
 /// </summary>
 public static class VampireStartService
 {
+    /// <summary>
+    /// Id DM-сообщения с тестовым листом для каждого пользователя.
+    /// При повторном <c>/vampire_start</c> предыдущее сообщение удаляется,
+    /// чтобы DM не замусоривались. Хранится в памяти процесса — после
+    /// рестарта бота старые сообщения остаются, но новые не плодятся.
+    /// </summary>
+    private static readonly ConcurrentDictionary<ulong, ulong> TestSheetDmMessageIds = new();
+
     public sealed class StartResult
     {
         /// <summary>Список событий по каталогам для шага 2 (диагностика).</summary>
@@ -151,11 +160,37 @@ public static class VampireStartService
         var dm = await command.User.CreateDMChannelAsync();
         var testChar = BuildTestCharacter(command.User);
         var eb = VampireSheetEmbed.Build(testChar);
+
+        // Удаляем предыдущий тестовый лист этого пользователя, чтобы DM
+        // не замусоривались при повторных /vampire_start. Бот может
+        // удалять только свои сообщения — а id в TestSheetDmMessageIds
+        // это и есть наши сообщения (мы их сами туда положили после
+        // SendMessageAsync). Сообщения пользователя бот удалить не может
+        // (ограничение Discord API); пользователь сам чистит их у себя
+        // на стороне клиента.
+        if (TestSheetDmMessageIds.TryGetValue(command.User.Id, out var prevId))
+        {
+            try
+            {
+                var prev = await dm.GetMessageAsync(prevId);
+                if (prev is IUserMessage um)
+                {
+                    await um.DeleteAsync();
+                }
+            }
+            catch
+            {
+                // Сообщение уже удалено пользователем или DM недоступен.
+            }
+            TestSheetDmMessageIds.TryRemove(command.User.Id, out _);
+        }
+
         try
         {
-            await dm.SendMessageAsync(
+            var sent = await dm.SendMessageAsync(
                 "👋 Привет! Это **тестовый персонаж** — посмотри, как будет выглядеть лист.",
                 embed: eb);
+            TestSheetDmMessageIds[command.User.Id] = sent.Id;
             result.DmSent = true;
         }
         catch (Discord.Net.HttpException)

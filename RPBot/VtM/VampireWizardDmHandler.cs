@@ -289,7 +289,7 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
 
             var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft);
+            var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft, session.BackgroundSelected);
             await RenderIntoAsync(dmChannel, session, text, components);
         }
 

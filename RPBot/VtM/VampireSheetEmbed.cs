@@ -83,16 +83,20 @@ public static class VampireSheetEmbed
                 Value = string.Join("\n", headerLines),
                 IsInline = false,
             });
-            // Разделитель: видимая пустая строка между «Идентификация» и
-            // первой секцией характеристик.
-            AddSectionBreak(eb);
         }
 
         // Характеристики — full-width заголовок секции, затем три inline-колонки
-        // (Физ / Соц / Мент). Заголовки групп живут внутри Value колонок
-        // («**Физические:**»). Между заголовком секции и колонками —
-        // впритык (минимум 1 ZWSP, иначе ArgumentException). Между
-        // секциями — отдельный разделитель (AddSectionBreak).
+        // (Физ / Соц / Мент). Заголовки групп живут внутри Name колонок
+        // («**Физические:**»), а тела — в Value.
+        // Value — ZWSP (zero-width space), чтобы пройти валидацию
+        // Discord (минимум 1 не-whitespace символ). \u200B не whitespace,
+        // не пустой, не null. Визуально не виден, не даёт лишней
+        // строки внутри блока (в отличие от «\n» или « »).
+        // Перед каждой full-width секцией (кроме «Идентификация»)
+        // ставится AddSectionBreak — full-width поле Name=ZWSP, Value=ZWSP,
+        // которое даёт 1 видимую пустую строку между блоками. Без него
+        // заголовок «прилипает» к последнему значению предыдущего блока.
+        AddSectionBreak(eb);
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Характеристики**",
@@ -101,29 +105,27 @@ public static class VampireSheetEmbed
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildCharacteristicColumn(character, VampireParameterCatalog.Physical, "Физические"),
+            Name = "**Физические:**",
+            Value = BuildCharacteristicColumnBody(character, VampireParameterCatalog.Physical),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildCharacteristicColumn(character, VampireParameterCatalog.Social, "Социальные"),
+            Name = "**Социальные:**",
+            Value = BuildCharacteristicColumnBody(character, VampireParameterCatalog.Social),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildCharacteristicColumn(character, VampireParameterCatalog.Mental, "Ментальные"),
+            Name = "**Ментальные:**",
+            Value = BuildCharacteristicColumnBody(character, VampireParameterCatalog.Mental),
             IsInline = true,
         });
-        // Разделитель: видимая пустая строка между «Характеристики» и
-        // «Способности».
-        AddSectionBreak(eb);
 
         // Способности — full-width заголовок, затем три inline-колонки
         // (Таланты / Навыки / Знания) со специализациями при value ≥ 4.
-        // Заголовки групп выводятся внутри Value колонок («**Таланты:**»).
+        // Заголовки групп выводятся внутри Name колонок («**Таланты:**»).
+        AddSectionBreak(eb);
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Способности**",
@@ -132,28 +134,26 @@ public static class VampireSheetEmbed
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildAbilityColumn(character, VampireParameterCatalog.Talents),
+            Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Talents)}:**",
+            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Talents),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildAbilityColumn(character, VampireParameterCatalog.Skills),
+            Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Skills)}:**",
+            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Skills),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildAbilityColumn(character, VampireParameterCatalog.Knowledges),
+            Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Knowledges)}:**",
+            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Knowledges),
             IsInline = true,
         });
-        // Разделитель между «Способности» и «Преимущества».
-        AddSectionBreak(eb);
 
         // Преимущества — full-width заголовок, затем три inline-колонки
-        // (Дисциплины / Факты биографии / Добродетели). Заголовки групп —
-        // внутри Value колонок.
+        // (Дисциплины / Факты биографии / Добродетели). Заголовки групп — в Name.
+        AddSectionBreak(eb);
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Преимущества**",
@@ -162,28 +162,27 @@ public static class VampireSheetEmbed
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildAdvantagesColumn(character),
+            Name = "**Дисциплины:**",
+            Value = BuildAdvantagesColumnBody(character),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildBackgroundsColumn(character),
+            Name = "**Факты биографии:**",
+            Value = BuildBackgroundsColumnBody(character),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "\u200B",
-            Value = BuildVirtuesColumn(character),
+            Name = "**Добродетели:**",
+            Value = BuildVirtuesColumnBody(character),
             IsInline = true,
         });
-        // Разделитель между «Преимущества» и «Дополнительно».
-        AddSectionBreak(eb);
 
         // Нижний ряд: четыре inline-колонки. Объединяем их общим full-width
         // заголовком «Дополнительно», чтобы шапки колонок не «слипались»
         // с шапками секции «Преимущества» выше.
+        AddSectionBreak(eb);
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Дополнительно**",
@@ -291,11 +290,10 @@ public static class VampireSheetEmbed
         return lines;
     }
 
-    /// <summary>Колонка «Характеристики» для одной группы (Физ / Соц / Мент). Используется в листе тремя inline-колонками, как у Способностей.</summary>
-    public static string BuildCharacteristicColumn(VampireCharacter c, IReadOnlyList<string> names, string title)
+    /// <summary>Тело колонки «Характеристики» для одной группы (Физ / Соц / Мент) — без заголовка группы. Используется в листе тремя inline-колонками; заголовок группы вынесен в Name поля.</summary>
+    public static string BuildCharacteristicColumnBody(VampireCharacter c, IReadOnlyList<string> names)
     {
         var sb = new StringBuilder();
-        sb.Append("**").Append(title).AppendLine(":**");
         foreach (var name in names)
         {
             int value = c.GetAttributeValue(name);
@@ -327,13 +325,19 @@ public static class VampireSheetEmbed
         return sb.ToString();
     }
 
-    /// <summary>Столбец способностей (Таланты / Навыки / Знания) со специализациями при value ≥ 4.</summary>
-    public static string BuildAbilityColumn(VampireCharacter c, IReadOnlyList<string> names)
+    /// <summary>Полная колонка «Характеристики» (с заголовком). Сохранено для обратной совместимости и тестов.</summary>
+    public static string BuildCharacteristicColumn(VampireCharacter c, IReadOnlyList<string> names, string title)
     {
         var sb = new StringBuilder();
-        string groupName = GroupNameForAbilities(names);
-        if (!string.IsNullOrEmpty(groupName))
-            sb.Append("**").Append(groupName).AppendLine(":**");
+        sb.Append("**").Append(title).AppendLine(":**");
+        sb.Append(BuildCharacteristicColumnBody(c, names));
+        return sb.ToString();
+    }
+
+    /// <summary>Тело столбца способностей (Таланты / Навыки / Знания) со специализациями при value ≥ 4. Без заголовка группы.</summary>
+    public static string BuildAbilityColumnBody(VampireCharacter c, IReadOnlyList<string> names)
+    {
+        var sb = new StringBuilder();
         foreach (var name in names)
         {
             int value = c.GetAbilityValue(name);
@@ -356,11 +360,21 @@ public static class VampireSheetEmbed
         return sb.ToString();
     }
 
-    /// <summary>Колонка «Дисциплины» (до 6 строк).</summary>
-    public static string BuildAdvantagesColumn(VampireCharacter c)
+    /// <summary>Полный столбец способностей (с заголовком). Сохранено для обратной совместимости и тестов.</summary>
+    public static string BuildAbilityColumn(VampireCharacter c, IReadOnlyList<string> names)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("**Дисциплины:**");
+        string groupName = GroupNameForAbilities(names);
+        if (!string.IsNullOrEmpty(groupName))
+            sb.Append("**").Append(groupName).AppendLine(":**");
+        sb.Append(BuildAbilityColumnBody(c, names));
+        return sb.ToString();
+    }
+
+    /// <summary>Тело колонки «Дисциплины» (до 6 строк). Без заголовка группы.</summary>
+    public static string BuildAdvantagesColumnBody(VampireCharacter c)
+    {
+        var sb = new StringBuilder();
         // Собираем объединённое множество имён: Шаг 4.1 + freebie.
         var names = new SortedSet<string>(StringComparer.Ordinal);
         if (c.Disciplines != null) foreach (var k in c.Disciplines.Keys) names.Add(k);
@@ -384,11 +398,19 @@ public static class VampireSheetEmbed
         return sb.ToString();
     }
 
-    /// <summary>Колонка «Факты биографии» (Backgrounds) — до 6 строк.</summary>
-    public static string BuildBackgroundsColumn(VampireCharacter c)
+    /// <summary>Полная колонка «Дисциплины» (с заголовком). Сохранено для обратной совместимости и тестов.</summary>
+    public static string BuildAdvantagesColumn(VampireCharacter c)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("**Факты биографии:**");
+        sb.AppendLine("**Дисциплины:**");
+        sb.Append(BuildAdvantagesColumnBody(c));
+        return sb.ToString();
+    }
+
+    /// <summary>Тело колонки «Факты биографии» (Backgrounds) — до 6 строк. Без заголовка группы.</summary>
+    public static string BuildBackgroundsColumnBody(VampireCharacter c)
+    {
+        var sb = new StringBuilder();
         // Собираем объединённое множество имён: Шаг 4.2 + freebie.
         var names = new SortedSet<string>(StringComparer.Ordinal);
         if (c.Backgrounds != null) foreach (var k in c.Backgrounds.Keys) names.Add(k);
@@ -411,11 +433,19 @@ public static class VampireSheetEmbed
         return sb.ToString();
     }
 
-    /// <summary>Колонка «Добродетели»: Совесть/Решимость, Самоконтроль/Инстинкты, Смелость — по 5 ячеек.</summary>
-    public static string BuildVirtuesColumn(VampireCharacter c)
+    /// <summary>Полная колонка «Факты биографии» (с заголовком). Сохранено для обратной совместимости и тестов.</summary>
+    public static string BuildBackgroundsColumn(VampireCharacter c)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("**Добродетели:**");
+        sb.AppendLine("**Факты биографии:**");
+        sb.Append(BuildBackgroundsColumnBody(c));
+        return sb.ToString();
+    }
+
+    /// <summary>Тело колонки «Добродетели»: Совесть/Решимость, Самоконтроль/Инстинкты, Смелость — по 5 ячеек. Без заголовка.</summary>
+    public static string BuildVirtuesColumnBody(VampireCharacter c)
+    {
+        var sb = new StringBuilder();
         foreach (var slot in VirtueSlots)
         {
             int value = 0;
@@ -428,6 +458,15 @@ public static class VampireSheetEmbed
             sb.Append("`").Append(PadRight(label, 18)).Append("` ");
             sb.AppendLine(DotsString(Math.Clamp(value, 0, 5), 5));
         }
+        return sb.ToString();
+    }
+
+    /// <summary>Полная колонка «Добродетели» (с заголовком). Сохранено для обратной совместимости и тестов.</summary>
+    public static string BuildVirtuesColumn(VampireCharacter c)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("**Добродетели:**");
+        sb.Append(BuildVirtuesColumnBody(c));
         return sb.ToString();
     }
 

@@ -57,14 +57,24 @@ public class SlashModuleRegistryTests
     }
 
     [Fact]
-    public void Register_Duplicate_Name_Throws()
+    public void Register_Duplicate_Name_Replaces()
     {
+        // С версии 1.1 реестр идемпотентен: повторная регистрация модуля
+        // с тем же именем заменяет старый (это нужно для in-process рестарта
+        // бота, когда Program создаётся заново в цикле restart).
+        // Раньше бросался InvalidOperationException — теперь этого не происходит.
         var a = new StubModule("dup-mod", "dup_cmd_a");
         var b = new StubModule("dup-mod", "dup_cmd_b");
         SlashModuleRegistry.Register(a);
         try
         {
-            Assert.Throws<InvalidOperationException>(() => SlashModuleRegistry.Register(b));
+            // Повторная регистрация не должна бросать исключение.
+            SlashModuleRegistry.Register(b);
+            // После замены команда нового модуля доступна, старая — нет.
+            var found = SlashModuleRegistry.FindByCommand("dup_cmd_b");
+            Assert.NotNull(found);
+            Assert.Same(b, found);
+            Assert.Null(SlashModuleRegistry.FindByCommand("dup_cmd_a"));
         }
         finally
         {

@@ -45,11 +45,18 @@ public static class SlashModuleRegistry
     private static readonly List<ISlashCommandModule> _modules = new();
 
     /// <summary>Зарегистрировать модуль (без дублей).</summary>
+    /// <remarks>
+    /// ✅ Round 7-X: на рестарте main-loop создаёт новый Program() и повторно
+    /// вызывает Register для тех же модулей. Старая реализация бросала
+    /// InvalidOperationException, из-за чего процесс падал (см. crash_20260910_*.txt).
+    /// Сейчас — идемпотентная замена: если модуль с тем же именем уже есть,
+    /// удаляем старый и добавляем новый (важно, потому что CommandNames/
+    /// DispatchAsync ссылаются на свежие сервисы новой итерации Program).
+    /// </remarks>
     public static void Register(ISlashCommandModule module)
     {
         if (module is null) throw new ArgumentNullException(nameof(module));
-        if (_modules.Any(m => m.Name == module.Name))
-            throw new InvalidOperationException($"Модуль с именем «{module.Name}» уже зарегистрирован.");
+        _modules.RemoveAll(m => m.Name == module.Name);
         _modules.Add(module);
     }
 

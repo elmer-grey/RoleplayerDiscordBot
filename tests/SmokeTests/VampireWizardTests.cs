@@ -467,7 +467,9 @@ public class VampireWizardTests : IsolatedDataTestBase
                 draft.Sire = "Анна";
                 var comp = VampireWizardComponents.BuildForConceptStep(draft);
                 var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
-                Assert.Contains(buttons, b => b.CustomId.Contains("set_sire"));
+                // После объединения SetSire и ClearSire в один свитчер:
+                // кнопка с CustomId clear_sire одновременно показывает значение и очищает его.
+                Assert.DoesNotContain(buttons, b => b.CustomId.Contains("set_sire"));
                 Assert.Contains(buttons, b => b.CustomId.Contains("clear_sire"));
                 Assert.Contains(buttons, b => b.Label != null && b.Label.Contains("Анна"));
             }
@@ -935,10 +937,10 @@ public class VampireWizardTests : IsolatedDataTestBase
             [Fact]
             public void BuildBackgroundsStep_AllFactsVisibleInOneMenu()
             {
-                // После рефактора все факты показываются в одном SelectMenu.
-                // При 5 фактах (MaxBackgroundsPerCharacter) все с рангом 1 —
-                // опции: + ранг, Переименовать, Удалить (без − ранг, т.к. rank == 1)
-                // = 5 × 3 = 15 опций.
+                // После рефактора UI Шага 4.2:
+                // - SelectMenu: 1 опция на факт (выбор активного для редактирования).
+                // - Кнопки действий: − ранг, + ранг, ✎ переименовать, 🗑 удалить (отдельная ActionRow).
+                // 5 фактов → 5 опций в SelectMenu, 4 кнопки действий.
                 var draft = NewDraft();
                 draft.Clan = "Вентру";
                 for (int i = 0; i < VampireAdvantagesCatalog.MaxBackgroundsPerCharacter; i++)
@@ -950,27 +952,34 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<SelectMenuComponent>()
                     .ToList();
-                // До рефактора было 5 меню (по одному на факт). Сейчас — 1.
                 Assert.Single(menus);
-                // 5 фактов × 3 опции (без − ранг для rank==1) = 15
-                Assert.Equal(VampireAdvantagesCatalog.MaxBackgroundsPerCharacter * 3, menus[0].Options.Count);
+                Assert.Equal(VampireAdvantagesCatalog.MaxBackgroundsPerCharacter, menus[0].Options.Count);
             }
 
             [Fact]
             public void BuildBackgroundsStep_AllFactsOptionsWithRankIncrease()
             {
-                // При инкременте ранга у одного факта появляется 4-я опция − ранг.
+                // SelectMenu по-прежнему 1 опция на факт (выбор), а кнопки ±/✎/🗑 — отдельные.
                 var draft = NewDraft();
                 draft.Clan = "Вентру";
                 VampireAdvantagesResolver.AddBackground(draft, "Стая");
                 VampireAdvantagesResolver.IncrementBackground(draft, "Стая"); // ранг = 2
-                var comp = VampireWizardComponents.BuildForBackgroundsStep(draft);
+                var comp = VampireWizardComponents.BuildForBackgroundsStep(draft, selectedBackground: "Стая");
                 var menus = comp.Components.OfType<ActionRowComponent>()
                     .SelectMany(r => r.Components)
                     .OfType<SelectMenuComponent>()
                     .ToList();
                 Assert.Single(menus);
-                // 1 фактов × 4 опции (rank > 1, есть − ранг) = 4
-                Assert.Equal(4, menus[0].Options.Count);
+                // 1 факт → 1 опция выбора
+                Assert.Single(menus[0].Options);
+                // + 4 кнопки действий: − ранг, + ранг, ✎ переименовать, 🗑 удалить.
+                var buttons = comp.Components.OfType<ActionRowComponent>()
+                    .SelectMany(r => r.Components)
+                    .OfType<Discord.ButtonComponent>()
+                    .ToList();
+                Assert.Contains(buttons, b => b.CustomId.Contains("background_dec"));
+                Assert.Contains(buttons, b => b.CustomId.Contains("background_inc"));
+                Assert.Contains(buttons, b => b.CustomId.Contains("background_rename"));
+                Assert.Contains(buttons, b => b.CustomId.Contains("background_remove"));
             }
         }

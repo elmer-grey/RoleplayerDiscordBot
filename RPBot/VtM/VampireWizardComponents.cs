@@ -108,6 +108,8 @@ public enum VampireWizardAction
                 DisciplineRename,
                 /// <summary>Добавить факт биографии (Шаг 4.2, открывает текстовый ввод имени).</summary>
                 BackgroundAdd,
+                /// <summary>Выбрать факт в SelectMenu (Шаг 4.2). Action-arg = имя факта.</summary>
+                BackgroundSelect,
                 /// <summary>Удалить факт биографии (Шаг 4.2). Action-arg = имя факта.</summary>
                 BackgroundRemove,
                 /// <summary>Переименовать факт биографии (Шаг 4.2, открывает текстовый ввод). Action-arg = старое имя.</summary>
@@ -176,6 +178,17 @@ public static class VampireWizardComponents
     public const string Prefix = "vtm_wiz";
 
     /// <summary>
+    /// Собрать customId для «заглушки» (placeholder-кнопка, ничего
+    /// не делает). Каждая такая кнопка в одном сообщении должна иметь
+    /// уникальный customId, иначе Discord API вернёт
+    /// <c>50035 COMPONENT_CUSTOM_ID_DUPLICATED</c>.
+    /// <para>Используйте разные <paramref name="slot"/> для разных
+    /// кнопок в одном ряду/сообщении (например, "row3a", "row3b").</para>
+    /// </summary>
+    public static string BuildNoopCustomId(Guid characterId, string slot)
+        => $"{Prefix}:noop:{characterId:N}:{slot}";
+
+    /// <summary>
     /// Собрать набор кнопок для шага 1 (концепция) с учётом текущего состояния черновика.
     /// </summary>
     /// <param name="draft">Текущий черновик персонажа (для определения, какие кнопки показывать).</param>
@@ -194,15 +207,20 @@ public static class VampireWizardComponents
           .WithButton("Натура", BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId), ButtonStyle.Secondary)
           .WithButton("Маска",  BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId), ButtonStyle.Secondary);
 
-        // Ряд 2: сир (опционально).
+        // Ряд 2: сир (опционально). Одна кнопка-свитчер:
+        // пусто → «Указать сира»; заполнено → «Сир: <имя>»
+        // (нажатие очищает). Прячем «Очистить» отдельной кнопкой,
+        // так как опциональное поле и очистка через повторное
+        // нажатие той же кнопки естественна.
         if (string.IsNullOrWhiteSpace(draft.Sire))
         {
             cb.WithButton("Указать сира", BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary);
         }
         else
         {
-            cb.WithButton($"Сир: {TruncateLabel(draft.Sire, 18)}", BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary)
-              .WithButton("Очистить сира", BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton($"Сир: {TruncateLabel(draft.Sire, 18)} (нажмите, чтобы очистить)",
+                BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId),
+                ButtonStyle.Secondary);
         }
 
         // Ряд 3: поколение (3-15). Дефолт 13.
@@ -213,18 +231,18 @@ public static class VampireWizardComponents
             cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary);
         }
 
-        // Ряд 4: описание (bio) — единая кнопка. Если поле пустое —
-        // "Описание" (откроет модал для ввода). Если заполнено —
-        // "Описание: <превью>" (тоже модал, можно редактировать или
-        // оставить пустым) + отдельная "Очистить".
+        // Ряд 4: описание (bio, опционально) — аналогично Сиру:
+        // одна кнопка-свитчер. Пусто → «Описание» (открыть ввод);
+        // заполнено → «Описание: <превью>» (нажатие очищает).
         if (string.IsNullOrWhiteSpace(draft.Bio))
         {
             cb.WithButton("Описание", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary);
         }
         else
         {
-            cb.WithButton($"Описание: {TruncateLabel(draft.Bio, 18)}", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary)
-              .WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton($"Описание: {TruncateLabel(draft.Bio, 18)} (нажмите, чтобы очистить)",
+                BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId),
+                ButtonStyle.Secondary);
         }
 
         // Ряд 5: «Далее» (если шаг завершён) + «Отмена».
@@ -367,22 +385,24 @@ public static class VampireWizardComponents
                 {
                     // Атрибут выбран, но приоритет групп ещё не задан — кнопки
                     // −/+ выключены, показываем noop с подсказкой.
-                    cb.WithButton("− …", "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                    cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "attr-row3a"),
                         ButtonStyle.Secondary, disabled: true);
-                    cb.WithButton("Сначала выберите приоритет (выпадающее меню выше)",
-                        "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                    cb.WithButton("Сначала выберите приоритет (меню выше)",
+                        BuildNoopCustomId(draft.CharacterId, "attr-row3b"),
                         ButtonStyle.Secondary, disabled: true);
                 }
                 else
                 {
-                    cb.WithButton("Выберите атрибут в меню выше", "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                    cb.WithButton("Выберите атрибут (меню выше)",
+                        BuildNoopCustomId(draft.CharacterId, "attr-row3"),
                         ButtonStyle.Secondary, disabled: true);
                 }
 
                 // Ряд 4: навигация по группам.
                 cb.WithButton("◀ Группа", BuildCustomIdWithArg(VampireWizardAction.AttrPagePrev, draft.CharacterId, group.ToString()),
                     ButtonStyle.Secondary);
-                cb.WithButton($"Группа: {GroupLabel(group)}", "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                cb.WithButton($"Группа: {GroupLabel(group)}",
+                    BuildNoopCustomId(draft.CharacterId, $"attr-row4-group-{group}"),
                     ButtonStyle.Secondary, disabled: true); // плейсхолдер
                 cb.WithButton("Группа ▶", BuildCustomIdWithArg(VampireWizardAction.AttrPageNext, draft.CharacterId, group.ToString()),
                     ButtonStyle.Secondary);
@@ -515,16 +535,16 @@ public static class VampireWizardComponents
                                     }
                                     else if (selInGroup && !HasAbilityPriority(draft))
                                     {
-                                        cb.WithButton("− …", "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                                        cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "ab-row3a"),
                                             ButtonStyle.Secondary, disabled: true);
-                                        cb.WithButton("Сначала выберите приоритет (выпадающее меню выше)",
-                                            "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                                        cb.WithButton("Сначала выберите приоритет (меню выше)",
+                                            BuildNoopCustomId(draft.CharacterId, "ab-row3b"),
                                             ButtonStyle.Secondary, disabled: true);
                                     }
                                     else
                                     {
-                                        cb.WithButton("Выберите способность в меню выше",
-                                            "vtm_wiz:noop:" + draft.CharacterId.ToString("N"),
+                                        cb.WithButton("Выберите способность (меню выше)",
+                                            BuildNoopCustomId(draft.CharacterId, "ab-row3"),
                                             ButtonStyle.Secondary, disabled: true);
                                     }
 
@@ -602,15 +622,15 @@ public static class VampireWizardComponents
                                 }
 
                                 /// <summary>
-                                /// UI Шага 4.2 «Факты биографии»: кнопка «Добавить факт» + один SelectMenu
-                                /// со всеми фактами (по 4 опции на факт: + ранг, − ранг, Переименовать, Удалить).
+                                /// UI Шага 4.2 «Факты биографии»: кнопка «Добавить факт» + SelectMenu
+                                /// выбора активного факта + 4 кнопки действий (− ранг, + ранг, ✎ переименовать, 🗑 удалить),
+                                /// аналогично Шагам 2 и 3.
                                 /// </summary>
                                 /// <remarks>
-                                /// Раньше каждому факту соответствовал отдельный SelectMenu в отдельной ActionRow,
-                                /// что ограничивало UI 2 фактами из-за лимита Discord (5 ActionRow на сообщение).
-                                /// Сейчас все факты в одном SelectMenu: 6 × 4 = 24 опции, влезает в лимит 25.
+                                /// Кнопки действий рендерятся только если <paramref name="selectedBackground"/> непуст
+                                /// и факт существует; иначе выводится «выберите факт выше».
                                 /// </remarks>
-                                public static MessageComponent BuildForBackgroundsStep(VampireCharacter draft)
+                                public static MessageComponent BuildForBackgroundsStep(VampireCharacter draft, string? selectedBackground = null)
                                 {
                                     if (draft == null) throw new ArgumentNullException(nameof(draft));
                                     if (draft.CharacterId == Guid.Empty)
@@ -629,12 +649,31 @@ public static class VampireWizardComponents
                                         ButtonStyle.Secondary,
                                         disabled: addFactDisabled);
 
-                                    // Ряд 2 (опционально): один SelectMenu со всеми фактами.
+                                    // Ряд 2: SelectMenu выбора активного факта (если есть хоть один).
                                     if (draft.Backgrounds != null && draft.Backgrounds.Count > 0)
                                     {
                                         var allMenu = BuildBackgroundSelect(draft);
                                         if (allMenu != null) cb.WithSelectMenu(allMenu);
                                     }
+
+                                    // Ряд 3: 4 кнопки действий над активным фактом (−, +, ✎, 🗑).
+                                    int? selectedRank = null;
+                                    if (!string.IsNullOrWhiteSpace(selectedBackground)
+                                        && draft.Backgrounds != null
+                                        && draft.Backgrounds.TryGetValue(selectedBackground!, out var r))
+                                    {
+                                        selectedRank = r;
+                                    }
+                                    var hasSelection = selectedRank.HasValue;
+                                    var decDisabled = !hasSelection || selectedRank!.Value <= 1;
+                                    var incDisabled = !hasSelection || selectedRank!.Value >= VampireAdvantagesCatalog.PerFieldCap;
+                                    var renameDisabled = !hasSelection;
+                                    var removeDisabled = !hasSelection;
+
+                                    cb.WithButton("− ранг", BuildCustomId(VampireWizardAction.BackgroundDec, draft.CharacterId), ButtonStyle.Secondary, disabled: decDisabled)
+                                      .WithButton("+ ранг", BuildCustomId(VampireWizardAction.BackgroundInc, draft.CharacterId), ButtonStyle.Secondary, disabled: incDisabled)
+                                      .WithButton("✎ Переименовать", BuildCustomIdWithArg(VampireWizardAction.BackgroundRename, draft.CharacterId, selectedBackground ?? string.Empty), ButtonStyle.Secondary, disabled: renameDisabled)
+                                      .WithButton("🗑 Удалить", BuildCustomIdWithArg(VampireWizardAction.BackgroundRemove, draft.CharacterId, selectedBackground ?? string.Empty), ButtonStyle.Danger, disabled: removeDisabled);
 
                                     cb.WithButton("⬅ Назад (4.1)", BuildCustomId(VampireWizardAction.BackToDisciplines, draft.CharacterId), ButtonStyle.Secondary)
                                       .WithButton("Сбросить экран", BuildCustomId(VampireWizardAction.ResetAdvBackgrounds, draft.CharacterId), ButtonStyle.Secondary)
@@ -1129,49 +1168,28 @@ public static class VampireWizardComponents
                                 }
 
                                 /// <summary>
-                                /// SelectMenu Шага 4.2: все факты в одном меню (6 × 4 = 24 опции максимум).
-                                /// Каждая опция: <c>value = "{operation}:{name}"</c>, где operation ∈
-                                /// <c>+:rank</c>, <c>−:rank</c>, <c>rename</c>, <c>remove</c>.
+                                /// SelectMenu Шага 4.2: выбор активного факта для редактирования кнопками
+                                /// −/+ / Переименовать / Удалить (как в Шаге 2 и 3).
+                                /// Каждая опция: <c>value = "{name}"</c>.
                                 /// </summary>
                                 private static SelectMenuBuilder? BuildBackgroundSelect(VampireCharacter draft)
                                 {
                                     if (draft.Backgrounds == null || draft.Backgrounds.Count == 0) return null;
 
                                     var menu = new SelectMenuBuilder()
-                                        .WithCustomId(BuildCustomId(VampireWizardAction.BackgroundInc, draft.CharacterId))
-                                        .WithPlaceholder($"Факты биографии ({draft.Backgrounds.Count} шт.)");
+                                        .WithCustomId(BuildCustomId(VampireWizardAction.BackgroundSelect, draft.CharacterId))
+                                        .WithPlaceholder($"Факты биографии ({draft.Backgrounds.Count} шт.) — выберите активный");
 
                                     foreach (var kv in draft.Backgrounds)
                                     {
                                         var name = kv.Key;
                                         var rank = kv.Value;
-                                        var nameShort = Truncate(name, 18);
-
-                                        var incDesc = rank >= VampireAdvantagesCatalog.PerFieldCap
-                                            ? $"уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}"
-                                            : $"поднять ранг «{nameShort}» на 1";
-                                        menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"+ ранг «{nameShort}» ({rank})")
-                                            .WithValue($"+:rank:{name}")
-                                            .WithDescription(incDesc));
-
-                                        if (rank > 1)
-                                        {
-                                            menu.AddOption(new SelectMenuOptionBuilder()
-                                                .WithLabel($"− ранг «{nameShort}» ({rank})")
-                                                .WithValue($"−:rank:{name}")
-                                                .WithDescription($"опустить ранг «{nameShort}» на 1"));
-                                        }
+                                        var nameShort = Truncate(name, 32);
 
                                         menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"✎ Переименовать «{nameShort}»")
-                                            .WithValue($"rename:{name}")
-                                            .WithDescription($"ввести новое имя для «{nameShort}» в ЛС"));
-
-                                        menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"🗑 Удалить «{nameShort}»")
-                                            .WithValue($"remove:{name}")
-                                            .WithDescription($"полностью убрать «{nameShort}»"));
+                                            .WithLabel($"«{nameShort}» (ранг {rank})")
+                                            .WithValue(name)
+                                            .WithDescription($"выбрать «{nameShort}» для редактирования"));
                                     }
 
                                     return menu;
@@ -1425,6 +1443,7 @@ public static class VampireWizardComponents
             VampireWizardAction.DisciplineDec        => "discipline_dec",
             VampireWizardAction.DisciplineRename     => "discipline_rename",
             VampireWizardAction.BackgroundAdd        => "background_add",
+            VampireWizardAction.BackgroundSelect     => "background_select",
             VampireWizardAction.BackgroundRemove     => "background_remove",
             VampireWizardAction.BackgroundRename     => "background_rename",
             VampireWizardAction.BackgroundInc        => "background_inc",
@@ -1501,6 +1520,7 @@ public static class VampireWizardComponents
             case "discipline_dec":        action = VampireWizardAction.DisciplineDec;        return true;
             case "discipline_rename":     action = VampireWizardAction.DisciplineRename;     return true;
             case "background_add":        action = VampireWizardAction.BackgroundAdd;        return true;
+            case "background_select":     action = VampireWizardAction.BackgroundSelect;     return true;
             case "background_remove":     action = VampireWizardAction.BackgroundRemove;     return true;
             case "background_rename":     action = VampireWizardAction.BackgroundRename;     return true;
             case "background_inc":        action = VampireWizardAction.BackgroundInc;        return true;

@@ -161,7 +161,7 @@ public sealed class VampireCommands
 
                         case VampireWizardAction.SetSire:
                             await AskAndStoreAsync(component, session, "sire",
-                                "Введите имя **сира** (Sire) — кто обратил персонажа. Пустое сообщение = очистить.");
+                                "Введите имя **сира** (Sire) — кто обратил персонажа.");
                             return;
 
                         case VampireWizardAction.ClearSire:
@@ -171,7 +171,7 @@ public sealed class VampireCommands
 
                         case VampireWizardAction.SetGeneration:
                             await AskAndStoreAsync(component, session, "generation",
-                                "Введите **поколение** персонажа (число от 3 до 15; дефолт 13). Пустое сообщение = сброс к 13.");
+                                "Введите **поколение** персонажа (число от 3 до 15; дефолт 13).");
                             return;
 
                         case VampireWizardAction.ResetGeneration:
@@ -995,7 +995,10 @@ public sealed class VampireCommands
                 }
             }
             catch { /* не критично */ }
-            await component.RespondEphemeralAsync("✅ Обновлено.");
+            // Эфемерное «✅ Обновлено» убрано: оно лишнее (DM-сообщение
+            // уже обновлено ModifyAsync), плюс создаёт 3-сек давление на
+            // RerenderWizardAsync. Для индикации успеха достаточно того,
+            // что DM-сообщение обновилось.
         }
 
         /// <summary>
@@ -1016,7 +1019,7 @@ public sealed class VampireCommands
                 }
             }
             catch { /* не критично */ }
-            await component.RespondEphemeralAsync("✅ Обновлено.");
+            // Без «✅ Обновлено» — см. RerenderWizardAsync.
         }
 
         private static async Task RerenderAdvantagesInternal(IUserMessage um, VampireWizardSession session)
@@ -1033,7 +1036,7 @@ public sealed class VampireCommands
                 case VampireWizardAdvantagesSubStep.Backgrounds:
                     {
                         var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
-                        var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft);
+                        var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft, session.BackgroundSelected);
                         await um.ModifyAsync(m => { m.Content = text; m.Components = components; });
                         return;
                     }

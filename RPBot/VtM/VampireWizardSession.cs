@@ -155,6 +155,13 @@ public sealed class VampireWizardSession
     /// </summary>
     public string? AbilitySelected { get; set; }
 
+    /// <summary>
+    /// Шаг 4.2: имя факта биографии, который сейчас «выбран» (через SelectMenu)
+    /// для редактирования кнопками − ранг / + ранг / ✎ переименовать / 🗑 удалить.
+    /// null — ничего не выбрано.
+    /// </summary>
+    public string? BackgroundSelected { get; set; }
+
     /// <summary>Шаг 5: текущий шаг каскада распределения свободных пунктов.</summary>
     public VampireFreebieCascadeStep FreebieCascadeStep { get; set; } = VampireFreebieCascadeStep.None;
 

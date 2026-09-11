@@ -223,34 +223,42 @@ internal sealed class VampireCharacterCommands
         // DeferAsync сразу — иначе Discord через 3 сек покажет
         // «Приложение не отвечает» (CreateDMChannelAsync + рендер
         // первого экрана в ЛС могут занять >3 сек на медленном канале).
+        // Но: если Defer падает (типично 10062 «Unknown interaction» —
+        // токен уже невалиден), то FollowupAsync в конце упадёт с
+        // 10015 «Unknown Webhook». Запоминаем флаг и в конце выбираем
+        // между FollowupAsync (если Defer прошёл) и RespondAsync (если
+        // нет; если и он не сработает — молча выходим: DM-сообщение
+        // визарда юзер всё равно получит).
+        bool deferSucceeded;
         try
         {
             await command.DeferAsync(ephemeral: true);
+            deferSucceeded = true;
         }
         catch (Exception deferEx)
         {
             BotLogger.Warn(LogCategory.Cmd, $"[VampireCreate] DeferAsync failed: {deferEx.Message}");
-            // Если Defer упал — реагируем обычным способом.
+            deferSucceeded = false;
         }
 
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.FollowupAsync("Команда доступна только на сервере.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Команда доступна только на сервере.", ephemeral: true);
             return;
         }
 
         var guild = (command.Channel as SocketGuildChannel)?.Guild;
         if (guild == null)
         {
-            await command.FollowupAsync("Не удалось получить гильдию для запуска визарда.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось получить гильдию для запуска визарда.", ephemeral: true);
             return;
         }
 
         var user = guild.GetUser(command.User.Id);
         if (user == null)
         {
-            await command.FollowupAsync("Не удалось определить пользователя на сервере.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось определить пользователя на сервере.", ephemeral: true);
             return;
         }
 
@@ -291,7 +299,7 @@ internal sealed class VampireCharacterCommands
         }
         catch (Exception ex)
         {
-            await command.FollowupAsync(
+            await RespondOrFollowupAsync(command, deferSucceeded,
                 $"Не удалось открыть личные сообщения: {ex.Message}. " +
                 "Разблокируйте ЛС в настройках Discord и повторите.",
                 ephemeral: true);
@@ -304,15 +312,41 @@ internal sealed class VampireCharacterCommands
         }
         catch (Exception ex)
         {
-            await command.FollowupAsync(
+            await RespondOrFollowupAsync(command, deferSucceeded,
                 $"Ошибка при отправке первого экрана визарда в ЛС: {ex.Message}",
                 ephemeral: true);
             return;
         }
 
-        await command.FollowupAsync(
+        await RespondOrFollowupAsync(command, deferSucceeded,
             "📨 Запрос на создание персонажа получен. Продолжение — в личных сообщениях с ботом.",
             ephemeral: true);
+    }
+
+    /// <summary>
+    /// Ответить пользователю либо через FollowupAsync (если Defer прошёл),
+    /// либо через первичный RespondAsync (если Defer упал). Любые ошибки
+    /// сети глотаются — DM-сообщение визарда юзер уже получил/увидит.
+    /// </summary>
+    private static async Task RespondOrFollowupAsync(SocketSlashCommand command, bool deferSucceeded, string text, bool ephemeral)
+    {
+        try
+        {
+            if (deferSucceeded)
+            {
+                await command.FollowupAsync(text, ephemeral: ephemeral);
+            }
+            else
+            {
+                await command.RespondAsync(text, ephemeral: ephemeral);
+            }
+        }
+        catch (Exception ex)
+        {
+            // 10062/10015 — токен протух; ничего не сделать, юзер
+            // увидит «Приложение не отвечает» или сообщение в DM.
+            BotLogger.Warn(LogCategory.Cmd, $"[VampireCreate] RespondOrFollowup failed: {ex.Message}");
+        }
     }
 
     // ── Private helpers (sheet DM/public) ─────────────────────────────────────

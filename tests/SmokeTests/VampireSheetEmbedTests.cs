@@ -207,9 +207,11 @@ public class VampireSheetEmbedTests
     public void Build_Characteristics_ContainsAllThreeGroups()
     {
         // Характеристики разнесены по трём inline-колонкам (Физ/Соц/Мент),
-        // как у Способностей. Заголовки групп ищутся во всех полях embed-а.
+        // как у Способностей. Заголовки групп живут в Name inline-полей,
+        // тела — в Value. Ищем по всем полям.
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Физические", allText);
         Assert.Contains("Социальные", allText);
         Assert.Contains("Ментальные", allText);
@@ -235,7 +237,8 @@ public class VampireSheetEmbedTests
     public void Build_Abilities_ContainAllThreeGroups()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Таланты", allText);
         Assert.Contains("Навыки", allText);
         Assert.Contains("Знания", allText);
@@ -248,7 +251,8 @@ public class VampireSheetEmbedTests
     public void Build_Abilities_SpecializationShown_WhenDotsAtLeast4()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("плавание", allText); // specialization for Атлетика
     }
 
@@ -259,7 +263,8 @@ public class VampireSheetEmbedTests
         c.Specializations = new() { ["Атлетика"] = "плавание" };
         c.Attributes["Атлетика"] = 2;
         var embed = VampireSheetEmbed.Build(c);
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.DoesNotContain("плавание", allText);
     }
 
@@ -269,7 +274,8 @@ public class VampireSheetEmbedTests
     public void Build_Advantages_ContainsThreeSubheaders()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Дисциплины", allText);
         Assert.Contains("Факты биографии", allText);
         Assert.Contains("Добродетели", allText);
@@ -279,7 +285,8 @@ public class VampireSheetEmbedTests
     public void Build_Disciplines_ListsAll()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Стойкость", allText);
         Assert.Contains("Потенциал", allText);
     }
@@ -288,7 +295,8 @@ public class VampireSheetEmbedTests
     public void Build_Backgrounds_ListsAll()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Старейшина", allText);
         Assert.Contains("Ресурсы", allText);
     }
@@ -297,7 +305,8 @@ public class VampireSheetEmbedTests
     public void Build_Virtues_ShowsBothNames()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var allText = string.Join("\n", embed.Fields.Select(f => f.Value.ToString() ?? ""));
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Совесть/Решимость", allText);
         Assert.Contains("Самоконтроль/Инстинкты", allText);
         Assert.Contains("Смелость", allText);

@@ -44,7 +44,11 @@ namespace RPBot
             {
                 var ex = args.ExceptionObject as Exception;
                 var timestamp = DateTimeOffset.Now.ToString("yyyyMMdd_HHmmss");
-                var crashDir = Path.Combine(BotConfig.GetDataDirectory(), "crashes");
+                // ✅ Round 7-X: крэши пишем рядом с логами, а не в Data/.
+                // Раньше Data/crashes копился рядом с пользовательскими JSON
+                // и засорял резервные копии. Теперь — Logs/crashes/ под тем же
+                // корнем данных, что и сами логи.
+                var crashDir = Path.Combine(BotConfig.GetLogsDirectory(), "crashes");
                 Directory.CreateDirectory(crashDir);
                 var crashFile = Path.Combine(crashDir, $"crash_{timestamp}.txt");
                 var content = $"{ex?.GetType().FullName}: {ex?.Message}\n{ex?.StackTrace}\n";
@@ -4794,8 +4798,13 @@ await Task.CompletedTask;
                                             await HandleVampireWizardAbilitySelectAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:discipline_inc:"))
                                             await HandleVampireWizardDisciplineSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:background_inc:"))
-                                            await HandleVampireWizardBackgroundSelectAsync(component);
+                                        else if (cid.StartsWith("vtm_wiz:background_select:"))
+                                            await HandleVampireWizardBackgroundSelectMenuAsync(component);
+                                        else if (cid.StartsWith("vtm_wiz:background_inc:")
+                                              || cid.StartsWith("vtm_wiz:background_dec:")
+                                              || cid.StartsWith("vtm_wiz:background_rename:")
+                                              || cid.StartsWith("vtm_wiz:background_remove:"))
+                                            await HandleVampireWizardBackgroundActionAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:virtue_inc:"))
                                             await HandleVampireWizardVirtueSelectAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:finishing_inc:"))
@@ -5353,11 +5362,10 @@ await Task.CompletedTask;
                                                     }
 
                                                     /// <summary>
-                                                    /// Обработка SelectMenu Шага 4.2 (Факты биографии).
-                                                    /// CustomId: <c>vtm_wiz:background_inc:{cid}:{BackgroundName}</c>, value:
-                                                    /// <c>+:rank</c> / <c>−:rank</c> / <c>remove</c> / <c>rename</c>.
+                                                    /// Обработка SelectMenu Шага 4.2 (Факты биографии) — выбор активного факта.
+                                                    /// CustomId: <c>vtm_wiz:background_select:{cid}</c>, value: <c>{BackgroundName}</c>.
                                                     /// </summary>
-                                                    private async Task HandleVampireWizardBackgroundSelectAsync(SocketMessageComponent component)
+                                                    private async Task HandleVampireWizardBackgroundSelectMenuAsync(SocketMessageComponent component)
                                                     {
                                                         try
                                                         {
@@ -5380,60 +5388,143 @@ await Task.CompletedTask;
 
                                                             if (!VampireWizardComponents.TryParse(
                                                                 component.Data.CustomId, out var action, out _)
-                                                                || action != VampireWizardAction.BackgroundInc)
+                                                                || action != VampireWizardAction.BackgroundSelect)
                                                             {
-                                                                await component.RespondAsync("⚠️ Не удалось разобрать customId факта.", ephemeral: true);
+                                                                await component.RespondAsync("⚠️ Не удалось разобрать customId выбора факта.", ephemeral: true);
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.RespondAsync("⚠️ Не выбрано действие.", ephemeral: true);
+                                                                await component.RespondAsync("⚠️ Факт не выбран.", ephemeral: true);
                                                                 return;
                                                             }
-                                                            // Формат value: "{operation}:{name}", где operation ∈
-                                                            // "+:rank", "−:rank", "rename", "remove".
-                                                            var raw = selected.First();
-                                                            var sepIdx = raw.IndexOf(':');
-                                                            if (sepIdx <= 0 || sepIdx >= raw.Length - 1)
-                                                            {
-                                                                await component.RespondAsync($"⚠️ Неизвестное действие: {raw}", ephemeral: true);
-                                                                return;
-                                                            }
-                                                            var op = raw.Substring(0, sepIdx);
-                                                            var bgName = raw.Substring(sepIdx + 1);
 
-                                                            VampireAdvantagesResolver.Decision dec;
-                                                            string okLabel;
-                                                            if (op == "+:rank")
+                                                            var bgName = selected.First();
+                                                            if (session.Draft.Backgrounds == null
+                                                                || !session.Draft.Backgrounds.ContainsKey(bgName))
                                                             {
-                                                                dec = VampireAdvantagesResolver.IncrementBackground(session.Draft, bgName);
-                                                                okLabel = $"+ ранг «{bgName}»";
+                                                                await component.RespondAsync($"⚠️ Факт «{bgName}» не найден.", ephemeral: true);
+                                                                return;
                                                             }
-                                                            else if (op == "−:rank" || op == "-:rank")
+
+                                                            session.BackgroundSelected = bgName;
+                                                            try
                                                             {
-                                                                dec = VampireAdvantagesResolver.DecrementBackground(session.Draft, bgName);
-                                                                okLabel = $"− ранг «{bgName}»";
+                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                await VampireWizardDmHandler.RenderBackgroundsStepAsync(dm, session);
                                                             }
-                                                            else if (op == "remove")
+                                                            catch (Exception ex)
                                                             {
-                                                                dec = VampireAdvantagesResolver.RemoveBackground(session.Draft, bgName);
-                                                                okLabel = $"удалён «{bgName}»";
+                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после выбора факта: {ex.Message}");
                                                             }
-                                                            else if (op == "rename")
+                                                            await component.RespondAsync($"✅ Активный факт: «{bgName}».", ephemeral: true);
+                                                        }
+                                                        catch (Exception ex)
+                                                        {
+                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardBackgroundSelectMenuAsync: {ex.Message}");
+                                                            try
                                                             {
-                                                                // Открываем текстовый ввод для нового имени.
-                                                                session.PendingBackgroundOp = bgName;
+                                                                if (!component.HasResponded)
+                                                                    await component.RespondAsync("⚠️ Ошибка при выборе факта.", ephemeral: true);
+                                                            }
+                                                            catch { }
+                                                        }
+                                                    }
+
+                                                    /// <summary>
+                                                    /// Обработка кнопок Шага 4.2 (Факты биографии): − ранг, + ранг,
+                                                    /// ✎ переименовать, 🗑 удалить. Действуют над <c>session.BackgroundSelected</c>
+                                                    /// (для Inc/Dec) или над arg из CustomId (для Remove/Rename).
+                                                    /// </summary>
+                                                    private async Task HandleVampireWizardBackgroundActionAsync(SocketMessageComponent component)
+                                                    {
+                                                        try
+                                                        {
+                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
+                                                            if (session == null)
+                                                            {
                                                                 await component.RespondAsync(
-                                                                    $"✏️ Введите новое имя для факта «{bgName}» (текстом в этом ЛС).",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
-                                                            else
+                                                            if (session.Step != VampireWizardStep.Advantages
+                                                                || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Backgrounds)
                                                             {
-                                                                await component.RespondAsync($"⚠️ Неизвестное действие: {raw}", ephemeral: true);
+                                                                await component.RespondAsync(
+                                                                    "⚠️ Это действие доступно только на Шаге 4.2 (факты).",
+                                                                    ephemeral: true);
                                                                 return;
+                                                            }
+
+                                                            if (!VampireWizardComponents.TryParse(
+                                                                component.Data.CustomId, out var action, out _))
+                                                            {
+                                                                await component.RespondAsync("⚠️ Не удалось разобрать customId факта.", ephemeral: true);
+                                                                return;
+                                                            }
+
+                                                            // Для Inc/Dec берём активный факт из сессии; для Remove/Rename — из arg.
+                                                            string? bgName = null;
+                                                            bool opensTextInput = false;
+                                                            switch (action)
+                                                            {
+                                                                case VampireWizardAction.BackgroundInc:
+                                                                case VampireWizardAction.BackgroundDec:
+                                                                    bgName = session.BackgroundSelected;
+                                                                    break;
+                                                                case VampireWizardAction.BackgroundRemove:
+                                                                case VampireWizardAction.BackgroundRename:
+                                                                    bgName = VampireCommandHelpers.ExtractCustomIdArg(component.Data.CustomId);
+                                                                    break;
+                                                            }
+
+                                                            if (string.IsNullOrWhiteSpace(bgName))
+                                                            {
+                                                                await component.RespondAsync(
+                                                                    "⚠️ Сначала выберите факт в выпадающем списке выше.",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+
+                                                            if (session.Draft.Backgrounds == null
+                                                                || !session.Draft.Backgrounds.ContainsKey(bgName!))
+                                                            {
+                                                                await component.RespondAsync($"⚠️ Факт «{bgName}» не найден.", ephemeral: true);
+                                                                return;
+                                                            }
+
+                                                            VampireAdvantagesResolver.Decision dec;
+                                                            string okLabel;
+                                                            switch (action)
+                                                            {
+                                                                case VampireWizardAction.BackgroundInc:
+                                                                    dec = VampireAdvantagesResolver.IncrementBackground(session.Draft, bgName!);
+                                                                    okLabel = $"+ ранг «{bgName}»";
+                                                                    break;
+                                                                case VampireWizardAction.BackgroundDec:
+                                                                    dec = VampireAdvantagesResolver.DecrementBackground(session.Draft, bgName!);
+                                                                    okLabel = $"− ранг «{bgName}»";
+                                                                    break;
+                                                                case VampireWizardAction.BackgroundRemove:
+                                                                    dec = VampireAdvantagesResolver.RemoveBackground(session.Draft, bgName!);
+                                                                    okLabel = $"удалён «{bgName}»";
+                                                                    // Если удалили активный факт — сбрасываем выбор.
+                                                                    if (dec.IsSuccess && session.BackgroundSelected == bgName)
+                                                                        session.BackgroundSelected = null;
+                                                                    break;
+                                                                case VampireWizardAction.BackgroundRename:
+                                                                    // Открываем текстовый ввод для нового имени.
+                                                                    session.PendingBackgroundOp = bgName!;
+                                                                    await component.RespondAsync(
+                                                                        $"✏️ Введите новое имя для факта «{bgName}» (текстом в этом ЛС).",
+                                                                        ephemeral: true);
+                                                                    return;
+                                                                default:
+                                                                    await component.RespondAsync("⚠️ Неизвестное действие.", ephemeral: true);
+                                                                    return;
                                                             }
 
                                                             if (!dec.IsSuccess)
@@ -5449,13 +5540,13 @@ await Task.CompletedTask;
                                                             }
                                                             catch (Exception ex)
                                                             {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после select: {ex.Message}");
+                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после действия: {ex.Message}");
                                                             }
                                                             await component.RespondAsync($"✅ {okLabel}: {dec.Message}", ephemeral: true);
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardBackgroundSelectAsync: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardBackgroundActionAsync: {ex.Message}");
                                                             try
                                                             {
                                                                 if (!component.HasResponded)
@@ -6156,7 +6247,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             // Ошибка живёт 5 секунд, чтобы игрок прочитал, потом автоудаление.
             WizardMessageCleaner.ScheduleAsync(err, 5);
             await message.AddReactionAsync(new Emoji("❌"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
             session.PendingDisciplineRename = oldName; // повторить попытку
             return true;
         }
@@ -6170,7 +6260,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.1 после rename: {ex.Message}");
         }
         await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
         return true;
     }
 
@@ -6188,7 +6277,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
             WizardMessageCleaner.ScheduleAsync(err, 5);
             await message.AddReactionAsync(new Emoji("❌"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
             session.PendingBackgroundOp = op; // повторить попытку
             return true;
         }
@@ -6202,7 +6290,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после text-input: {ex.Message}");
         }
         await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
         return true;
     }
 
@@ -6210,9 +6297,11 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     if (string.IsNullOrEmpty(session.PendingField))
     {
         // Не запрошен ввод — подсказываем, что визард ждёт кнопок.
-        await message.Channel.SendMessageAsync(
+        var hint = await message.Channel.SendMessageAsync(
             "ℹ️ Сейчас я жду нажатия кнопки в визарде. Текст пока не нужен. " +
             "Если хотите отменить — нажмите «Отмена» в визарде.");
+        // Подсказка должна исчезнуть сама через 10 секунд, чтобы DM не захламлялся.
+        WizardMessageCleaner.ScheduleAsync(hint, 10);
         return true;
     }
 
@@ -6225,7 +6314,8 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             var paramName = field.Substring("spec:".Length);
             if (string.IsNullOrWhiteSpace(paramName))
             {
-                await message.Channel.SendMessageAsync("⚠️ Не указано имя параметра для специализации.");
+                var warn = await message.Channel.SendMessageAsync("⚠️ Не указано имя параметра для специализации.");
+                WizardMessageCleaner.ScheduleAsync(warn, 5);
                 return true;
             }
 
@@ -6237,7 +6327,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
                 var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
                 WizardMessageCleaner.ScheduleAsync(err, 5);
                 await message.AddReactionAsync(new Emoji("❌"));
-                WizardMessageCleaner.ScheduleAsync(message, 5);
                 session.PendingField = field; // повторить попытку
                 return true;
             }
@@ -6252,7 +6341,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после spec_set: {ex.Message}");
             }
             await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
             return true;
         }
 
@@ -6272,7 +6360,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         var err = await message.Channel.SendMessageAsync($"⚠️ Ошибка при сохранении: {ex.Message}");
         WizardMessageCleaner.ScheduleAsync(err, 5);
         await message.AddReactionAsync(new Emoji("❌"));
-        WizardMessageCleaner.ScheduleAsync(message, 5);
         return true;
     }
 
@@ -6281,7 +6368,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         var err = await message.Channel.SendMessageAsync($"❌ {decision.Message}\nПопробуйте ввести значение заново:");
         WizardMessageCleaner.ScheduleAsync(err, 5);
         await message.AddReactionAsync(new Emoji("❌"));
-        WizardMessageCleaner.ScheduleAsync(message, 5);
         session.PendingField = field; // повторить
         return true;
     }
@@ -6289,7 +6375,6 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     // Успех — перерисуем экран.
     await VampireWizardDmHandler.RenderConceptStepAsync((IDMChannel)message.Channel, session);
     await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
     return true;
 }
 
@@ -6310,8 +6395,9 @@ private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessag
     {
     _eventNotifications.Pause(userId);
     await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
-    await message.Channel.SendMessageAsync("[Сохранено] Отключил личные уведомления о новых событиях. Чтобы включить обратно — напиши мне «хочу» или подпишись заново через /event_notify subscribe на сервере.");
+    var saved = await message.Channel.SendMessageAsync("[Сохранено] Отключил личные уведомления о новых событиях. Чтобы включить обратно — напиши мне «хочу» или подпишись заново через /event_notify subscribe на сервере.");
+    // Уведомление самоуничтожается через 30 секунд, чтобы DM не пух.
+    WizardMessageCleaner.ScheduleAsync(saved, 30);
     return true;
     }
 
@@ -6319,8 +6405,8 @@ private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessag
     {
     _eventNotifications.Unpause(userId);
     await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
-    await message.Channel.SendMessageAsync("[Сохранено] Личные уведомления снова включены (если ты был подписан на сервере). Проверить/подписаться: /event_notify status или /event_notify subscribe в нужном сервере.");
+    var saved = await message.Channel.SendMessageAsync("[Сохранено] Личные уведомления снова включены (если ты был подписан на сервере). Проверить/подписаться: /event_notify status или /event_notify subscribe в нужном сервере.");
+    WizardMessageCleaner.ScheduleAsync(saved, 30);
     return true;
     }
 
@@ -6328,10 +6414,10 @@ private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessag
     {
     var paused = _eventNotifications.IsPaused(userId);
     await message.AddReactionAsync(new Emoji("✅"));
-            WizardMessageCleaner.ScheduleAsync(message, 5);
-    await message.Channel.SendMessageAsync(paused
+    var saved = await message.Channel.SendMessageAsync(paused
     ? "[Статус] Сейчас личные уведомления поставлены на паузу. Чтобы вернуть — напиши «хочу»."
     : "[Статус] Сейчас личные уведомления не на паузе. Подписка на конкретный сервер проверяется командой /event_notify status на сервере.");
+    WizardMessageCleaner.ScheduleAsync(saved, 30);
     return true;
     }
 
