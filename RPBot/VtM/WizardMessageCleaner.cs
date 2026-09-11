@@ -62,9 +62,9 @@ public static class WizardMessageCleaner
     /// Поставить ephemeral-ответ компонента в очередь на удаление.
     /// <para>Работает в трёх случаях:</para>
     /// <list type="number">
-    /// <item>Компонент уже <c>HasResponded</c> — тогда у него есть
-    /// <c>InteractionMessageId</c> в канале, где произошло нажатие
-    /// (для DM — DM-канал, для сервера — серверный канал).</item>
+    /// <item>Компонент уже <c>HasResponded</c> — тогда через
+    /// <see cref="IComponentInteraction.GetOriginalResponseAsync"/> получаем
+    /// IUserMessage и планируем его удаление через N секунд.</item>
     /// <item>Компонент ещё не <c>HasResponded</c> — тогда планирование
     /// бессмысленно (сообщения ещё нет), пропускаем.</item>
     /// </list>
@@ -77,40 +77,16 @@ public static class WizardMessageCleaner
         if (delaySeconds <= 0) return;
         if (!component.HasResponded) return; // сообщение ещё не отправлено — нечего удалять
 
-        // В Discord.Net у SocketMessageComponent после RespondAsync можно
-        // получить токен ответа через Channel и сообщение. Но самый простой
-        // путь — использовать component.InteractionMessageId внутри того
-        // же канала, где произошло нажатие.
-        var channel = component.Channel;
-        if (channel == null) return;
-
-        ulong messageId = 0;
-        try
-        {
-            // Публичное свойство InteractionMessageId есть у Discord.Net
-            // SocketMessageComponent — это id ответа на интеракцию.
-            messageId = (ulong)(component.GetType().GetProperty("InteractionMessageId")?.GetValue(component) ?? 0L);
-        }
-        catch { /* fallthrough */ }
-
-        if (messageId == 0)
-        {
-            // Альтернатива: некоторые версии Discord.Net хранят токен
-            // ответа в IComponentInteraction. Фоллбек — берём из любого
-            // доступного пути; если не получилось — не планируем.
-            return;
-        }
-
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
-                var msg = await channel.GetMessageAsync(messageId).ConfigureAwait(false);
-                if (msg is IUserMessage um)
-                {
-                    await um.DeleteAsync().ConfigureAwait(false);
-                }
+                // GetOriginalResponseAsync возвращает исходный ответ на
+                // интеракцию — для ephemeral-ответа это ephemeral-сообщение.
+                // Бот может удалить своё сообщение даже в DM.
+                var response = await component.GetOriginalResponseAsync().ConfigureAwait(false);
+                await response.DeleteAsync().ConfigureAwait(false);
             }
             catch
             {
