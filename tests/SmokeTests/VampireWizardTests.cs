@@ -467,9 +467,10 @@ public class VampireWizardTests : IsolatedDataTestBase
                 draft.Sire = "Анна";
                 var comp = VampireWizardComponents.BuildForConceptStep(draft);
                 var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
-                // После объединения SetSire и ClearSire в один свитчер:
-                // кнопка с CustomId clear_sire одновременно показывает значение и очищает его.
-                Assert.DoesNotContain(buttons, b => b.CustomId.Contains("set_sire"));
+                // После разъединения свитчера: кнопка set_sire всегда видна
+                // (нажатие открывает ввод, при необходимости — поверх старого значения),
+                // а clear_sire появляется только когда есть что очищать.
+                Assert.Contains(buttons, b => b.CustomId.Contains("set_sire"));
                 Assert.Contains(buttons, b => b.CustomId.Contains("clear_sire"));
                 Assert.Contains(buttons, b => b.Label != null && b.Label.Contains("Анна"));
             }

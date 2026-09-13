@@ -207,20 +207,17 @@ public static class VampireWizardComponents
           .WithButton("Натура", BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId), ButtonStyle.Secondary)
           .WithButton("Маска",  BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId), ButtonStyle.Secondary);
 
-        // Ряд 2: сир (опционально). Одна кнопка-свитчер:
-        // пусто → «Указать сира»; заполнено → «Сир: <имя>»
-        // (нажатие очищает). Прячем «Очистить» отдельной кнопкой,
-        // так как опциональное поле и очистка через повторное
-        // нажатие той же кнопки естественна.
-        if (string.IsNullOrWhiteSpace(draft.Sire))
+        // Ряд 2: сир (опционально). Логика как у текстовых полей:
+        // нажатие кнопки ВСЕГДА открывает ввод; старое значение в
+        // draft'е лежит, пока игрок не введёт новое. Очистка — отдельной
+        // кнопкой, чтобы случайно не стереть введённое.
+        var sirePreview = string.IsNullOrWhiteSpace(draft.Sire)
+            ? "Указать сира"
+            : $"Сир: {TruncateLabel(draft.Sire, 18)} (нажмите, чтобы изменить)";
+        cb.WithButton(sirePreview, BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary);
+        if (!string.IsNullOrWhiteSpace(draft.Sire))
         {
-            cb.WithButton("Указать сира", BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary);
-        }
-        else
-        {
-            cb.WithButton($"Сир: {TruncateLabel(draft.Sire, 18)} (нажмите, чтобы очистить)",
-                BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId),
-                ButtonStyle.Secondary);
+            cb.WithButton("Очистить сира", BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId), ButtonStyle.Secondary);
         }
 
         // Ряд 3: поколение (3-15). Дефолт 13.
@@ -231,18 +228,16 @@ public static class VampireWizardComponents
             cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary);
         }
 
-        // Ряд 4: описание (bio, опционально) — аналогично Сиру:
-        // одна кнопка-свитчер. Пусто → «Описание» (открыть ввод);
-        // заполнено → «Описание: <превью>» (нажатие очищает).
-        if (string.IsNullOrWhiteSpace(draft.Bio))
+        // Ряд 4: описание (bio, опционально) — логика как у Сира:
+        // нажатие ВСЕГДА открывает ввод, старое значение в draft'е
+        // заменится при вводе нового. Очистка — отдельной кнопкой.
+        var bioPreview = string.IsNullOrWhiteSpace(draft.Bio)
+            ? "Описание"
+            : $"Описание: {TruncateLabel(draft.Bio, 18)} (нажмите, чтобы изменить)";
+        cb.WithButton(bioPreview, BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary);
+        if (!string.IsNullOrWhiteSpace(draft.Bio))
         {
-            cb.WithButton("Описание", BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary);
-        }
-        else
-        {
-            cb.WithButton($"Описание: {TruncateLabel(draft.Bio, 18)} (нажмите, чтобы очистить)",
-                BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId),
-                ButtonStyle.Secondary);
+            cb.WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary);
         }
 
         // Ряд 5: «Далее» (если шаг завершён) + «Отмена».
