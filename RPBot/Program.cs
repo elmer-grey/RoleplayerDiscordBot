@@ -6238,18 +6238,23 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     if (!string.IsNullOrEmpty(session.PendingDisciplineRename))
     {
         var oldName = session.PendingDisciplineRename;
-        session.PendingDisciplineRename = null;
 
-        var dec = VampireAdvantagesResolver.RenameCaitiffDiscipline(session.Draft, oldName, text);
+        VampireAdvantagesResolver.Decision dec;
+        lock (session.Gate)
+        {
+            session.PendingDisciplineRename = null;
+            dec = VampireAdvantagesResolver.RenameCaitiffDiscipline(session.Draft, oldName, text);
+        }
         if (!dec.IsSuccess)
         {
             var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
             // Ошибка живёт 5 секунд, чтобы игрок прочитал, потом автоудаление.
             WizardMessageCleaner.ScheduleAsync(err, 5);
             await message.AddReactionAsync(new Emoji("❌"));
-            session.PendingDisciplineRename = oldName; // повторить попытку
+            lock (session.Gate) { session.PendingDisciplineRename = oldName; } // повторить попытку
             return true;
         }
+        await TryDeleteAskMessageAsync(message.Channel, session);
         try
         {
             var dm = (IDMChannel)message.Channel;
@@ -6267,19 +6272,24 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     if (!string.IsNullOrEmpty(session.PendingBackgroundOp))
     {
         var op = session.PendingBackgroundOp;
-        session.PendingBackgroundOp = null;
 
-        var dec = op == "add"
-            ? VampireAdvantagesResolver.AddBackground(session.Draft, text)
-            : VampireAdvantagesResolver.RenameBackground(session.Draft, op, text);
+        VampireAdvantagesResolver.Decision dec;
+        lock (session.Gate)
+        {
+            session.PendingBackgroundOp = null;
+            dec = op == "add"
+                ? VampireAdvantagesResolver.AddBackground(session.Draft, text)
+                : VampireAdvantagesResolver.RenameBackground(session.Draft, op, text);
+        }
         if (!dec.IsSuccess)
         {
             var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
             WizardMessageCleaner.ScheduleAsync(err, 5);
             await message.AddReactionAsync(new Emoji("❌"));
-            session.PendingBackgroundOp = op; // повторить попытку
+            lock (session.Gate) { session.PendingBackgroundOp = op; } // повторить попытку
             return true;
         }
+        await TryDeleteAskMessageAsync(message.Channel, session);
         try
         {
             var dm = (IDMChannel)message.Channel;
@@ -6306,7 +6316,7 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     }
 
     var field = session.PendingField;
-    session.PendingField = null;
+    lock (session.Gate) { session.PendingField = null; }
 
         // Специализации (Шаг 5): формат PendingField = "spec:{paramName}".
         if (field.StartsWith("spec:", StringComparison.Ordinal))
@@ -6321,13 +6331,17 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
 
             // Очистка по команде `!clear` или пустому тексту.
             var newSpec = text == "!clear" ? "" : text;
-            var dec = VampireAbilitiesResolver.SetSpecialization(session.Draft, paramName, newSpec);
+            VampireAbilitiesResolver.VampireAbilitiesDecision dec;
+            lock (session.Gate)
+            {
+                dec = VampireAbilitiesResolver.SetSpecialization(session.Draft, paramName, newSpec);
+            }
             if (!dec.IsSuccess)
             {
                 var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
                 WizardMessageCleaner.ScheduleAsync(err, 5);
                 await message.AddReactionAsync(new Emoji("❌"));
-                session.PendingField = field; // повторить попытку
+                lock (session.Gate) { session.PendingField = field; } // повторить попытку
                 return true;
             }
 
@@ -6340,6 +6354,7 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             {
                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после spec_set: {ex.Message}");
             }
+            await TryDeleteAskMessageAsync(message.Channel, session);
             await message.AddReactionAsync(new Emoji("✅"));
             return true;
         }
@@ -6353,7 +6368,10 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         VampireCreateConceptDecision decision;
         try
         {
-            decision = VampireCreateResolver.ApplyConceptField(session.Draft, field, text);
+            lock (session.Gate)
+            {
+                decision = VampireCreateResolver.ApplyConceptField(session.Draft, field, text);
+            }
         }
     catch (Exception ex)
     {
@@ -6368,11 +6386,12 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         var err = await message.Channel.SendMessageAsync($"❌ {decision.Message}\nПопробуйте ввести значение заново:");
         WizardMessageCleaner.ScheduleAsync(err, 5);
         await message.AddReactionAsync(new Emoji("❌"));
-        session.PendingField = field; // повторить
+        lock (session.Gate) { session.PendingField = field; } // повторить
         return true;
     }
 
-    // Успех — перерисуем экран.
+    // Успех — удаляем «Введите…» и перерисуем экран.
+    await TryDeleteAskMessageAsync(message.Channel, session);
     await VampireWizardDmHandler.RenderConceptStepAsync((IDMChannel)message.Channel, session);
     await message.AddReactionAsync(new Emoji("✅"));
     return true;
@@ -6428,6 +6447,31 @@ private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessag
     }
 
     return false;
+}
+
+/// <summary>
+/// Попытаться удалить ephemeral-сообщение бота «Введите …», которое было
+/// отправлено через <c>AskAndStoreAsync</c>. Делается сразу, как только
+/// игрок прислал текстовое сообщение в визарде — чтобы DM не захламлялся
+/// подсказками, которые уже выполнили свою задачу.
+/// </summary>
+private static async Task TryDeleteAskMessageAsync(
+    ISocketMessageChannel channel,
+    VampireWizardSession session)
+{
+    if (session.PendingAskMessageId is not ulong askId)
+        return;
+    session.PendingAskMessageId = null; // защита от повторного удаления
+    try
+    {
+        var msg = await channel.GetMessageAsync(askId);
+        if (msg is IUserMessage um)
+            await um.DeleteAsync();
+    }
+    catch
+    {
+        // Сообщение уже удалено / нет прав / etc — это норм.
+    }
 }
 
         private async Task HandleCommandAsync(SocketMessage arg)

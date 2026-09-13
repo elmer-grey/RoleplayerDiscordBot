@@ -14,9 +14,10 @@ namespace RPBot.VtM;
 public static class SocketMessageComponentExtensions
 {
     /// <summary>
-    /// Стандартная задержка (5 секунд) для автоудаления ack-сообщений.
+    /// Стандартная задержка (3 секунды) для автоудаления ack-сообщений.
+    /// За это время игрок успевает прочитать подтверждение, но DM не пухнет.
     /// </summary>
-    public const int DefaultEphemeralDelaySeconds = 5;
+    public const int DefaultEphemeralDelaySeconds = 3;
 
     /// <summary>
     /// Ответить на компонент-взаимодействие ephemeral-сообщением и поставить его

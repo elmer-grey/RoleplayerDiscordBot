@@ -118,6 +118,27 @@ public sealed class VampireWizardSession
     public string? PendingField { get; set; }
 
     /// <summary>
+    /// ID ephemeral-сообщения бота с подсказкой «Введите …» (см. <c>AskAndStoreAsync</c>).
+    /// Используется для мгновенного удаления, как только игрок ответил текстом и
+    /// бот поставил ✅ на user-message — чтобы DM не захламлялся подсказками.
+    /// </summary>
+    public ulong? PendingAskMessageId { get; set; }
+
+    /// <summary>
+    /// Лок-объект для сериализации мутаций <see cref="Draft"/> в пределах одной сессии.
+    /// <para>Discord отдаёт interaction'ы последовательно в пределах одного юзера,
+    /// но в редких случаях (двойной клик, быстрая прокрутка) два обработчика
+    /// могут одновременно трогать <see cref="VampireCharacter"/>, поля которого —
+    /// обычные <c>Dictionary</c> (не thread-safe). Без локов возможны
+    /// <c>KeyNotFoundException</c> / <c>InvalidOperationException</c> / потерянные
+    /// обновления.</para>
+    /// <para>Правило: <c>lock (session.Gate)</c> ставим только на короткий
+    /// синхронный участок «прочитал draft → изменил → записал». Долгие
+    /// <c>await</c>-операции (Discord API) — снаружи лока, иначе залипнет.</para>
+    /// </summary>
+    public object Gate { get; } = new object();
+
+    /// <summary>
     /// Шаг 4.1: если задано — бот ждёт новое имя для дисциплины Каитифа.
     /// Хранит старое имя.
     /// </summary>
