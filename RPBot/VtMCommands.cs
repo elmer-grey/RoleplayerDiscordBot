@@ -139,6 +139,18 @@ public sealed class VampireCommands
             return;
         }
 
+        // Защита: если бот ждёт текстовое значение поля (например, клан),
+        // а игрок нажал кнопку, которая не относится к Concept-полю и не
+        // отменяет визард, — не даём выполнить её. Сначала разберёмся с полем.
+        if (session.PendingField != null && !IsAllowedWhilePendingField(action))
+        {
+            await component.FollowupEphemeralAsync(
+                $"⏳ Сначала введите значение для «{HumanFieldName(session.PendingField)}» " +
+                $"(или нажмите кнопку другого поля, чтобы сменить его).",
+                delaySeconds: 3);
+            return;
+        }
+
         switch (action)
         {
             case VampireWizardAction.SetConcept:
@@ -910,24 +922,33 @@ public sealed class VampireCommands
                     /// Обработка кнопок визарда с дополнительным аргументом (Шаг 2 «Характеристики»).
                     /// Поддерживает attr_inc / attr_dec с именем атрибута в arg.
                     /// </summary>
+                    /// <remarks>
+                    /// <b>DeferAsync НЕ вызываем</b> — caller (<see cref="HandleWizardButtonAsync"/>)
+                    /// уже задеферил interaction до того, как передал управление сюда. Двойной
+                    /// DeferAsync на одной и той же кнопке ловит Discord как
+                    /// "Cannot respond or defer twice to the same interaction" (см. лог
+                    /// 23:40:35 от 13.09.2026).
+                    /// </remarks>
                     private async Task HandleWizardButtonWithArgAsync(
                         SocketMessageComponent component,
                         VampireWizardAction action,
                         string arg)
                     {
-                        // Сразу говорим Discord'у, что приняли нажатие — иначе при
-                        // долгом RerenderWizardAsync (DM-канал, ModifyAsync) кнопка
-                        // считается «неответившей» и Discord повторяет интеракцию.
-                        // Это и был источник перерасхода очков на Шаге 2: игрок
-                        // прокликивал быстрее, чем DM-сообщение обновлялось.
-                        await component.DeferAsync(ephemeral: true);
-
                         var session = FindActiveSessionForUser(component.User.Id);
                         if (session == null)
                         {
                             await component.FollowupEphemeralAsync(
                                 "❌ Сессия создания персонажа не найдена. " +
                                 "Запустите `/vampire_create` в канале заново.",
+                                delaySeconds: 3);
+                            return;
+                        }
+
+                        // Защита: Шаг 2 недоступен, пока игрок не закрыл Concept-поле.
+                        if (session.PendingField != null)
+                        {
+                            await component.FollowupEphemeralAsync(
+                                $"⏳ Сначала введите значение для «{HumanFieldName(session.PendingField)}».",
                                 delaySeconds: 3);
                             return;
                         }
@@ -1036,27 +1057,125 @@ public sealed class VampireCommands
         string field,
         string prompt)
     {
+        // Если уже было открытое поле (с ask-msg и/или error-msg) —
+        // удаляем их все, чтобы DM не пух при переключении между полями.
+        await TryDeletePendingWizardMessagesAsync(
+            (IDMChannel)await component.User.CreateDMChannelAsync(), session);
+
         session.PendingField = field;
-        var channel = (IDMChannel)await component.User.CreateDMChannelAsync();
-        // Если уже висит неотвеченная подсказка — удаляем её и заменяем новой.
-        if (session.PendingAskMessageId is ulong oldId)
-        {
-            try
-            {
-                var old = await channel.GetMessageAsync(oldId);
-                if (old is IUserMessage oldUm)
-                    await oldUm.DeleteAsync();
-            }
-            catch { /* уже удалено — не критично */ }
-        }
         // Шлём обычное (не эфемерное) сообщение-подсказку в DM. Оно будет
         // удалено, как только игрок даст корректный ответ (см. Program.cs:
         // TryDeleteAskMessageAsync). Если игрок нажмёт другую кнопку
         // раньше — следующий вызов AskAndStoreAsync перезапишет это сообщение.
+        var channel = (IDMChannel)await component.User.CreateDMChannelAsync();
         var ask = await channel.SendMessageAsync(
             prompt + "\n\n_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
         session.PendingAskMessageId = ask.Id;
     }
+
+    /// <summary>
+    /// Локальная копия <c>Program.TryDeleteAskMessageAsync</c> — вызывается
+    /// из <see cref="AskAndStoreAsync"/> до отправки нового ask-сообщения.
+    /// Удаляет прежний ask-плюс все накопившиеся сообщения об ошибках
+    /// валидации, чтобы DM не пух при переключении между полями Concept.
+    /// </summary>
+    private static async Task TryDeletePendingWizardMessagesAsync(
+        IDMChannel channel,
+        VampireWizardSession session)
+    {
+        if (session.PendingAskMessageId is ulong askId)
+        {
+            session.PendingAskMessageId = null;
+            try
+            {
+                var msg = await channel.GetMessageAsync(askId);
+                if (msg is IUserMessage um)
+                    await um.DeleteAsync();
+            }
+            catch
+            {
+                // Уже удалено / нет прав — игнор.
+            }
+        }
+
+        if (session.PendingErrorMessageIds.Count > 0)
+        {
+            var ids = session.PendingErrorMessageIds.ToArray();
+            session.PendingErrorMessageIds.Clear();
+            foreach (var errId in ids)
+            {
+                try
+                {
+                    var msg = await channel.GetMessageAsync(errId);
+                    if (msg is IUserMessage um)
+                        await um.DeleteAsync();
+                }
+                catch
+                {
+                    // Уже удалено / нет прав — игнор.
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Проверка: можно ли выполнить кнопку <paramref name="action"/>, пока
+    /// бот ждёт текстовый ввод для <c>session.PendingField</c>?
+    /// </summary>
+    /// <remarks>
+    /// Разрешаем:
+    /// <list type="bullet">
+    ///   <item>любые кнопки Шага 1 «Концепция» (Set*/Clear*/SkipBio/ResetGeneration)
+    ///   — игрок может захотеть сменить ожидаемое поле;</item>
+    ///   <item>отмену (Cancel/ConfirmCancel) и ResumeWizard.</item>
+    /// </list>
+    /// Всё остальное (Next, BackTo*, кнопки Шагов 2-5) — запрещено: сначала
+    /// нужно либо ввести значение, либо сменить поле.
+    /// </remarks>
+    private static bool IsAllowedWhilePendingField(VampireWizardAction action)
+    {
+        switch (action)
+        {
+            // Шаг 1 — поля Концепции.
+            case VampireWizardAction.SetConcept:
+            case VampireWizardAction.SetClan:
+            case VampireWizardAction.SetNature:
+            case VampireWizardAction.SetDemeanor:
+            case VampireWizardAction.SetBio:
+            case VampireWizardAction.SetSire:
+            case VampireWizardAction.SetGeneration:
+            case VampireWizardAction.ClearSire:
+            case VampireWizardAction.ClearBio:
+            case VampireWizardAction.ClearConcept:
+            case VampireWizardAction.ClearClan:
+            case VampireWizardAction.ClearNature:
+            case VampireWizardAction.ClearDemeanor:
+            case VampireWizardAction.SkipBio:
+            case VampireWizardAction.ResetGeneration:
+            // Навигация/отмена — всегда разрешены.
+            case VampireWizardAction.Cancel:
+            case VampireWizardAction.ConfirmCancel:
+            case VampireWizardAction.ResumeWizard:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Человекочитаемое имя поля визарда (для ephemeral-подсказки).
+    /// </summary>
+    private static string HumanFieldName(string field) => field switch
+    {
+        "concept"    => "Амплуа",
+        "clan"       => "Клан",
+        "nature"     => "Натура",
+        "demeanor"   => "Маска",
+        "bio"        => "Описание",
+        "sire"       => "Сир",
+        "generation" => "Поколение",
+        _            => field,
+    };
 
     private static async Task RerenderWizardAsync(
         SocketMessageComponent component,
