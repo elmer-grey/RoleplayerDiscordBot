@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -86,6 +87,17 @@ public static class WizardMessageCleaner
                 // интеракцию — для ephemeral-ответа это ephemeral-сообщение.
                 // Бот может удалить своё сообщение даже в DM.
                 var response = await component.GetOriginalResponseAsync().ConfigureAwait(false);
+                // Защита: если по какой-то причине (старый канал, тестовая
+                // среда, рассинхрон) в response попало сообщение, которое
+                // НЕ является ephemeral-ответом interaction'а, логируем
+                // и НЕ удаляем, чтобы не снести пользовательский контент.
+                if (response.Flags != null && !response.Flags.Value.HasFlag(MessageFlags.Ephemeral))
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"WizardMessageCleaner: пропускаю удаление не-ephemeral ответа " +
+                        $"(id={response.Id}, channel={response.Channel?.Id}, flags={response.Flags}).");
+                    return;
+                }
                 await response.DeleteAsync().ConfigureAwait(false);
             }
             catch
