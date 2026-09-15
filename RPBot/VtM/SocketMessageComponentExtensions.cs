@@ -36,6 +36,11 @@ public static class SocketMessageComponentExtensions
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
         await component.RespondAsync(text, ephemeral: true);
+        // RespondAsync возвращает void — единственный путь cleanup'а здесь
+        // это GetOriginalResponseAsync. Но он вызывается БЕЗ предшествующего
+        // Defer/Followup/Modify, поэтому original response действительно
+        // указывает на ephemeral-ответ и удаляется корректно. ScheduleEphemeralAsync
+        // имеет защиту от non-ephemeral на случай если что-то пойдёт не так.
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
     }
 
@@ -43,13 +48,36 @@ public static class SocketMessageComponentExtensions
     /// Followup-аналог: отправить ephemeral-сообщение после Defer и поставить его
     /// в очередь на удаление.
     /// </summary>
+    /// <remarks>
+    /// <para>Раньше планирование шло через <see cref="WizardMessageCleaner.ScheduleEphemeralAsync"/>
+    /// (костыль с <c>GetOriginalResponseAsync</c>). Он возвращал не то сообщение —
+    /// после <c>Defer + Followup + Modify(DM)</c> original response указывал на
+    /// DM-сообщение визарда, и cleaner иногда удалял его вместо ephemeral.
+    /// Теперь сохраняем ID и канал самого <c>FollowupAsync</c>-результата
+    /// и удаляем напрямую через <see cref="WizardMessageCleaner.ScheduleAsync(IUserMessage, int)"/>.</para>
+    /// </remarks>
     public static async Task FollowupEphemeralAsync(
         this SocketMessageComponent component,
         string text,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        await component.FollowupAsync(text, ephemeral: true);
-        WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+        var sent = await component.FollowupAsync(text, ephemeral: true);
+        // Защита: на случай если Followup вернул null (теоретически) — fallback
+        // на старый путь через GetOriginalResponseAsync, чтобы не терять cleanup.
+        if (sent != null)
+        {
+            BotLogger.Info(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} ephemeral_flag={(sent.Flags & MessageFlags.Ephemeral) == MessageFlags.Ephemeral} delay={delaySeconds}s.");
+            WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
+        }
+        else
+        {
+            BotLogger.Warn(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync: FollowupAsync вернул null, fallback на ScheduleEphemeralAsync.");
+            WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+        }
     }
 
     /// <summary>
@@ -62,6 +90,7 @@ public static class SocketMessageComponentExtensions
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
         await component.RespondAsync(text, embeds: null, isTTS: false, ephemeral: true, allowedMentions: null, components: components);
+        // RespondAsync возвращает void — см. перегрузку выше.
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
     }
 }

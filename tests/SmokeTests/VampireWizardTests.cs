@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Discord;
+using RPBot;
 using RPBot.VtM;
 using Xunit;
 
@@ -576,6 +577,30 @@ public class VampireWizardTests : IsolatedDataTestBase
             }
 
             [Fact]
+            public void BuildAttributesStep_IncDisabledAtHardCap5()
+            {
+                // Пункт 3/5: «+» блокируется при cur >= 5 (хардкап V20).
+                var draft = NewDraft();
+                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString(); // Физ=7
+                draft.AttributesStruct.Strength = 5; // cur = 1 + 5 = 6 (база 1 + freebie)
+                var comp = VampireWizardComponents.BuildForAttributesStep(draft, pageIndex: 0, selectedAttribute: "Сила");
+                var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+                var incBtn = buttons.FirstOrDefault(b => b.CustomId.Contains("attr_inc:") && b.CustomId.Contains("Сила"));
+                Assert.NotNull(incBtn);
+                Assert.True(incBtn!.IsDisabled, "«+ Сила» должна быть disabled при cur>=5 (хардкап V20).");
+                // Также: опция «Сила» в SelectMenu должна отражать хардкап V20 = 5
+                // (cur→max не должно превышать 5).
+                var menus = GetRows(comp).SelectMany(r => r.Components).OfType<SelectMenuComponent>().ToList();
+                var attrMenu = menus.First(m => m.CustomId.Contains("attr_select"));
+                var silaOpt = attrMenu.Options.First(o => o.Value == "Сила");
+                var desc = silaOpt.Description ?? "";
+                Assert.Matches(@"^\(\d+→\d+\)$", desc);
+                // Извлекаем max из «(cur→max)».
+                var max = int.Parse(desc.Split('→')[1].TrimEnd(')'));
+                Assert.True(max <= 5, $"max в описании «{desc}» не должен превышать V20 хардкап 5.");
+            }
+
+            [Fact]
             public void BuildAttributesStep_DisablesButtonsWhenNothingSelected()
             {
                 var draft = NewDraft();
@@ -678,15 +703,36 @@ public class VampireWizardTests : IsolatedDataTestBase
                             // Второй — выбор группы.
                             Assert.Contains("ability_group_select", menus[1].CustomId);
                             Assert.Equal(3, menus[1].Options.Count);
-                            // Третий — выбор способности в активной группе (10 опций).
+                            // Третий — выбор способности. Без выбранного приоритета меню
+                            // содержит единственную noop-опцию «Сначала выберите приоритет»
+                            // (паттерн как в Шаге 2). После выбора приоритета — 10 опций.
                             Assert.Contains("ability_select", menus[2].CustomId);
-                            Assert.Equal(10, menus[2].Options.Count);
+                            Assert.Equal(1, menus[2].Options.Count);
+                            Assert.Equal("noop", menus[2].Options.First().Value);
                         }
 
                         [Fact]
                         public void BuildAbilitiesStep_AbilityMenuRespectsGroup()
                         {
                             var draft = NewDraft();
+                            // groupIndex=1 = Skills — меню способностей должно содержать только навыки.
+                            var comp = VampireWizardComponents.BuildForAbilitiesStep(draft, groupIndex: 1, selectedAbility: null);
+                            var menus = GetRows(comp)
+                                .SelectMany(r => r.Components)
+                                .OfType<SelectMenuComponent>()
+                                .ToList();
+                            var abilityMenu = menus[2];
+                            var values = abilityMenu.Options.Select(o => o.Value).ToList();
+                            // Без выбранного приоритета — единственная noop-опция.
+                            Assert.Single(values);
+                            Assert.Equal("noop", values[0]);
+                        }
+
+                        [Fact]
+                        public void BuildAbilitiesStep_AbilityMenuRespectsGroup_WithPriority()
+                        {
+                            var draft = NewDraft();
+                            draft.AbilitiesPriority = VampireAbilityPriority.SkillsPrimary.ToString();
                             // groupIndex=1 = Skills — меню способностей должно содержать только навыки.
                             var comp = VampireWizardComponents.BuildForAbilitiesStep(draft, groupIndex: 1, selectedAbility: null);
                             var menus = GetRows(comp)
@@ -863,12 +909,11 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<ButtonComponent>()
                     .ToList();
-                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить экран"));
+                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить группу"));
                 Assert.NotNull(reset);
                 Assert.True(VampireWizardComponents.TryParse(reset!.CustomId, out var action, out _));
                 Assert.Equal(VampireWizardAction.ResetAdvDisciplines, action);
             }
-
             [Fact]
             public void BuildBackgroundsStep_ResetButton_UsesResetAdvBackgrounds()
             {
@@ -879,12 +924,11 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<ButtonComponent>()
                     .ToList();
-                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить экран"));
+                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить группу"));
                 Assert.NotNull(reset);
                 Assert.True(VampireWizardComponents.TryParse(reset!.CustomId, out var action, out _));
                 Assert.Equal(VampireWizardAction.ResetAdvBackgrounds, action);
             }
-
             [Fact]
             public void BuildVirtuesStep_ResetButton_UsesResetAdvVirtues()
             {
@@ -895,7 +939,7 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<ButtonComponent>()
                     .ToList();
-                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить экран"));
+                var reset = buttons.FirstOrDefault(b => b.Label != null && b.Label.Contains("Сбросить группу"));
                 Assert.NotNull(reset);
                 Assert.True(VampireWizardComponents.TryParse(reset!.CustomId, out var action, out _));
                 Assert.Equal(VampireWizardAction.ResetAdvVirtues, action);
@@ -982,5 +1026,110 @@ public class VampireWizardTests : IsolatedDataTestBase
                 Assert.Contains(buttons, b => b.CustomId.Contains("background_inc"));
                 Assert.Contains(buttons, b => b.CustomId.Contains("background_rename"));
                 Assert.Contains(buttons, b => b.CustomId.Contains("background_remove"));
+            }
+
+            // ── П.22: черновой лист после Шага 5 ─────────────────────
+
+            [Fact]
+            public void BuildDraftSheetPreview_HasSaveAndEditButtons()
+            {
+                var draft = NewDraft();
+                draft.CharacterName = "Тестовый вампир";
+                var comp = VampireWizardComponents.BuildForDraftSheetPreview(draft);
+                var buttons = comp.Components.OfType<ActionRowComponent>()
+                    .SelectMany(r => r.Components)
+                    .OfType<Discord.ButtonComponent>()
+                    .ToList();
+                Assert.Equal(2, buttons.Count);
+                Assert.Contains(buttons, b => b.Label.Contains("Сохранить") && b.Style == ButtonStyle.Success);
+                Assert.Contains(buttons, b => b.Label.Contains("Изменить") && b.Style == ButtonStyle.Secondary);
+            }
+
+            [Fact]
+            public void BuildDraftSheetPreview_ButtonsHaveMatchingCustomIds()
+            {
+                var draft = NewDraft();
+                draft.CharacterName = "Тестовый вампир";
+                var comp = VampireWizardComponents.BuildForDraftSheetPreview(draft);
+                var buttons = comp.Components.OfType<ActionRowComponent>()
+                    .SelectMany(r => r.Components)
+                    .OfType<Discord.ButtonComponent>()
+                    .ToList();
+                // Обе кнопки должны парситься в корректные действия.
+                Assert.Contains(buttons, b =>
+                    VampireWizardComponents.TryParse(b.CustomId, out var a, out _) &&
+                    a == VampireWizardAction.SaveSheet);
+                Assert.Contains(buttons, b =>
+                    VampireWizardComponents.TryParse(b.CustomId, out var a, out _) &&
+                    a == VampireWizardAction.EditSheet);
+            }
+
+            [Fact]
+            public void BuildDraftSheetPreview_EmptyCharacterId_Throws()
+            {
+                var draft = new VampireCharacter
+                {
+                    CharacterId = Guid.Empty,
+                    PlayerId = 1,
+                    PlayerName = "X",
+                };
+                Assert.Throws<System.ArgumentException>(() =>
+                    VampireWizardComponents.BuildForDraftSheetPreview(draft));
+            }
+
+            [Fact]
+            public void IsDefaultCharacterName_EmptyAndPlaceholder_True()
+            {
+                var d1 = new VampireCharacter { CharacterId = Guid.NewGuid(), PlayerId = 1, PlayerName = "X", CharacterName = "" };
+                var d2 = new VampireCharacter { CharacterId = Guid.NewGuid(), PlayerId = 1, PlayerName = "X", CharacterName = "  Тестовый вампир  " };
+                Assert.True(VampireWizardCommands.IsDefaultCharacterName(d1));
+                Assert.True(VampireWizardCommands.IsDefaultCharacterName(d2));
+            }
+
+            [Fact]
+            public void IsDefaultCharacterName_CustomName_False()
+            {
+                var d = new VampireCharacter { CharacterId = Guid.NewGuid(), PlayerId = 1, PlayerName = "X", CharacterName = "Анна" };
+                Assert.False(VampireWizardCommands.IsDefaultCharacterName(d));
+            }
+
+            [Fact]
+            public void TryParse_FinishingDoneAndSaveAndEdit_RoundTrips()
+            {
+                var draft = NewDraft();
+                draft.CharacterName = "Анна";
+                var saveId = VampireWizardComponents.BuildCustomId(VampireWizardAction.SaveSheet, draft.CharacterId);
+                var editId = VampireWizardComponents.BuildCustomId(VampireWizardAction.EditSheet, draft.CharacterId);
+                var doneId = VampireWizardComponents.BuildCustomId(VampireWizardAction.FinishingDone, draft.CharacterId);
+                Assert.True(VampireWizardComponents.TryParse(saveId, out var a1, out var g1));
+                Assert.Equal(VampireWizardAction.SaveSheet, a1);
+                Assert.Equal(draft.CharacterId, g1);
+                Assert.True(VampireWizardComponents.TryParse(editId, out var a2, out var g2));
+                Assert.Equal(VampireWizardAction.EditSheet, a2);
+                Assert.Equal(draft.CharacterId, g2);
+                Assert.True(VampireWizardComponents.TryParse(doneId, out var a3, out var g3));
+                Assert.Equal(VampireWizardAction.FinishingDone, a3);
+                Assert.Equal(draft.CharacterId, g3);
+            }
+
+            // Все VampireWizardAction должны быть сериализуемы через
+            // ActionToString и парситься обратно через TryParseAction —
+            // иначе при нажатии кнопки будет InvalidEnumArgumentException
+            // и ничего не произойдёт.
+            [Fact]
+            public void TryParse_AllActions_RoundTrip()
+            {
+                foreach (VampireWizardAction action in System.Enum.GetValues(typeof(VampireWizardAction)))
+                {
+                    var draft = NewDraft();
+                    draft.CharacterName = "Test";
+                    // SaveSheet/EditSheet требуют валидного CharacterId (не Empty).
+                    var id = VampireWizardComponents.BuildCustomId(action, draft.CharacterId);
+                    Assert.True(
+                        VampireWizardComponents.TryParse(id, out var parsed, out var gid),
+                        $"Action {action} не парсится (id={id}).");
+                    Assert.Equal(action, parsed);
+                    Assert.Equal(draft.CharacterId, gid);
+                }
             }
         }

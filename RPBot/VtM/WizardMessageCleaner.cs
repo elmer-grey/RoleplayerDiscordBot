@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
+using RPBot;
 using RPBot.Util;
 
 namespace RPBot.VtM;
@@ -83,19 +84,24 @@ public static class WizardMessageCleaner
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
-                // GetOriginalResponseAsync возвращает исходный ответ на
-                // интеракцию — для ephemeral-ответа это ephemeral-сообщение.
-                // Бот может удалить своё сообщение даже в DM.
+                // GetOriginalResponseAsync возвращает «исходный ответ» interaction.
+                // После Defer + Followup + Modify(DM) он указывает на ПОСЛЕДНЕЕ
+                // сообщение, отправленное через interaction token — а это в нашем
+                // сценарии DM-сообщение визарда, а не ephemeral. Поэтому:
+                //   1) проверяем флаг MessageFlags.Ephemeral;
+                //   2) если флага нет — это DM-сообщение, его удалять нельзя
+                //      (иначе Шаг визарда исчезнет у игрока через 5 секунд).
                 var response = await component.GetOriginalResponseAsync().ConfigureAwait(false);
-                // Защита: если по какой-то причине (старый канал, тестовая
-                // среда, рассинхрон) в response попало сообщение, которое
-                // НЕ является ephemeral-ответом interaction'а, логируем
-                // и НЕ удаляем, чтобы не снести пользовательский контент.
-                if (response.Flags != null && !response.Flags.Value.HasFlag(MessageFlags.Ephemeral))
+                var isEphemeral = (response.Flags & MessageFlags.Ephemeral) == MessageFlags.Ephemeral;
+                if (!isEphemeral)
                 {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"WizardMessageCleaner: пропускаю удаление не-ephemeral ответа " +
-                        $"(id={response.Id}, channel={response.Channel?.Id}, flags={response.Flags}).");
+                    BotLogger.Warn(
+                        LogCategory.System,
+                        $"[WizardCleaner] ПРОПУСК удаления non-ephemeral original response " +
+                        $"(id={response.Id}, channel={response.Channel.Id}, " +
+                        $"content={(response.Content?.Length > 0 ? response.Content.Substring(0, Math.Min(40, response.Content.Length)) : "")}). " +
+                        $"Лимит Discord.Net: после Followup/Modify оригинальный ответ указывает на последнее сообщение в канале. " +
+                        $"Нужно использовать ScheduleAsync(IUserMessage) напрямую.");
                     return;
                 }
                 await response.DeleteAsync().ConfigureAwait(false);
@@ -118,14 +124,73 @@ public static class WizardMessageCleaner
     {
         if (message == null) return;
         if (delaySeconds <= 0) return;
+        BotLogger.Info(
+            LogCategory.System,
+            $"[WizardCleaner] ScheduleAsync: scheduled msg id={message.Id} channel={message.Channel.Id} delay={delaySeconds}s.");
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
+                BotLogger.Info(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleAsync: deleting msg id={message.Id} channel={message.Channel.Id}.");
                 await message.DeleteAsync().ConfigureAwait(false);
+                BotLogger.Info(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleAsync: deleted msg id={message.Id}.");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleAsync: failed to delete msg id={message.Id} channel={message.Channel.Id}: {ex.GetType().Name}: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// Поставить ephemeral-followup сообщение в очередь на удаление через interaction token.
+    /// Используется для <c>FollowupAsync(text, ephemeral:true)</c>: обычное
+    /// <c>message.DeleteAsync()</c> для ephemeral не работает (Discord возвращает
+    /// 10008 Unknown Message), нужно <c>DELETE /webhooks/&lt;app&gt;/&lt;token&gt;/messages/&lt;id&gt;</c>.
+    /// </summary>
+    public static void ScheduleFollowupCleanupAsync(SocketMessageComponent component, ulong followupMessageId, int delaySeconds = DefaultDelay)
+    {
+        if (component == null || followupMessageId == 0) return;
+        if (delaySeconds <= 0) return;
+        // Фиксируем параметры заранее, чтобы воркер не зависел от лайфтайма interaction.
+        var appId = component.ApplicationId;
+        var token = component.Token;
+        if (appId == 0 || string.IsNullOrEmpty(token))
+        {
+            BotLogger.Warn(
+                LogCategory.System,
+                $"[WizardCleaner] ScheduleFollowupCleanupAsync: missing appId/token for followup id={followupMessageId} — skip.");
+            return;
+        }
+        BotLogger.Info(
+            LogCategory.System,
+            $"[WizardCleaner] ScheduleFollowupCleanupAsync: scheduled followup id={followupMessageId} delay={delaySeconds}s.");
+        Enqueue(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
+                BotLogger.Info(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleFollowupCleanupAsync: deleting followup id={followupMessageId} via interaction token.");
+                await InteractionFollowupDeleter.DeleteAsync(appId, token, followupMessageId).ConfigureAwait(false);
+                BotLogger.Info(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleFollowupCleanupAsync: deleted followup id={followupMessageId}.");
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(
+                    LogCategory.System,
+                    $"[WizardCleaner] ScheduleFollowupCleanupAsync: failed to delete followup id={followupMessageId}: {ex.GetType().Name}: {ex.Message}");
+            }
         });
     }
 

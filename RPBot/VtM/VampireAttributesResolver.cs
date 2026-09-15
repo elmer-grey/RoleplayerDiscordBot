@@ -18,6 +18,8 @@ public enum VampireAttributesFailure
     BelowBase,
     /// <summary>Превышен групповой бюджет (7/5/3).</summary>
     GroupBudgetExceeded,
+    /// <summary>Превышен хардкап V20 (5 для атрибутов).</summary>
+    AboveCap,
     /// <summary>Приоритет не входит в 6 стандартных 7/5/3.</summary>
     InvalidPriority,
 }
@@ -126,6 +128,27 @@ public static class VampireAttributesResolver
     {
         if (draft == null) throw new System.ArgumentNullException(nameof(draft));
         draft.AttributesStruct = new VampireAttributes();
+        return CompleteCheck(draft);
+    }
+
+    /// <summary>Сбросить атрибуты только в одной группе (для кнопки «Сбросить группу» на Шаге 2).
+    /// Приоритет и атрибуты остальных групп сохраняются. Атрибуты возвращаются в базу
+    /// (1 для всех, кроме Привлекательности = 0 у Носферату/Самеди), а не в 0 —
+    /// иначе GetGroupSpent (sum - 3) даст отрицательное значение.</summary>
+    public static VampireAttributesDecision ResetGroup(VampireCharacter draft, VampireAttributeGroup group)
+    {
+        if (draft == null) throw new System.ArgumentNullException(nameof(draft));
+        var groupNames = VampireAttributeCatalog.NamesInGroup(group);
+        if (groupNames == null || groupNames.Count == 0)
+        {
+            return Fail(draft, VampireAttributesFailure.UnknownAttribute,
+                $"Неизвестная группа: {group}");
+        }
+        foreach (var name in groupNames)
+        {
+            SetAttributeValue(draft.AttributesStruct, name, GetBaseValue(draft, name));
+        }
+        ClearAttributeSpecializationsForGroup(draft, group);
         return CompleteCheck(draft);
     }
 
@@ -294,7 +317,7 @@ public static class VampireAttributesResolver
 
         if (!priorityPicked)
         {
-            sb.AppendLine("⚠️ Сначала выберите приоритет групп 7/5/3 в выпадающем меню выше. " +
+            sb.AppendLine("⚠️ Сначала выберите приоритет групп 7/5/3 в выпадающем меню ниже. " +
                 "Кнопки ± атрибутов включатся только после этого.");
         }
         else if (IsAttributesComplete(draft))
@@ -339,6 +362,12 @@ public static class VampireAttributesResolver
         if (newValue < baseVal)
             return Fail(draft, VampireAttributesFailure.BelowBase,
                 $"Нельзя уменьшить «{attributeName}» ниже базового значения {baseVal}.");
+
+        // Пункты 3/5: хардкап V20 — ни один атрибут не может быть выше 5
+        // даже если бюджет группы позволяет (V20 стр. 91).
+        if (newValue > 5)
+            return Fail(draft, VampireAttributesFailure.AboveCap,
+                $"«{attributeName}» уже на хардкапе 5 (V20).");
 
             var g = group.Value;
             var budget = priority.PointsFor(g);
@@ -402,6 +431,24 @@ public static class VampireAttributesResolver
             case "Интеллект":         attrs.Intelligence = value; break;
             case "Смекалка":          attrs.Wits = value; break;
         }
+    }
+
+    /// <summary>
+    /// Удалить специализации только в одной группе атрибутов
+    /// (для <see cref="ResetGroup"/>). Специализации способностей не трогаем.
+    /// </summary>
+    private static void ClearAttributeSpecializationsForGroup(VampireCharacter draft, VampireAttributeGroup group)
+    {
+        var names = VampireAttributeCatalog.NamesInGroup(group);
+        if (names == null) return;
+        var nameSet = new System.Collections.Generic.HashSet<string>(names);
+        var keysToRemove = new System.Collections.Generic.List<string>();
+        foreach (var kv in draft.Specializations)
+        {
+            if (nameSet.Contains(kv.Key))
+                keysToRemove.Add(kv.Key);
+        }
+        foreach (var k in keysToRemove) draft.Specializations.Remove(k);
     }
 
     private static int GetGroupSpent(VampireAttributes attrs, VampireAttributeGroup group) => GetGroupSpent(attrs, group, clan: null);

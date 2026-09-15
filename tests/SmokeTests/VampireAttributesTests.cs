@@ -157,6 +157,21 @@ public class VampireAttributesTests
     }
 
     [Fact]
+    public void Increment_AboveHardCap5_Fails()
+    {
+        // Пункт 3/5: по V20 ни один атрибут не может быть выше 5 даже если
+        // бюджет группы позволяет. После Сила = 5 ещё один +1 → AboveCap.
+        var draft = NewDraft();
+        VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.PhysicalPrimary);
+        for (int i = 0; i < 4; i++)
+            VampireAttributesResolver.Increment(draft, "Сила");
+        var dec = VampireAttributesResolver.Increment(draft, "Сила");
+        Assert.False(dec.IsSuccess);
+        Assert.Equal(VampireAttributesFailure.AboveCap, dec.Failure);
+        Assert.Equal(5, draft.AttributesStruct.Strength);
+    }
+
+    [Fact]
     public void Increment_ExceedsBudget_Fails()
     {
         var draft = NewDraft();
@@ -244,6 +259,85 @@ public class VampireAttributesTests
 
         Assert.Equal("", draft.AttributesPriority);
         Assert.Equal(1, draft.AttributesStruct.Perception);
+    }
+
+    // ── ResetGroup (Шаг 2, кнопка «Сбросить группу») ──────────────────
+
+    [Fact]
+    public void ResetGroup_Mental_ZeroesMentalOnly_KeepsPriorityAndOtherGroups()
+    {
+        var draft = NewDraft();
+        VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.MentalPrimary);
+        // Ментальные: +2/+2/+1
+        VampireAttributesResolver.Increment(draft, "Восприятие");
+        VampireAttributesResolver.Increment(draft, "Восприятие");
+        VampireAttributesResolver.Increment(draft, "Интеллект");
+        VampireAttributesResolver.Increment(draft, "Интеллект");
+        VampireAttributesResolver.Increment(draft, "Смекалка");
+        // Физические: +1
+        VampireAttributesResolver.Increment(draft, "Сила");
+
+        var res = VampireAttributesResolver.ResetGroup(draft, VampireAttributeGroup.Mental);
+
+        Assert.True(res.IsSuccess);
+        Assert.Equal("MentalPrimary", draft.AttributesPriority);
+        // Ментальные вернулись в базу (1).
+        Assert.Equal(1, draft.AttributesStruct.Perception);
+        Assert.Equal(1, draft.AttributesStruct.Intelligence);
+        Assert.Equal(1, draft.AttributesStruct.Wits);
+        // Физические не тронуты.
+        Assert.Equal(2, draft.AttributesStruct.Strength);
+    }
+
+    [Fact]
+    public void ResetGroup_Mental_DoesNotProduceNegativeSpent()
+    {
+        // Регрессия: раньше сбрасывал в 0, из-за чего GetGroupSpent (sum - 3)
+        // возвращал -3 и в UI писалось «потрачено -3/3».
+        var draft = NewDraft();
+        VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.MentalPrimary);
+        VampireAttributesResolver.Increment(draft, "Восприятие");
+        VampireAttributesResolver.Increment(draft, "Восприятие");
+
+        VampireAttributesResolver.ResetGroup(draft, VampireAttributeGroup.Mental);
+
+        var status = VampireAttributesResolver.BuildAttributesStatusMessage(draft);
+        Assert.DoesNotContain("потрачено -", status);
+        Assert.Contains("потрачено 0/3", status);
+    }
+
+    [Fact]
+    public void ResetGroup_Social_Nosferatu_PreservesAppearanceZeroBase()
+    {
+        // У Носферату Привлекательность = 0 (clan-bane), и базовая формула
+        // GetGroupSpent для Социальных вычитает 2, а не 3.
+        var draft = NewDraft(clan: "Носферату");
+        VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.SocialPrimary);
+
+        VampireAttributesResolver.ResetGroup(draft, VampireAttributeGroup.Social);
+
+        Assert.Equal(0, draft.AttributesStruct.Appearance);
+        Assert.Equal(1, draft.AttributesStruct.Charisma);
+        Assert.Equal(1, draft.AttributesStruct.Manipulation);
+        var status = VampireAttributesResolver.BuildAttributesStatusMessage(draft);
+        Assert.DoesNotContain("потрачено -", status);
+        Assert.Contains("потрачено 0/7", status);
+    }
+
+    [Fact]
+    public void ResetGroup_ClearsSpecializationsOnlyForThatGroup()
+    {
+        var draft = NewDraft();
+        VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.MentalPrimary);
+        // Специализации (для Шага 5+): кладём фейковые ключи напрямую,
+        // проверяем что ResetGroup чистит только ментальные.
+        draft.Specializations["Восприятие"] = "Зрение";
+        draft.Specializations["Сила"] = "Рукопашка";
+
+        VampireAttributesResolver.ResetGroup(draft, VampireAttributeGroup.Mental);
+
+        Assert.False(draft.Specializations.ContainsKey("Восприятие"));
+        Assert.True(draft.Specializations.ContainsKey("Сила"));
     }
 
     // ── IsAttributesComplete / status ──────────────────────────────────

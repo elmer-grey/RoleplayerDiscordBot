@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
+using Discord;
 
 namespace RPBot.VtM;
 
@@ -112,6 +114,38 @@ public sealed class VampireWizardSession
     public ulong DmChannelId { get; set; }
 
     /// <summary>
+    /// Кеш DM-канала (<see cref="IDMChannel"/>) для текущей сессии. Заполняется
+    /// лениво при первом обращении и переиспользуется во всех hot paths визарда.
+    /// <para>Без кеша каждый обработчик кнопки Шага 1 / 2 / 3 / 4 / 5
+    /// заново вызывает <c>CreateDMChannelAsync</c> (200–400 мс на каждый
+    /// вызов). На медленном DM-канале или под нагрузкой два подряд таких
+    /// вызова могут не уложиться в 3-сек окно Discord — игрок видит
+    /// «Приложение не ответило вовремя», хотя реально бот отвечает.</para>
+    /// </summary>
+    /// <remarks>
+    /// Хранится в <c>object?</c> — чтобы сессия оставалась пригодной для
+    /// потенциальной сериализации и не тянула в зависимости
+    /// <c>Discord.WebSocket</c>. Кастинг в <c>IDMChannel</c> — на месте
+    /// использования. Сбрасывается при удалении сессии (вместе с ней).
+    /// </remarks>
+    public object? DmChannelCache { get; set; }
+
+    /// <summary>
+    /// Получить DM-канал пользователя, используя кеш <see cref="DmChannelCache"/>.
+    /// Если кеш пустой — открывает новый и сохраняет. Не делает никаких
+    /// дополнительных проверок «жив ли канал» — Discord API сам кинет
+    /// исключение, если канал закрыт; в этом случае кеш инвалидируется наверху.
+    /// </summary>
+    public async Task<IDMChannel> GetOrCreateDmChannelAsync(IUser user)
+    {
+        if (DmChannelCache is IDMChannel cached) return cached;
+        var dm = await user.CreateDMChannelAsync();
+        DmChannelCache = dm;
+        DmChannelId = dm.Id;
+        return dm;
+    }
+
+    /// <summary>
     /// Поле, которое бот ждёт от игрока следующим текстовым сообщением.
     /// null — никакое поле не запрошено.
     /// </summary>
@@ -123,6 +157,14 @@ public sealed class VampireWizardSession
     /// бот поставил ✅ на user-message — чтобы DM не захламлялся подсказками.
     /// </summary>
     public ulong? PendingAskMessageId { get; set; }
+
+    /// <summary>
+    /// ID сообщений бота с ошибками валидации (например, «❌ Неверный клан»),
+    /// привязанных к текущему <see cref="PendingField"/>. Хранятся до тех пор,
+    /// пока игрок не введёт корректное значение или не нажмёт другую кнопку —
+    /// тогда все они удаляются разом, чтобы DM не пух от повторных ошибок.
+    /// </summary>
+    public List<ulong> PendingErrorMessageIds { get; } = new();
 
     /// <summary>
     /// Лок-объект для сериализации мутаций <see cref="Draft"/> в пределах одной сессии.
@@ -177,11 +219,23 @@ public sealed class VampireWizardSession
     public string? AbilitySelected { get; set; }
 
     /// <summary>
+    /// Шаг 4.1: имя дисциплины, которая сейчас «выбрана» (через SelectMenu)
+    /// для редактирования кнопками − ранг / + ранг. null — ничего не выбрано.
+    /// </summary>
+    public string? DisciplineSelected { get; set; }
+
+    /// <summary>
     /// Шаг 4.2: имя факта биографии, который сейчас «выбран» (через SelectMenu)
     /// для редактирования кнопками − ранг / + ранг / ✎ переименовать / 🗑 удалить.
     /// null — ничего не выбрано.
     /// </summary>
     public string? BackgroundSelected { get; set; }
+
+    /// <summary>
+    /// Шаг 4.3: имя добродетели, которая сейчас «выбрана» (через SelectMenu)
+    /// для редактирования кнопками − / +. null — ничего не выбрано.
+    /// </summary>
+    public string? VirtueSelected { get; set; }
 
     /// <summary>Шаг 5: текущий шаг каскада распределения свободных пунктов.</summary>
     public VampireFreebieCascadeStep FreebieCascadeStep { get; set; } = VampireFreebieCascadeStep.None;

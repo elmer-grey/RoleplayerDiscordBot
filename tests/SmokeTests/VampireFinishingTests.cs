@@ -667,29 +667,18 @@ public class VampireFinishingTests
     }
 
     [Fact]
-    public void BuildStatusMessage_NullHealth_AutoCreatesV20Scale()
+    public void BuildStatusMessage_NoHealthLine()
     {
+        // Шкала здоровья больше не рендерится в DM-статусе Шага 5 —
+        // она будет в сгенерированном листе персонажа. В визарде здоровье
+        // сейчас не редактируется, упоминать его нет смысла.
         var d = NewDraft();
         SeedVirtues(d);
-        Assert.Null(d.Health);
         var msg = VampireFinishingResolver.BuildStatusMessage(d);
-        Assert.Contains("Здоровье:", msg);
-        Assert.Contains("SSSSSSS", msg);
-        Assert.Contains("7 ячеек", msg);
-        Assert.DoesNotContain("не настроено", msg);
-    }
-
-    [Fact]
-    public void BuildStatusMessage_DamagedHealth_ShowsV20Penalty()
-    {
-        // Аграва на 0..2 → "AASS" на шкале 7 ячеек.
-        var d = NewDraft();
-        SeedVirtues(d);
-        d.Health = new HealthState(7);
-        d.Health.ApplyAggravated(2);
-        var msg = VampireFinishingResolver.BuildStatusMessage(d);
-        Assert.Contains("AASS", msg);
-        Assert.Contains("штраф:", msg);
+        Assert.DoesNotContain("Здоровье", msg);
+        // На всякий случай — никаких следов штрафа/ячеек/V20-подписи.
+        Assert.DoesNotContain("штраф", msg);
+        Assert.DoesNotContain("7 ячеек", msg);
     }
 
     // ── Голод (read-only) ────────────────────────────────────────────
@@ -701,7 +690,7 @@ public class VampireFinishingTests
         SeedVirtues(d);
         d.Hunger = 1; // канон V20
         var msg = VampireFinishingResolver.BuildStatusMessage(d);
-        Assert.Contains("Голод:        1", msg);
+        Assert.Contains("Голод:        **1**", msg);
     }
 
     [Fact]
@@ -713,7 +702,7 @@ public class VampireFinishingTests
         SeedVirtues(d);
         d.Hunger = 4;
         var msg = VampireFinishingResolver.BuildStatusMessage(d);
-        Assert.Contains("Голод:        4", msg);
+        Assert.Contains("Голод:        **4**", msg);
     }
 }
 

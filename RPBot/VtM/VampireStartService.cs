@@ -155,6 +155,7 @@ public static class VampireStartService
         result.Upgrades.Add(("derangements", VampireDerangementCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("clan_flaws", VampireClanFlawCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("weapons", VampireWeaponsCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("specialization_examples", VampireSpecializationCatalog.UpgradeIfStale()));
 
         // ─── Шаг 3. Тестовый персонаж в DM. ──────────────────────────────
         var dm = await command.User.CreateDMChannelAsync();
@@ -388,7 +389,7 @@ public static class VampireStartService
         ExperienceCurrent = 0,
         ExperienceTotal = 0,
 
-        // Hunger (V20): стартует с 1; на Шаге 5 не редактируется.
+        // Hunger (V20): стартует с 1; на Шаге 5 не меняется.
         Hunger = 1,
 
         // Здоровье: V20 шкала фиксирована на 7 ячеек. Инициализируем явно,

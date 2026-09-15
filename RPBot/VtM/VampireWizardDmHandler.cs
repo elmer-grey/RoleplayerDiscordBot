@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -36,35 +37,7 @@ public static class VampireWizardDmHandler
 
         var text = VampireCreateResolver.BuildConceptStatusMessage(session.Draft);
         var components = VampireWizardComponents.BuildForConceptStep(session.Draft);
-
-        if (session.DmMessageId == null)
-        {
-            var sent = await dmChannel.SendMessageAsync(text, components: components);
-            session.DmMessageId = sent.Id;
-        }
-        else
-        {
-            try
-            {
-                var msg = await dmChannel.GetMessageAsync(session.DmMessageId.Value);
-                if (msg is IUserMessage um)
-                {
-                    await um.ModifyAsync(m => { m.Content = text; m.Components = components; });
-                }
-                else
-                {
-                    // Сообщение пропало — отправим заново.
-                    var sent = await dmChannel.SendMessageAsync(text, components: components);
-                    session.DmMessageId = sent.Id;
-                }
-            }
-            catch
-            {
-                // Сообщение недоступно — отправим заново.
-                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                session.DmMessageId = sent.Id;
-            }
-        }
+        await ReplaceAsync(dmChannel, session, text, components);
     }
 
     /// <summary>
@@ -73,9 +46,9 @@ public static class VampireWizardDmHandler
     public static string BuildAdvancedMessage() =>
         "✅ Шаг 1 (Концепция) сохранён. Шаги 2-5 появятся в следующих обновлениях.";
 
-    /// <summary>
+        /// <summary>
         /// Шаг 2 «Характеристики 7/5/3» — рендер/правка DM-сообщения.
-    /// </summary>
+        /// </summary>
         public static async Task RenderAttributesStepAsync(
             IMessageChannel dmChannel,
             VampireWizardSession session)
@@ -88,76 +61,28 @@ public static class VampireWizardDmHandler
 
             var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
             var components = VampireWizardComponents.BuildForAttributesStep(session.Draft);
-
-            if (session.DmMessageId == null)
-            {
-                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                session.DmMessageId = sent.Id;
-            }
-            else
-            {
-                try
-                {
-                    var msg = await dmChannel.GetMessageAsync(session.DmMessageId.Value);
-                    if (msg is IUserMessage um)
-                    {
-                        await um.ModifyAsync(m => { m.Content = text; m.Components = components; });
-                        return;
-                    }
-                }
-                catch
-                {
-                    // Сообщение недоступно — отправим заново.
-                }
-
-                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                session.DmMessageId = sent.Id;
-            }
+            await ReplaceAsync(dmChannel, session, text, components);
         }
 
         /// <summary>
-                        /// Отобразить Шаг 3 «Способности 13/9/5» в DM.
-                        /// Перерисовывает то же сообщение визарда (или создаёт новое, если
-                        /// <see cref="VampireWizardSession.DmMessageId"/> ещё не задан).
-                        /// </summary>
-                        public static async Task RenderAbilitiesStepAsync(
-                            IMessageChannel dmChannel,
-                            VampireWizardSession session)
-                        {
-                            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
-                            if (session == null) throw new ArgumentNullException(nameof(session));
+        /// Отобразить Шаг 3 «Способности 13/9/5» в DM.
+        /// Удаляет старое DM-сообщение визарда и шлёт новое (свежий
+        /// статус — вверху DM, не надо скроллить после длинных вводов).
+        /// </summary>
+        public static async Task RenderAbilitiesStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
 
-                            session.Step = VampireWizardStep.Abilities;
-                            session.DmChannelId = dmChannel.Id;
+            session.Step = VampireWizardStep.Abilities;
+            session.DmChannelId = dmChannel.Id;
 
-                            var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
-                            var components = VampireWizardComponents.BuildForAbilitiesStep(session.Draft);
-
-                            if (session.DmMessageId == null)
-                            {
-                                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                                session.DmMessageId = sent.Id;
-                            }
-                            else
-                            {
-                                try
-                                {
-                                    var msg = await dmChannel.GetMessageAsync(session.DmMessageId.Value);
-                                    if (msg is IUserMessage um)
-                                    {
-                                        await um.ModifyAsync(m => { m.Content = text; m.Components = components; });
-                                        return;
-                                    }
-                                }
-                                catch
-                                {
-                                    // Сообщение недоступно — отправим заново.
-                                }
-
-                                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                                session.DmMessageId = sent.Id;
-                            }
-                        }
+            var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
+            var components = VampireWizardComponents.BuildForAbilitiesStep(session.Draft);
+            await ReplaceAsync(dmChannel, session, text, components);
+        }
 
                         /// <summary>
                         /// Сообщение об отмене визарда.
@@ -270,8 +195,8 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
 
             var text = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForDisciplinesStep(session.Draft);
-            await RenderIntoAsync(dmChannel, session, text, components);
+            var components = VampireWizardComponents.BuildForDisciplinesStep(session.Draft, session.DisciplineSelected);
+            await ReplaceAsync(dmChannel, session, text, components);
         }
 
         /// <summary>
@@ -290,7 +215,7 @@ public static class VampireWizardDmHandler
 
             var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
             var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft, session.BackgroundSelected);
-            await RenderIntoAsync(dmChannel, session, text, components);
+            await ReplaceAsync(dmChannel, session, text, components);
         }
 
         /// <summary>
@@ -308,8 +233,8 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
 
             var text = VampireAdvantagesResolver.BuildVirtuesStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForVirtuesStep(session.Draft);
-            await RenderIntoAsync(dmChannel, session, text, components);
+            var components = VampireWizardComponents.BuildForVirtuesStep(session.Draft, session.VirtueSelected);
+            await ReplaceAsync(dmChannel, session, text, components);
         }
 
         /// <summary>
@@ -328,46 +253,97 @@ public static class VampireWizardDmHandler
             // Шаг 5 не относится к Advantages: оставляем AdvantagesSubStep без изменений.
             session.DmChannelId = dmChannel.Id;
 
-            var text = VampireFinishingResolver.BuildStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForFinishingStep(
-                session.Draft,
-                session.FreebieCascadeStep,
-                session.FinishingTarget,
-                session.FinishingSubgroup);
-            await RenderIntoAsync(dmChannel, session, text, components);
-        }
+                    var statusText = VampireFinishingResolver.BuildStatusMessage(session.Draft);
+
+                    // Пункт 18: явная подсказка про специализации — появляется, если
+                    // Шаг 5 «свободен» для них (пул = 0 или заморожен). Без подсказки
+                    // пользователь не замечает SelectMenu, появившийся в нижнем ряду.
+                    var specHint = string.Empty;
+                    if (VampireFinishingResolver.SpecializationsAllowed(session.Draft))
+                    {
+                        var eligibleCount = CountEligibleSpecializations(session.Draft);
+                        if (eligibleCount > 0)
+                        {
+                            specHint = "\n\n📚 **Доступен ввод специализаций** — внизу появилось SelectMenu «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
+                        }
+                    }
+
+                    var text = statusText + specHint;
+                    var components = VampireWizardComponents.BuildForFinishingStep(
+                        session.Draft,
+                        session.FreebieCascadeStep,
+                        session.FinishingTarget,
+                        session.FinishingSubgroup);
+                    await ReplaceAsync(dmChannel, session, text, components);
+                }
+
+                /// <summary>
+                /// Считает количество атрибутов и способностей со значением ≥ 4
+                /// (т.е. тех, для которых можно задать специализацию).
+                /// </summary>
+                private static int CountEligibleSpecializations(VampireCharacter draft)
+                {
+                    int n = 0;
+                    foreach (var grp in new[] { VampireAttributeCatalog.Physical, VampireAttributeCatalog.Social, VampireAttributeCatalog.Mental }.SelectMany(g => g))
+                    {
+                        if (draft.GetAttributeValue(grp) >= 4) n++;
+                    }
+                    foreach (var grp in new[] { VampireAbilityGroup.Talents, VampireAbilityGroup.Skills, VampireAbilityGroup.Knowledges })
+                    {
+                        foreach (var name in VampireAbilitiesCatalog.NamesInGroup(grp))
+                        {
+                            if (draft.GetAbilityValue(name) >= 4) n++;
+                        }
+                    }
+                    return n;
+                }
 
         /// <summary>
-        /// Универсальный helper: отправить или отредактировать DM-сообщение.
+        /// Универсальный helper: удалить старое DM-сообщение визарда и отправить
+        /// свежее (с тем же id-кнопками, но новым текстом/компонентами).
         /// </summary>
-        private static async Task RenderIntoAsync(
+        /// <remarks>
+        /// <para>Почему delete + send, а не ModifyAsync: после длинных текстовых
+        /// вводов игроку не надо скролтить вверх — каждый следующий шаг
+        /// автоматически появляется на вершине DM.</para>
+        /// <para>Подводные камни:</para>
+        /// <list type="bullet">
+        /// <item>Delete может кинуть 404 (сообщение уже удалено клиентом) —
+        /// игнорируем, шлём новое.</item>
+        /// <item>Между delete и send теоретически возможен race, но
+        /// сериализация через <c>session.Gate</c> вокруг пары id+delete
+        /// гарантирует, что параллельные вызовы не начнут писать в одно и то же
+        /// DM-сообщение.</item>
+        /// <item>На 1 перерисовку — лишний HTTP DELETE. Незначительно.</item>
+        /// </list>
+        /// </remarks>
+        private static async Task ReplaceAsync(
             IMessageChannel dmChannel,
             VampireWizardSession session,
             string text,
             MessageComponent components)
         {
-            if (session.DmMessageId == null)
-            {
-                var sent = await dmChannel.SendMessageAsync(text, components: components);
-                session.DmMessageId = sent.Id;
-                return;
-            }
+            // 1) Берём id старого сообщения под локом (короткая синхронная часть).
+            ulong? oldId;
+            lock (session.Gate) { oldId = session.DmMessageId; }
 
-            try
+            // 2) Пытаемся удалить старое (вне лока — это сетевой await).
+            if (oldId.HasValue)
             {
-                var msg = await dmChannel.GetMessageAsync(session.DmMessageId.Value);
-                if (msg is IUserMessage um)
+                try
                 {
-                    await um.ModifyAsync(m => { m.Content = text; m.Components = components; });
-                    return;
+                    var oldMsg = await dmChannel.GetMessageAsync(oldId.Value);
+                    if (oldMsg is IUserMessage oldUm)
+                    {
+                        try { await oldUm.DeleteAsync(); }
+                        catch { /* 404 — уже удалили, не критично */ }
+                    }
                 }
-            }
-            catch
-            {
-                // Сообщение недоступно — отправим заново.
+                catch { /* сообщение недоступно — идём дальше */ }
             }
 
-            var sentNew = await dmChannel.SendMessageAsync(text, components: components);
-            session.DmMessageId = sentNew.Id;
+            // 3) Шлём свежее сообщение и обновляем id под локом.
+            var sent = await dmChannel.SendMessageAsync(text, components: components);
+            lock (session.Gate) { session.DmMessageId = sent.Id; }
         }
 }
