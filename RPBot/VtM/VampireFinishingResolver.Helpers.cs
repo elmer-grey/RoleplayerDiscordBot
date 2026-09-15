@@ -16,18 +16,20 @@ public static partial class VampireFinishingResolver
         if (draft == null || string.IsNullOrEmpty(field)) return 0;
         return target switch
         {
-            FreebieTarget.Attribute   => GetDictValue(draft.Attributes,         field),
-            // Ability: читаем ТОЛЬКО freebie dict (Attributes), без AbilitiesStruct —
-            // иначе AllocateFreebie будет перезаписывать struct-значение.
-            FreebieTarget.Ability     => GetDictValue(draft.Attributes,         field),
-            FreebieTarget.Discipline  => GetDictValue(draft.FreebieDisciplines, field),
-            FreebieTarget.Background  => GetDictValue(draft.FreebieBackgrounds, field),
-            FreebieTarget.Virtue      => GetDictValue(draft.Virtues,           field),
-            FreebieTarget.Humanity    => Math.Max(0, draft.HumanityBonus),
-            FreebieTarget.Willpower   => Math.Max(0, draft.WillpowerBonus),
-            _ => 0,
-        };
-    }
+                // Здесь возвращается ТОЛЬКО freebie-бонус: именно его
+                // прибавляет/убавляет WriteFieldValue. Для отображения
+                // итогового значения (base + freebie) в UI используйте
+                // ReadAttributeValue/ReadAbilityValue напрямую.
+                FreebieTarget.Attribute   => GetDictValue(draft.Attributes,     field),
+                FreebieTarget.Ability     => GetDictValue(draft.Attributes,     field),
+                FreebieTarget.Discipline  => GetDictValue(draft.FreebieDisciplines, field),
+                FreebieTarget.Background  => GetDictValue(draft.FreebieBackgrounds, field),
+                FreebieTarget.Virtue      => GetDictValue(draft.Virtues,           field),
+                FreebieTarget.Humanity    => Math.Max(0, draft.HumanityBonus),
+                FreebieTarget.Willpower   => Math.Max(0, draft.WillpowerBonus),
+                _ => 0,
+            };
+        }
 
     /// <summary>
     /// Прочитать «итоговое» значение атрибута/способности (Шаг 2/3 + freebie-бонус),

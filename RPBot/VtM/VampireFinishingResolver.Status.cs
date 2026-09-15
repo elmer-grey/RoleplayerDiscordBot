@@ -17,24 +17,14 @@ public static partial class VampireFinishingResolver
         sb.AppendLine();
         sb.Append("Человечность: **").Append(ComputeHumanity(draft)).AppendLine("**");
         sb.Append("Воля:         **").Append(ComputeWillpower(draft)).AppendLine("**");
-        // Голод в V20 стартует с 1; на Шаге 5 не редактируется — только отображается.
-        sb.Append("Голод:        ").Append(draft.Hunger).AppendLine(" (стартовое значение, в Шаге 5 не редактируется)");
+        sb.Append("Голод:        **").Append(draft.Hunger).AppendLine("**");
         sb.Append("Слабость:     ").AppendLine(
             string.IsNullOrEmpty(draft.Weakness)
                 ? "(пусто — задаётся автоматически кланом)"
                 : draft.Weakness);
-
-        EnsureHealth(draft);
-        if (draft.Health != null)
-        {
-            var h = draft.Health;
-            var penalty = h.TablePenalty;
-            var penaltyText = h.IsIncapacitated
-                ? "небоеспособен"
-                : (penalty.HasValue ? penalty.Value.ToString("+0;-0;0") : "0");
-            sb.Append("Здоровье:     ").Append(h.Render())
-              .Append("   (V20, 7 ячеек, штраф: ").Append(penaltyText).AppendLine(")");
-        }
+        // Шкала здоровья не показывается — итоговое состояние отображается
+        // в сгенерированном листе персонажа (Шаг 6), а в визарде здоровье
+        // сейчас не редактируется и упоминать о нём незачем.
 
         sb.AppendLine();
         var consumed = ConsumedFreebies(draft);

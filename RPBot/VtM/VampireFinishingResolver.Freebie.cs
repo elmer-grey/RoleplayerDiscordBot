@@ -188,6 +188,37 @@ public static partial class VampireFinishingResolver
             => SpecializationsAllowed(draft);
 
         /// <summary>
+        /// Пункт 19: количество параметров (атрибутов/способностей) с итогом ≥ 4,
+        /// для которых ещё НЕ задана специализация. Если > 0 — игрок не может
+        /// нажать «Готово → лист» пока не задаст специализации.
+        /// </summary>
+        public static int CountMissingSpecializations(VampireCharacter draft)
+        {
+            if (draft == null) return 0;
+            int missing = 0;
+            foreach (var grp in new[] { VampireAttributeCatalog.Physical, VampireAttributeCatalog.Social, VampireAttributeCatalog.Mental })
+                foreach (var name in grp)
+                    if (ReadAttributeValue(draft, name) >= 4
+                        && string.IsNullOrWhiteSpace(VampireAbilitiesResolver.GetSpecialization(draft, name)))
+                        missing++;
+            foreach (var grp in new[] { VampireAbilityGroup.Talents, VampireAbilityGroup.Skills, VampireAbilityGroup.Knowledges })
+                foreach (var name in VampireAbilitiesCatalog.NamesInGroup(grp))
+                    if (ReadAbilityValue(draft, name) >= 4
+                        && string.IsNullOrWhiteSpace(VampireAbilitiesResolver.GetSpecialization(draft, name)))
+                        missing++;
+            return missing;
+        }
+
+        /// <summary>
+        /// Пункт 19: истина, когда Шаг 5 действительно можно закрыть —
+        /// свободные пункты распределены (или подтверждены) И все обязательные
+        /// специализации заданы. Используется для блокировки кнопки
+        /// «Готово → лист» и как ранний отказ в обработчике.
+        /// </summary>
+        public static bool IsFinishingTrulyComplete(VampireCharacter draft)
+            => IsFinishingComplete(draft) && CountMissingSpecializations(draft) == 0;
+
+        /// <summary>
         /// Пометить все freebie как потраченные (без фактической траты на параметры).
         /// Используется юнит-тестами для перевода черновика в состояние «пост-Шаг-5»,
         /// когда специализации уже разрешены. В production не вызывается.
