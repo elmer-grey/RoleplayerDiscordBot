@@ -70,6 +70,8 @@ public enum VampireWizardAction
                 AttrPagePrev,
                 /// <summary>Сбросить прогресс Шага 2 (только атрибуты; приоритет сохраняется).</summary>
                 ResetAttrProgress,
+                /// <summary>Сбросить атрибуты только в активной группе (приоритет и остальные группы сохраняются).</summary>
+                ResetAttrGroup,
                 /// <summary>Сбросить всё на Шаге 2 (приоритет и атрибуты).</summary>
                 ResetAttrAll,
                 /// <summary>Вернуться на Шаг 1 (Концепция).</summary>
@@ -100,6 +102,8 @@ public enum VampireWizardAction
 
                 // ── Шаг 4 «Преимущества» (дисциплины/факты/добродетели) ────────
 
+                /// <summary>Выбрать дисциплину в SelectMenu (Шаг 4.1). Action-arg = имя дисциплины.</summary>
+                DisciplineSelect,
                 /// <summary>Увеличить дисциплину на 1 (Шаг 4.1). Action-arg = имя дисциплины.</summary>
                 DisciplineInc,
                 /// <summary>Уменьшить дисциплину на 1 (Шаг 4.1).</summary>
@@ -122,6 +126,8 @@ public enum VampireWizardAction
                 VirtueInc,
                 /// <summary>Уменьшить добродетель на 1 (Шаг 4.3).</summary>
                 VirtueDec,
+                /// <summary>Выбрать добродетель в SelectMenu (Шаг 4.3). Action-arg = имя добродетели.</summary>
+                VirtueSelect,
                 /// <summary>Сбросить только дисциплины (Шаг 4.1).</summary>
                 ResetAdvDisciplines,
                 /// <summary>Сбросить только факты биографии (Шаг 4.2).</summary>
@@ -132,6 +138,14 @@ public enum VampireWizardAction
                 ResetAdvProgress,
                 /// <summary>Сбросить всё на Шаге 4 (то же, что и <see cref="ResetAdvProgress"/>).</summary>
                 ResetAdvAll,
+                /// <summary>Подтвердить сброс всего Шага 4 (после диалога-предупреждения).</summary>
+                ConfirmResetAdvAll,
+                /// <summary>Отменить сброс Шага 4 (вернуться к текущему шагу).</summary>
+                CancelResetAdvAll,
+                /// <summary>Подтвердить сброс Шага 5 (freebie-пула) после диалога-предупреждения.</summary>
+                ConfirmResetFinishing,
+                /// <summary>Отменить сброс Шага 5.</summary>
+                CancelResetFinishing,
                 /// <summary>Вернуться на Шаг 3 (Способности).</summary>
                 BackToAbilities,
                 /// <summary>Вернуться на Шаг 4.1 (Дисциплины) — с под-экранов 4.2/4.3.</summary>
@@ -168,6 +182,14 @@ public enum VampireWizardAction
                 FinishingFinalize,
                 /// <summary>Вернуться на Шаг 4.3 (Добродетели).</summary>
                 BackToAdvantages,
+
+                // ── «Черновой лист» после Шага 5 ─────────────────────────────────
+
+                /// <summary>Сохранить черновой лист персонажа (финализирует черновик).
+                /// Если имя не задано — открывает ввод имени; иначе публикует лист.</summary>
+                SaveSheet,
+                /// <summary>Вернуться к редактированию черновика (на Шаг 1). Draft сохраняется.</summary>
+                EditSheet,
             }
 
 /// <summary>
@@ -201,51 +223,52 @@ public static class VampireWizardComponents
 
         var cb = new ComponentBuilder();
 
-        // Ряд 1: основные поля (4 кнопки).
-        cb.WithButton("Амплуа", BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId), ButtonStyle.Secondary)
-          .WithButton("Клан",   BuildCustomId(VampireWizardAction.SetClan,   draft.CharacterId), ButtonStyle.Secondary)
-          .WithButton("Натура", BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId), ButtonStyle.Secondary)
-          .WithButton("Маска",  BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId), ButtonStyle.Secondary);
+        // Discord лимит — 5 ActionRow на сообщение, в каждом — до 5 элементов.
+        // Шаг 1 имеет 5 логических рядов, задаём row явно.
+        // Ряд 0 (4 кнопки): Амплуа, Клан, Натура, Маска.
+        cb.WithButton("Амплуа", BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId), ButtonStyle.Secondary, row: 0)
+          .WithButton("Клан",   BuildCustomId(VampireWizardAction.SetClan,   draft.CharacterId), ButtonStyle.Secondary, row: 0)
+          .WithButton("Натура", BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId), ButtonStyle.Secondary, row: 0)
+          .WithButton("Маска",  BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId), ButtonStyle.Secondary, row: 0);
 
-        // Ряд 2: сир (опционально). Логика как у текстовых полей:
-        // нажатие кнопки ВСЕГДА открывает ввод; старое значение в
-        // draft'е лежит, пока игрок не введёт новое. Очистка — отдельной
-        // кнопкой, чтобы случайно не стереть введённое.
+        // Ряд 1 (1-2 кнопки): Сир (+ «Очистить сира», если задан).
+        // Логика как у текстовых полей: нажатие кнопки ВСЕГДА открывает ввод;
+        // старое значение в draft'е лежит, пока игрок не введёт новое.
+        // Очистка — отдельной кнопкой, чтобы случайно не стереть введённое.
         var sirePreview = string.IsNullOrWhiteSpace(draft.Sire)
             ? "Указать сира"
             : $"Сир: {TruncateLabel(draft.Sire, 18)} (нажмите, чтобы изменить)";
-        cb.WithButton(sirePreview, BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary);
+        cb.WithButton(sirePreview, BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary, row: 1);
         if (!string.IsNullOrWhiteSpace(draft.Sire))
         {
-            cb.WithButton("Очистить сира", BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton("Очистить сира", BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId), ButtonStyle.Secondary, row: 1);
         }
 
-        // Ряд 3: поколение (3-15). Дефолт 13.
+        // Ряд 2 (1-2 кнопки): Поколение (+ «Сбросить поколение (13)», если не 13).
         var genStyle = draft.Generation == 13 ? ButtonStyle.Secondary : ButtonStyle.Primary;
-        cb.WithButton($"Поколение: {draft.Generation}", BuildCustomId(VampireWizardAction.SetGeneration, draft.CharacterId), genStyle);
+        cb.WithButton($"Поколение: {draft.Generation}", BuildCustomId(VampireWizardAction.SetGeneration, draft.CharacterId), genStyle, row: 2);
         if (draft.Generation != 13)
         {
-            cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary, row: 2);
         }
 
-        // Ряд 4: описание (bio, опционально) — логика как у Сира:
-        // нажатие ВСЕГДА открывает ввод, старое значение в draft'е
-        // заменится при вводе нового. Очистка — отдельной кнопкой.
+        // Ряд 3 (1-2 кнопки): Описание (+ «Очистить описание», если задано).
         var bioPreview = string.IsNullOrWhiteSpace(draft.Bio)
             ? "Описание"
             : $"Описание: {TruncateLabel(draft.Bio, 18)} (нажмите, чтобы изменить)";
-        cb.WithButton(bioPreview, BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary);
+        cb.WithButton(bioPreview, BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary, row: 3);
         if (!string.IsNullOrWhiteSpace(draft.Bio))
         {
-            cb.WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary);
+            cb.WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary, row: 3);
         }
 
-        // Ряд 5: «Далее» (если шаг завершён) + «Отмена».
+        // Ряд 4 (1-2 кнопки): «Отмена» (Danger) — первая в ряду, «Далее» (Success) — последняя при завершении.
+        // Нажатие «Отмена» открывает ephemeral-диалог подтверждения (см. VampireWizardAction.Cancel).
+        cb.WithButton("Отмена", BuildCustomId(VampireWizardAction.Cancel, draft.CharacterId), ButtonStyle.Danger, row: 4);
         if (VampireCreateResolver.IsConceptComplete(draft))
         {
-            cb.WithButton("Далее → Шаг 2 (характеристики)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success);
+            cb.WithButton("Далее → Шаг 2 (характеристики)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success, row: 4);
         }
-        cb.WithButton("Отмена", BuildCustomId(VampireWizardAction.Cancel, draft.CharacterId), ButtonStyle.Danger);
 
         return cb.Build();
     }
@@ -258,8 +281,8 @@ public static class VampireWizardComponents
             /// <item>Ряд 1: SelectMenu «Приоритет групп 7/5/3».</item>
             /// <item>Ряд 2: SelectMenu «Атрибут для изменения» (3 опции — текущая группа).</item>
             /// <item>Ряд 3: кнопки «− Атрибут / + Атрибут» (по выбранному атрибуту).</item>
-            /// <item>Ряд 4: навигация по группам: «◀ Группа / Сброс / Сброс всё / Группа ▶».</item>
-            /// <item>Ряд 5: «Шаг 1» и (если завершено) «Шаг 3 (способности)».</item>
+            /// <item>Ряд 4: навигация по группам: «◀ Группа / Группа ▶».</item>
+            /// <item>Ряд 5: единый ряд «⬅ Шаг 1 / Сбросить группу / Сбросить всё / Далее» (последняя — только при завершении).</item>
             /// </list>
             /// <para>Идея: одна группа = одна «страница», переключаемая
             /// кнопками «◀ Группа» / «Группа ▶» (цикл 0=Физ → 1=Соц → 2=Мент → 0=Физ).
@@ -288,12 +311,15 @@ public static class VampireWizardComponents
                 if (draft.CharacterId == Guid.Empty)
                     throw new ArgumentException("CharacterId обязателен", nameof(draft));
                 var cb = new ComponentBuilder();
+                // Диалог отмены — две кнопки в одном ряду (лимит 5 кнопок/ряд, 5 рядов).
                 cb.WithButton("✅ Продолжить визард",
                     BuildCustomId(VampireWizardAction.ResumeWizard, draft.CharacterId),
-                    ButtonStyle.Primary);
+                    ButtonStyle.Primary,
+                    row: 0);
                 cb.WithButton("❌ Подтвердить отмену",
                     BuildCustomId(VampireWizardAction.ConfirmCancel, draft.CharacterId),
-                    ButtonStyle.Danger);
+                    ButtonStyle.Danger,
+                    row: 0);
                 return cb.Build();
             }
 
@@ -322,7 +348,9 @@ public static class VampireWizardComponents
 
                 var cb = new ComponentBuilder();
 
-                // Ряд 1: SelectMenu приоритета.
+                // Discord лимит — 5 ActionRow, до 5 элементов в каждом.
+                // Шаг 2 имеет 5 логических рядов, задаём row явно.
+                // Ряд 0: SelectMenu «Приоритет групп 7/5/3».
                 var priorityMenu = new SelectMenuBuilder()
                     .WithCustomId(BuildCustomId(VampireWizardAction.AttrPriority, draft.CharacterId))
                     .WithPlaceholder(HasPriority(draft)
@@ -332,9 +360,9 @@ public static class VampireWizardComponents
                 {
                     priorityMenu.AddOption(p.HumanName(), p.ToString());
                 }
-                cb.WithSelectMenu(priorityMenu);
+                cb.WithSelectMenu(priorityMenu, row: 0);
 
-                // Ряд 2: SelectMenu «Атрибут для изменения».
+                // Ряд 1: SelectMenu «Атрибут для изменения».
                 var menu = new SelectMenuBuilder()
                     .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.AttrSelect, draft.CharacterId, group.ToString()))
                     .WithPlaceholder($"Атрибут для изменения ({GroupLabel(group)})…");
@@ -343,16 +371,18 @@ public static class VampireWizardComponents
                     var cur = GetAttrValue(draft, name);
                     var baseVal = GetBaseValue(draft, name);
                     var max = GroupMaxForAttribute(draft, group, name);
-                    var desc = $"база {baseVal}, сейчас {cur}, макс {max}";
+                    // «было→макс» — показываем, каким может стать атрибут, если
+                    // поднять до потолка группы (не до общего V20-капа 5).
+                    var desc = $"({cur}→{max})";
                     var label = $"{(name == selectedAttribute ? "★ " : "")}{name}: {cur}";
                     menu.AddOption(new SelectMenuOptionBuilder()
                         .WithLabel(label)
                         .WithValue(name)
                         .WithDescription(desc));
                 }
-                cb.WithSelectMenu(menu);
+                cb.WithSelectMenu(menu, row: 1);
 
-                // Ряд 3: кнопки −/+. Активны только если selectedAttribute != null и
+                // Ряд 2: кнопки −/+. Активны только если selectedAttribute != null и
                 // он в текущей группе. Если приоритет не выбран — обе кнопки
                 // заблокированы, и показываем подсказку «сначала выберите
                 // приоритет» (защита от случайных кликов и интуитивный сигнал,
@@ -367,47 +397,55 @@ public static class VampireWizardComponents
                     var clanStriked = baseVal == 0 && cur == 0;
 
                     var decDisabled = cur <= baseVal;
-                    var incDisabled = clanStriked || cur >= max;
+                    // «+» блокируется, если у группы закончился бюджет
+                    // (например, Mental = 0 при приоритете 7/5/3) или атрибут
+                    // уже на максимуме, или он зачёркнут изъяном клана.
+                    var groupRemaining = VampireAttributesResolver.RemainingInGroup(draft, group);
+                    var incDisabled = clanStriked || cur >= max || groupRemaining <= 0;
 
                     cb.WithButton($"− {selectedAttribute} ({cur})",
                         BuildCustomIdWithArg(VampireWizardAction.AttrDec, draft.CharacterId, selectedAttribute!),
-                        ButtonStyle.Secondary, disabled: decDisabled);
+                        ButtonStyle.Secondary, disabled: decDisabled, row: 2);
                     cb.WithButton($"+ {selectedAttribute} ({cur})",
                         BuildCustomIdWithArg(VampireWizardAction.AttrInc, draft.CharacterId, selectedAttribute!),
-                        incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled);
+                        incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 2);
                 }
                 else if (selInGroup && !HasPriority(draft))
                 {
                     // Атрибут выбран, но приоритет групп ещё не задан — кнопки
                     // −/+ выключены, показываем noop с подсказкой.
-                    cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "attr-row3a"),
-                        ButtonStyle.Secondary, disabled: true);
+                    cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "attr-row2a"),
+                        ButtonStyle.Secondary, disabled: true, row: 2);
                     cb.WithButton("Сначала выберите приоритет (меню выше)",
-                        BuildNoopCustomId(draft.CharacterId, "attr-row3b"),
-                        ButtonStyle.Secondary, disabled: true);
+                        BuildNoopCustomId(draft.CharacterId, "attr-row2b"),
+                        ButtonStyle.Secondary, disabled: true, row: 2);
                 }
                 else
                 {
                     cb.WithButton("Выберите атрибут (меню выше)",
-                        BuildNoopCustomId(draft.CharacterId, "attr-row3"),
-                        ButtonStyle.Secondary, disabled: true);
+                        BuildNoopCustomId(draft.CharacterId, "attr-row2"),
+                        ButtonStyle.Secondary, disabled: true, row: 2);
                 }
 
-                // Ряд 4: навигация по группам.
+                // Ряд 3: навигация по группам.
                 cb.WithButton("◀ Группа", BuildCustomIdWithArg(VampireWizardAction.AttrPagePrev, draft.CharacterId, group.ToString()),
-                    ButtonStyle.Secondary);
+                    ButtonStyle.Secondary, row: 3);
                 cb.WithButton($"Группа: {GroupLabel(group)}",
-                    BuildNoopCustomId(draft.CharacterId, $"attr-row4-group-{group}"),
-                    ButtonStyle.Secondary, disabled: true); // плейсхолдер
+                    BuildNoopCustomId(draft.CharacterId, $"attr-row3-group-{group}"),
+                    ButtonStyle.Secondary, disabled: true, row: 3); // плейсхолдер
                 cb.WithButton("Группа ▶", BuildCustomIdWithArg(VampireWizardAction.AttrPageNext, draft.CharacterId, group.ToString()),
-                    ButtonStyle.Secondary);
-                cb.WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAttrAll, draft.CharacterId), ButtonStyle.Danger);
+                    ButtonStyle.Secondary, row: 3);
 
-                // Ряд 5: общая навигация визарда.
-                cb.WithButton("⬅ Шаг 1", BuildCustomId(VampireWizardAction.BackToConcept, draft.CharacterId), ButtonStyle.Secondary);
+                // Ряд 4: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
+                // «Сбросить группу» — Primary (синий), «Сбросить всё» — Danger (красный).
+                // Discord не имеет жёлтого; Success (зелёный) семантически означает
+                // «подтверждение», поэтому для деструктивных действий он не подходит.
+                cb.WithButton("⬅ Шаг 1", BuildCustomId(VampireWizardAction.BackToConcept, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                  .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAttrGroup, draft.CharacterId), ButtonStyle.Primary, row: 4)
+                  .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAttrAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                 if (VampireAttributesResolver.IsAttributesComplete(draft))
                 {
-                    cb.WithButton("Далее → Шаг 3 (способности)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success);
+                    cb.WithButton("Далее → Шаг 3 (способности)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success, row: 4);
                 }
 
                 return cb.Build();
@@ -423,16 +461,23 @@ public static class VampireWizardComponents
             };
 
                             /// <summary>
-                            /// Максимум атрибута в текущей группе по выбранному приоритету.
+                            /// Максимум атрибута: хардкап V20 = 5.
+                            /// Бюджет группы (7/5/3) — отдельная вещь, проверяется
+                            /// через <c>RemainingInGroup</c>; не надо класть его
+                            /// в хардкап, иначе атрибут в третичной группе
+                            /// (Mental = 3 поинта) нельзя поднять выше 3,
+                            /// хотя V20 разрешает до 5.
                             /// Если приоритет не выбран — 1 (минимум; VtM V20, стр. 84).
                             /// </summary>
                             private static int GroupMaxForAttribute(VampireCharacter draft, VampireAttributeGroup group, string attrName)
                             {
+                                const int HardCapV20 = 5;
                                 if (string.IsNullOrEmpty(draft.AttributesPriority))
                                     return 1;
                                 if (!System.Enum.TryParse<VampireAttributePriority>(draft.AttributesPriority, out var p))
                                     return 1;
-                                return p.PointsFor(group);
+                                // Хардкап по V20: ни один атрибут не может быть выше 5.
+                                return HardCapV20;
                             }
 
                             private static bool HasPriority(VampireCharacter d)
@@ -448,7 +493,7 @@ public static class VampireWizardComponents
                                 ///   2) SelectMenu выбора активной группы способностей (3 опции: Таланты/Навыки/Знания).
                                 ///   3) SelectMenu выбора способности в активной группе (10 опций).
                                 ///   4) Кнопки − / + (активны только если приоритет выбран и способность выбрана).
-                                ///   5) «Сбросить группу» (активную) / «Сбросить всё» / «⬅ Назад» / (если завершено) «Далее».
+                                ///   5) Единый ряд «⬅ Назад (Шаг 2) / Сбросить группу / Сбросить всё / Далее → Шаг 4» (последняя — только при завершении).
                                 /// </summary>
                                 public static MessageComponent BuildForAbilitiesStep(
                                     VampireCharacter draft,
@@ -466,7 +511,9 @@ public static class VampireWizardComponents
 
                                     var cb = new ComponentBuilder();
 
-                                    // Ряд 1: SelectMenu с приоритетами 13/9/5.
+                                    // Discord лимит — 5 ActionRow, до 5 элементов в каждом.
+                                    // Шаг 3 имеет 5 логических рядов, задаём row явно.
+                                    // Ряд 0: SelectMenu с приоритетами 13/9/5.
                                     var priorityMenu = new SelectMenuBuilder()
                                         .WithCustomId(BuildCustomId(VampireWizardAction.AbilityPriority, draft.CharacterId))
                                         .WithPlaceholder(HasAbilityPriority(draft)
@@ -476,12 +523,17 @@ public static class VampireWizardComponents
                                     {
                                         priorityMenu.AddOption(p.HumanName(), p.ToString());
                                     }
-                                    cb.WithSelectMenu(priorityMenu);
+                                    cb.WithSelectMenu(priorityMenu, row: 0);
 
-                                    // Ряд 2: SelectMenu «Группа способностей».
+                                    // Ряд 1: SelectMenu «Группа способностей». Активен всегда — даже до выбора
+                                    // приоритета, потому что переключение группы ничего не стоит и помогает
+                                    // игроку сориентироваться в Шаге 3. Если приоритет не выбран — плейсхолдер
+                                    // показывает это явно.
                                     var groupMenu = new SelectMenuBuilder()
                                         .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.AbilityGroupSelect, draft.CharacterId, activeGroup.ToString()))
-                                        .WithPlaceholder($"Группа: {AbilGroupLabel(activeGroup)} (выберите)…");
+                                        .WithPlaceholder(HasAbilityPriority(draft)
+                                            ? $"Группа: {AbilGroupLabel(activeGroup)} (выберите)…"
+                                            : "Группа: приоритет ещё не выбран");
                                     foreach (var g in new[] { VampireAbilityGroup.Talents, VampireAbilityGroup.Skills, VampireAbilityGroup.Knowledges })
                                     {
                                         groupMenu.AddOption(new SelectMenuOptionBuilder()
@@ -489,28 +541,47 @@ public static class VampireWizardComponents
                                             .WithValue(g.ToString())
                                             .WithDescription(g == activeGroup ? "активная группа" : "переключить на эту группу"));
                                     }
-                                    cb.WithSelectMenu(groupMenu);
+                                    cb.WithSelectMenu(groupMenu, row: 1);
 
                                     // Ряд 3: SelectMenu «Способность для изменения» (10 опций в активной группе).
+                                    // До выбора приоритета меню показывает единственную неактивную опцию —
+                                    // чтобы игрок не мог тратить клики впустую (бюджет всё равно
+                                    // неизвестен). Иначе можно выбрать способность, нажать ± и удивиться,
+                                    // что они заблокированы.
                                     var abilityMenu = new SelectMenuBuilder()
                                         .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.AbilitySelect, draft.CharacterId, activeGroup.ToString()))
                                         .WithPlaceholder(string.IsNullOrEmpty(selectedAbility)
-                                            ? $"Способность ({AbilGroupLabel(activeGroup)}) для изменения…"
+                                            ? (HasAbilityPriority(draft)
+                                                ? $"Способность ({AbilGroupLabel(activeGroup)}) для изменения…"
+                                                : "Сначала выберите приоритет (меню выше)")
                                             : $"Способность: {selectedAbility} — выберите другую…");
-                                    foreach (var name in groupNames)
+                                    if (HasAbilityPriority(draft))
                                     {
-                                        var cur = GetAbilityValue(draft, name);
-                                        var label = $"{(name == selectedAbility ? "★ " : "")}{name}: {cur}";
-                                        var max = 3;
-                                        var desc = $"сейчас {cur}, макс шага 3 = {max}";
-                                        abilityMenu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel(label)
-                                            .WithValue(name)
-                                            .WithDescription(desc));
+                                        foreach (var name in groupNames)
+                                        {
+                                            var cur = GetAbilityValue(draft, name);
+                                            var label = $"{(name == selectedAbility ? "★ " : "")}{name}: {cur}";
+                                            var max = 3;
+                                            var desc = $"({cur}→{max})";
+                                            abilityMenu.AddOption(new SelectMenuOptionBuilder()
+                                                .WithLabel(label)
+                                                .WithValue(name)
+                                                .WithDescription(desc));
+                                        }
                                     }
-                                    cb.WithSelectMenu(abilityMenu);
+                                    else
+                                    {
+                                        // Единственная noop-опция — игрок видит, что меню заблокировано,
+                                        // и ему нужно сначала выбрать приоритет.
+                                        abilityMenu.AddOption(new SelectMenuOptionBuilder()
+                                            .WithLabel("Сначала выберите приоритет")
+                                            .WithValue("noop")
+                                            .WithDescription("выберите приоритет в меню выше")
+                                            .WithDefault(true));
+                                    }
+                                    cb.WithSelectMenu(abilityMenu, row: 2);
 
-                                    // Ряд 4: кнопки −/+. Активны только если способность выбрана,
+                                    // Ряд 3: кнопки −/+. Активны только если способность выбрана,
                                     // она в активной группе, и приоритет задан.
                                     var selInGroup = !string.IsNullOrEmpty(selectedAbility) &&
                                                      groupNames.Contains(selectedAbility);
@@ -519,38 +590,48 @@ public static class VampireWizardComponents
                                         var cur = GetAbilityValue(draft, selectedAbility!);
                                         var max = 3;
                                         var decDisabled = cur <= 0;
-                                        var incDisabled = cur >= max;
+                                        // «+» блокируется, если у группы закончился бюджет
+                                        // (например, Knowledges = 0 при приоритете 13/9/5)
+                                        // или способность уже на максимуме шага.
+                                        var groupRemaining = VampireAbilitiesResolver.RemainingInGroup(draft, activeGroup);
+                                        var incDisabled = cur >= max || groupRemaining <= 0;
 
-                                        cb.WithButton($"− {selectedAbility} ({cur})",
+                                        // В скобках у кнопок показываем ЗНАЧЕНИЕ, которое получится
+                                        // после нажатия, а не текущее. По краям: «− X (0)» при cur=1
+                                        // (после − станет 0), «+ X (1)» при cur=0, и т.п. Если
+                                        // кнопка заблокирована — показываем текущее значение, чтобы
+                                        // было понятно, почему она неактивна.
+                                        var decShown = decDisabled ? cur : cur - 1;
+                                        var incShown = incDisabled ? cur : cur + 1;
+                                        cb.WithButton($"− {selectedAbility} ({decShown})",
                                             BuildCustomId(VampireWizardAction.AbilityDec, draft.CharacterId),
-                                            ButtonStyle.Secondary, disabled: decDisabled);
-                                        cb.WithButton($"+ {selectedAbility} ({cur})",
+                                            ButtonStyle.Secondary, disabled: decDisabled, row: 3);
+                                        cb.WithButton($"+ {selectedAbility} ({incShown})",
                                             BuildCustomId(VampireWizardAction.AbilityInc, draft.CharacterId),
-                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled);
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
                                     }
                                     else if (selInGroup && !HasAbilityPriority(draft))
                                     {
                                         cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "ab-row3a"),
-                                            ButtonStyle.Secondary, disabled: true);
+                                            ButtonStyle.Secondary, disabled: true, row: 3);
                                         cb.WithButton("Сначала выберите приоритет (меню выше)",
                                             BuildNoopCustomId(draft.CharacterId, "ab-row3b"),
-                                            ButtonStyle.Secondary, disabled: true);
+                                            ButtonStyle.Secondary, disabled: true, row: 3);
                                     }
                                     else
                                     {
                                         cb.WithButton("Выберите способность (меню выше)",
                                             BuildNoopCustomId(draft.CharacterId, "ab-row3"),
-                                            ButtonStyle.Secondary, disabled: true);
+                                            ButtonStyle.Secondary, disabled: true, row: 3);
                                     }
 
-                                    // Ряд 5: навигация.
-                                    cb.WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAbilityProgress, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAbilityAll, draft.CharacterId), ButtonStyle.Danger)
-                                      .WithButton("⬅ Назад (Шаг 2)", BuildCustomId(VampireWizardAction.BackToAttributes, draft.CharacterId), ButtonStyle.Secondary);
-
+                                    // Ряд 4: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
+                                    cb.WithButton("⬅ Назад (Шаг 2)", BuildCustomId(VampireWizardAction.BackToAttributes, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                      .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAbilityProgress, draft.CharacterId), ButtonStyle.Primary, row: 4)
+                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAbilityAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                                     if (VampireAbilitiesResolver.IsAbilitiesComplete(draft))
                                     {
-                                        cb.WithButton("Далее → Шаг 4 (преимущества)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success);
+                                        cb.WithButton("Далее → Шаг 4 (преимущества)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success, row: 4);
                                     }
 
                                     return cb.Build();
@@ -568,10 +649,14 @@ public static class VampireWizardComponents
                                 // ── Шаг 4 «Преимущества» — 3 экрана ────────────────────────────────
 
                                 /// <summary>
-                                /// UI Шага 4.1 «Дисциплины»: 1 SelectMenu с 3 клановыми слотами (± по 1).
+                                /// UI Шага 4.1 «Дисциплины»: 4 ряда.
+                                ///   1) SelectMenu со списком дисциплин (только имена).
+                                ///   2) Кнопки − / + для активной дисциплины (по выбору).
+                                ///   3) Для Каитифа — «✎ Переименовать активную».
+                                ///   4) Единый ряд «⬅ Назад (Шаг 3) / Сбросить группу / Сбросить всё / Далее → 4.2» (последняя — только при завершении).
                                 /// Для Каитифа каждый слот можно переименовать.
                                 /// </summary>
-                                public static MessageComponent BuildForDisciplinesStep(VampireCharacter draft)
+                                public static MessageComponent BuildForDisciplinesStep(VampireCharacter draft, string? selectedDiscipline = null)
                                 {
                                     if (draft == null) throw new ArgumentNullException(nameof(draft));
                                     if (draft.CharacterId == Guid.Empty)
@@ -584,33 +669,63 @@ public static class VampireWizardComponents
                                     if (slots.Count == 0)
                                     {
                                         // Клан ещё не выбран — даём подсказку.
-                                        cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary);
+                                        cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary, row: 0);
                                     }
                                     else
                                     {
-                                        // Один SelectMenu с парами опций (± для каждой дисциплины).
-                                        cb.WithSelectMenu(BuildDisciplineSelect(draft));
+                                        // Ряд 0: SelectMenu со списком дисциплин
+                                        // (только имена, без пар ± — как в Шагах 2 и 3).
+                                        cb.WithSelectMenu(BuildDisciplineSelect(draft, selectedDiscipline), row: 0);
 
-                                        // Для Каитифа — кнопки «Переименовать» на каждый слот.
+                                        // Ряд 1: кнопки −/+ для активной дисциплины
+                                        // (как в Шагах 2 и 3). Без выбора — кнопки disabled.
+                                        int? selectedRank = null;
+                                        if (!string.IsNullOrWhiteSpace(selectedDiscipline)
+                                            && slots.Contains(selectedDiscipline!))
+                                        {
+                                            selectedRank = VampireAdvantagesResolver.GetDisciplineValue(draft, selectedDiscipline!);
+                                        }
+                                        var selArg = selectedDiscipline ?? string.Empty;
+                                        var decDisabled = !selectedRank.HasValue || selectedRank.Value <= 0;
+                                        // «+» блокируется, если у пула дисциплин закончились очки
+                                        // (например, общая сумма уже = DisciplinePool), или
+                                        // дисциплина уже на максимуме PerFieldCap.
+                                        var poolRemaining = VampireAdvantagesResolver.RemainingDisciplinePool(draft);
+                                        var incDisabled = !selectedRank.HasValue
+                                            || selectedRank.Value >= VampireAdvantagesCatalog.PerFieldCap
+                                            || poolRemaining <= 0;
+
+                                        // В скобках у кнопок показываем ЗНАЧЕНИЕ, которое получится
+                                        // после нажатия (как в Шаге 3). Если кнопка заблокирована
+                                        // — показываем текущее, чтобы было понятно, почему она неактивна.
+                                        var decShown = decDisabled ? (selectedRank ?? 0) : (selectedRank!.Value - 1);
+                                        var incShown = incDisabled ? (selectedRank ?? 0) : (selectedRank!.Value + 1);
+                                        cb.WithButton($"− {Truncate(selectedDiscipline ?? "—", 14)} ({decShown})",
+                                                BuildCustomIdWithArg(VampireWizardAction.DisciplineDec, draft.CharacterId, selArg),
+                                                ButtonStyle.Secondary, disabled: decDisabled, row: 1)
+                                          .WithButton($"+ {Truncate(selectedDiscipline ?? "—", 14)} ({incShown})",
+                                                BuildCustomIdWithArg(VampireWizardAction.DisciplineInc, draft.CharacterId, selArg),
+                                                ButtonStyle.Primary, disabled: incDisabled, row: 1);
+
+                                        // Ряд 2: для Каитифа — «✎ Переименовать активную».
                                         if (isCaitiff)
                                         {
-                                            foreach (var name in VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan))
-                                            {
-                                                cb.WithButton(
-                                                    $"✎ {Truncate(name, 16)}",
-                                                    BuildCustomIdWithArg(VampireWizardAction.DisciplineRename, draft.CharacterId, name),
-                                                    ButtonStyle.Secondary);
-                                            }
+                                            var renameDisabled = string.IsNullOrWhiteSpace(selectedDiscipline);
+                                            cb.WithButton(
+                                                $"✎ Переименовать «{Truncate(selectedDiscipline ?? "—", 14)}»",
+                                                BuildCustomIdWithArg(VampireWizardAction.DisciplineRename, draft.CharacterId, selArg),
+                                                ButtonStyle.Secondary, disabled: renameDisabled, row: 2);
                                         }
                                     }
 
-                                    cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить экран", BuildCustomId(VampireWizardAction.ResetAdvDisciplines, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger);
-
+                                    // Ряд 3: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
+                                    // «Сбросить группу» — Primary (синий), «Сбросить всё» — Danger (красный).
+                                    cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary, row: 3)
+                                      .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvDisciplines, draft.CharacterId), ButtonStyle.Primary, row: 3)
+                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsDisciplinesComplete(draft))
                                     {
-                                        cb.WithButton("Далее → 4.2 (факты)", BuildCustomId(VampireWizardAction.NextAdvToBackgrounds, draft.CharacterId), ButtonStyle.Success);
+                                        cb.WithButton("Далее → 4.2 (факты)", BuildCustomId(VampireWizardAction.NextAdvToBackgrounds, draft.CharacterId), ButtonStyle.Success, row: 3);
                                     }
 
                                     return cb.Build();
@@ -633,7 +748,9 @@ public static class VampireWizardComponents
 
                                     var cb = new ComponentBuilder();
 
-                                    // Ряд 1: «Добавить факт» (открывает текстовый ввод).
+                                    // Discord лимит — 5 ActionRow, до 5 элементов в каждом.
+                                    // Шаг 4.2 имеет 5 логических рядов, задаём row явно.
+                                    // Ряд 0: «Добавить факт» (открывает текстовый ввод).
                                     var addFactDisabled = draft.Backgrounds != null
                                         && draft.Backgrounds.Count >= VampireAdvantagesCatalog.MaxBackgroundsPerCharacter;
                                     cb.WithButton(
@@ -642,16 +759,19 @@ public static class VampireWizardComponents
                                             : "Добавить факт",
                                         BuildCustomId(VampireWizardAction.BackgroundAdd, draft.CharacterId),
                                         ButtonStyle.Secondary,
-                                        disabled: addFactDisabled);
+                                        disabled: addFactDisabled,
+                                        row: 0);
 
-                                    // Ряд 2: SelectMenu выбора активного факта (если есть хоть один).
+                                    // Ряд 1: SelectMenu выбора активного факта (если есть хоть один).
                                     if (draft.Backgrounds != null && draft.Backgrounds.Count > 0)
                                     {
-                                        var allMenu = BuildBackgroundSelect(draft);
-                                        if (allMenu != null) cb.WithSelectMenu(allMenu);
+                                        var allMenu = BuildBackgroundSelect(draft, selectedBackground);
+                                        if (allMenu != null) cb.WithSelectMenu(allMenu, row: 1);
                                     }
 
-                                    // Ряд 3: 4 кнопки действий над активным фактом (−, +, ✎, 🗑).
+                                    // Ряд 2: 4 кнопки действий над активным фактом (−, +, ✎, 🗑).
+                                    // Все кнопки несут имя факта в arg — иначе обработчик
+                                    // падает в «Внутренняя ошибка визарда (adv без аргумента)».
                                     int? selectedRank = null;
                                     if (!string.IsNullOrWhiteSpace(selectedBackground)
                                         && draft.Backgrounds != null
@@ -665,18 +785,29 @@ public static class VampireWizardComponents
                                     var renameDisabled = !hasSelection;
                                     var removeDisabled = !hasSelection;
 
-                                    cb.WithButton("− ранг", BuildCustomId(VampireWizardAction.BackgroundDec, draft.CharacterId), ButtonStyle.Secondary, disabled: decDisabled)
-                                      .WithButton("+ ранг", BuildCustomId(VampireWizardAction.BackgroundInc, draft.CharacterId), ButtonStyle.Secondary, disabled: incDisabled)
-                                      .WithButton("✎ Переименовать", BuildCustomIdWithArg(VampireWizardAction.BackgroundRename, draft.CharacterId, selectedBackground ?? string.Empty), ButtonStyle.Secondary, disabled: renameDisabled)
-                                      .WithButton("🗑 Удалить", BuildCustomIdWithArg(VampireWizardAction.BackgroundRemove, draft.CharacterId, selectedBackground ?? string.Empty), ButtonStyle.Danger, disabled: removeDisabled);
+                                    var selArg = selectedBackground ?? string.Empty;
+                                    cb.WithButton("− ранг",
+                                        BuildCustomIdWithArg(VampireWizardAction.BackgroundDec, draft.CharacterId, selArg),
+                                        ButtonStyle.Secondary, disabled: decDisabled, row: 2)
+                                      .WithButton("+ ранг",
+                                        BuildCustomIdWithArg(VampireWizardAction.BackgroundInc, draft.CharacterId, selArg),
+                                        ButtonStyle.Secondary, disabled: incDisabled, row: 2)
+                                      .WithButton("✎ Переименовать",
+                                        BuildCustomIdWithArg(VampireWizardAction.BackgroundRename, draft.CharacterId, selArg),
+                                        ButtonStyle.Secondary, disabled: renameDisabled, row: 2)
+                                      .WithButton("🗑 Удалить",
+                                        BuildCustomIdWithArg(VampireWizardAction.BackgroundRemove, draft.CharacterId, selArg),
+                                        ButtonStyle.Danger, disabled: removeDisabled, row: 2);
 
-                                    cb.WithButton("⬅ Назад (4.1)", BuildCustomId(VampireWizardAction.BackToDisciplines, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить экран", BuildCustomId(VampireWizardAction.ResetAdvBackgrounds, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger);
-
+                                    // Ряд 4: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
+                                    // Шаг 4.2 — 5 рядов: 0=Добавить, 1=SelectMenu, 2=±/✎/🗑, 3=пусто, 4=навигация.
+                                    // Ряд 3 оставляем пустым по логике Шагов 2/3 (SelectMenu + ± = 2 ряда; у нас + 2 кнопки = 3 ряда).
+                                    cb.WithButton("⬅ Назад (4.1)", BuildCustomId(VampireWizardAction.BackToDisciplines, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                      .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvBackgrounds, draft.CharacterId), ButtonStyle.Primary, row: 4)
+                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                                     if (VampireAdvantagesResolver.IsBackgroundsComplete(draft))
                                     {
-                                        cb.WithButton("Далее → 4.3 (добродетели)", BuildCustomId(VampireWizardAction.NextAdvToVirtues, draft.CharacterId), ButtonStyle.Success);
+                                        cb.WithButton("Далее → 4.3 (добродетели)", BuildCustomId(VampireWizardAction.NextAdvToVirtues, draft.CharacterId), ButtonStyle.Success, row: 4);
                                     }
 
                                     return cb.Build();
@@ -685,22 +816,55 @@ public static class VampireWizardComponents
                                 /// <summary>
                                 /// UI Шага 4.3 «Добродетели»: 1 SelectMenu с 3 фиксированными добродетелями (± по 1).
                                 /// </summary>
-                                public static MessageComponent BuildForVirtuesStep(VampireCharacter draft)
+                                public static MessageComponent BuildForVirtuesStep(
+                                    VampireCharacter draft,
+                                    string? selectedVirtue = null)
                                 {
                                     if (draft == null) throw new ArgumentNullException(nameof(draft));
                                     if (draft.CharacterId == Guid.Empty)
                                         throw new ArgumentException("CharacterId обязателен", nameof(draft));
 
                                     var cb = new ComponentBuilder();
-                                    cb.WithSelectMenu(BuildVirtueSelect(draft));
 
-                                    cb.WithButton("⬅ Назад (4.2)", BuildCustomId(VampireWizardAction.BackToBackgrounds, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить экран", BuildCustomId(VampireWizardAction.ResetAdvVirtues, draft.CharacterId), ButtonStyle.Secondary)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger);
+                                    // Discord лимит — 5 ActionRow, до 5 элементов в каждом.
+                                    // Шаг 4.3 имеет 4 логических ряда, задаём row явно.
+                                    // Ряд 0: SelectMenu с 3 фиксированными добродетелями (± по 1).
+                                    cb.WithSelectMenu(BuildVirtueChoiceSelect(draft, selectedVirtue), row: 0);
 
+                                    // Ряд 1: кнопки −/+. Активны только если выбрана добродетель.
+                                    var selInList = !string.IsNullOrEmpty(selectedVirtue) &&
+                                                     VampireParameterCatalog.Virtues.Contains(selectedVirtue);
+                                    if (selInList)
+                                    {
+                                        var cur = VampireAdvantagesResolver.GetVirtueValue(draft, selectedVirtue!);
+                                        var remaining = VampireAdvantagesResolver.RemainingVirtuePool(draft);
+                                        var decDisabled = cur <= VampireAdvantagesCatalog.MinVirtue;
+                                        var incDisabled = cur >= VampireAdvantagesCatalog.PerFieldCap || remaining <= 0;
+
+                                        // Показываем ЗНАЧЕНИЕ после нажатия (как в Шаге 3).
+                                        var decShown = decDisabled ? cur : cur - 1;
+                                        var incShown = incDisabled ? cur : cur + 1;
+                                        cb.WithButton($"− {selectedVirtue} ({decShown})",
+                                            BuildCustomIdWithArg(VampireWizardAction.VirtueDec, draft.CharacterId, selectedVirtue!),
+                                            ButtonStyle.Secondary, disabled: decDisabled, row: 1);
+                                        cb.WithButton($"+ {selectedVirtue} ({incShown})",
+                                            BuildCustomIdWithArg(VampireWizardAction.VirtueInc, draft.CharacterId, selectedVirtue!),
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 1);
+                                    }
+                                    else
+                                    {
+                                        cb.WithButton("Выберите добродетель (меню выше)",
+                                            BuildNoopCustomId(draft.CharacterId, "virtue-row1"),
+                                            ButtonStyle.Secondary, disabled: true, row: 1);
+                                    }
+
+                                    // Ряд 3: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
+                                    cb.WithButton("⬅ Назад (4.2)", BuildCustomId(VampireWizardAction.BackToBackgrounds, draft.CharacterId), ButtonStyle.Secondary, row: 3)
+                                      .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvVirtues, draft.CharacterId), ButtonStyle.Primary, row: 3)
+                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsVirtuesComplete(draft))
                                     {
-                                        cb.WithButton("Далее → Шаг 5 (финал)", BuildCustomId(VampireWizardAction.NextAdvToFinishing, draft.CharacterId), ButtonStyle.Success);
+                                        cb.WithButton("Далее → Шаг 5 (финал)", BuildCustomId(VampireWizardAction.NextAdvToFinishing, draft.CharacterId), ButtonStyle.Success, row: 3);
                                     }
 
                                     return cb.Build();
@@ -729,25 +893,32 @@ public static class VampireWizardComponents
                                                                         // Step 1 (Target) и Step 2 (Subgroup) — в любом случае
                                                                         // показываем SelectMenu с 7 категориями.
                                                                         // Step 3 (Field) — показываем поля выбранной подгруппы.
-                                                                        switch (step)
-                                                                        {
-                                                                            case VampireFreebieCascadeStep.None:
-                                                                            case VampireFreebieCascadeStep.Target:
-                                                                                BuildFinishingTargetSelect(cb, draft);
-                                                                                break;
-                                                                            case VampireFreebieCascadeStep.Subgroup:
-                                                                                if (target.HasValue && !BuildFinishingSubgroupSelect(cb, draft, target.Value))
+                                                                                                                                                // Пункт 21: после заморозки Шага 5 (ConfirmStep5) SelectMenu
+                                                                                                                                                // трат НЕ показываем: пункты уже зафиксированы. Только
+                                                                                                                                                // специализации.
+                                                                                                                                                var finalizedNow = VampireFinishingResolver.IsStep5Finalized(draft);
+                                                                                                                                                if (!finalizedNow)
+                                                                                                                                                {
+                                                                                                                                                    switch (step)
+                                                                                                                                                    {
+                                                                                                                                                        case VampireFreebieCascadeStep.None:
+                                                                                                                                                        case VampireFreebieCascadeStep.Target:
                                                                                     BuildFinishingTargetSelect(cb, draft);
-                                                                                else if (!target.HasValue)
-                                                                                    BuildFinishingTargetSelect(cb, draft);
-                                                                                break;
-                                                                            case VampireFreebieCascadeStep.Field:
-                                                                                if (target.HasValue)
-                                                                                    BuildFinishingFieldSelect(cb, draft, target.Value, subgroup);
-                                                                                else
-                                                                                    BuildFinishingTargetSelect(cb, draft);
-                                                                                break;
-                                                                        }
+                                                                                                                                                            break;
+                                                                                                                                                        case VampireFreebieCascadeStep.Subgroup:
+                                                                                                                                                            if (target.HasValue && !BuildFinishingSubgroupSelect(cb, draft, target.Value))
+                                                                                                                                                                BuildFinishingTargetSelect(cb, draft);
+                                                                                                                                                            else if (!target.HasValue)
+                                                                                                                                                                BuildFinishingTargetSelect(cb, draft);
+                                                                                                                                                            break;
+                                                                                                                                                        case VampireFreebieCascadeStep.Field:
+                                                                                                                                                            if (target.HasValue)
+                                                                                                                                                                BuildFinishingFieldSelect(cb, draft, target.Value, subgroup);
+                                                                                                                                                            else
+                                                                                                                                                                BuildFinishingTargetSelect(cb, draft);
+                                                                                                                                                            break;
+                                                                                                                                                    }
+                                                                                                                                                }
 
                                                                         // Специализации доступны только после завершения Шага 5.
                                                                         // V20 стр. 101: специализация требуется при значении ≥ 4; Шаг 2/3 дают
@@ -758,7 +929,7 @@ public static class VampireWizardComponents
                                                                         if (finalized || remaining == 0)
                                                                         {
                                                                             var specMenu = BuildSpecializationSelect(draft);
-                                                                            if (specMenu != null) cb.WithSelectMenu(specMenu);
+                                                                            if (specMenu != null) cb.WithSelectMenu(specMenu, row: 1);
                                                                         }
                                                                         else if (remaining > 0 && !finalized)
                                                                         {
@@ -766,7 +937,8 @@ public static class VampireWizardComponents
                                                                             cb.WithButton(
                                                                                 $"⚠ Подтвердить и заморозить (ост. {remaining})",
                                                                                 BuildCustomId(VampireWizardAction.FinishingFinalize, draft.CharacterId),
-                                                                                ButtonStyle.Danger);
+                                                                                ButtonStyle.Danger,
+                                                                                row: 1);
                                                                         }
 
                                                                         // Кнопка «⬅ Назад к предыдущему шагу каскада» (только на Step 2/3).
@@ -774,29 +946,37 @@ public static class VampireWizardComponents
                                                                         {
                                                                             cb.WithButton("⬅ Назад к категориям",
                                                                                 BuildCustomId(VampireWizardAction.FinishingBackFromSubgroup, draft.CharacterId),
-                                                                                ButtonStyle.Secondary);
+                                                                                ButtonStyle.Secondary,
+                                                                                row: 2);
                                                                         }
                                                                         else if (step == VampireFreebieCascadeStep.Field)
                                                                         {
                                                                             cb.WithButton("⬅ Назад к подгруппам",
                                                                                 BuildCustomId(VampireWizardAction.FinishingBackFromField, draft.CharacterId),
-                                                                                ButtonStyle.Secondary);
+                                                                                ButtonStyle.Secondary,
+                                                                                row: 2);
                                                                         }
 
-                                                                        cb.WithButton("⬅ Назад (4.3)", BuildCustomId(VampireWizardAction.BackToAdvantages, draft.CharacterId), ButtonStyle.Secondary)
-                                                                          .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.FinishingReset, draft.CharacterId), ButtonStyle.Danger);
+                                                                        // Ряд 4: единый ряд навигации Шага 5 (аналогично Шагам 2–4.3).
+                                                                        cb.WithButton("⬅ Назад (4.3)", BuildCustomId(VampireWizardAction.BackToAdvantages, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                                                          .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.FinishingReset, draft.CharacterId), ButtonStyle.Danger, row: 4);
 
-                                                                        // Кнопка «Готово → лист» доступна только если Шаг 5 завершён
-                                                                        // (либо пул = 0, либо игрок явно подтвердил).
+                                                                        // Пункт 19: кнопка «Готово → лист» доступна только когда Шаг 5
+                                                                        // действительно завершён — все freebie распределены (или подтверждены)
+                                                                        // И нет пропущенных специализаций (≥4 без специализации).
                                                                         var finishingComplete = VampireFinishingResolver.IsFinishingComplete(draft);
+                                                                        var finishingTrulyComplete = VampireFinishingResolver.IsFinishingTrulyComplete(draft);
+                                                                        var missingSpecs = VampireFinishingResolver.CountMissingSpecializations(draft);
                                                                         var doneButton = new ButtonBuilder()
-                                                                            .WithLabel(finishingComplete
+                                                                            .WithLabel(finishingTrulyComplete
                                                                                 ? "Готово → лист"
-                                                                                : $"Готово → лист (сначала распределите или подтвердите, ост. {remaining})")
+                                                                                : finishingComplete
+                                                                                    ? $"Готово → лист (сначала задайте специализации: {missingSpecs})"
+                                                                                    : $"Готово → лист (сначала распределите или подтвердите, ост. {remaining})")
                                                                             .WithCustomId(BuildCustomId(VampireWizardAction.FinishingDone, draft.CharacterId))
                                                                             .WithStyle(ButtonStyle.Success)
-                                                                            .WithDisabled(!finishingComplete);
-                                                                        cb.WithButton(doneButton);
+                                                                            .WithDisabled(!finishingTrulyComplete);
+                                                                        cb.WithButton(doneButton, row: 4);
 
                                                                         return cb.Build();
                                                                     }
@@ -831,16 +1011,21 @@ public static class VampireWizardComponents
                                                                         {
                                                                             var cost = VampireFinishingResolver.CostOf(t.Target);
                                                                             var label = $"{t.Label} (-{cost})";
-                                                                            var desc = t.HasSubgroup
-                                                                                ? $"выбрать подгруппу (Физ/Соц/Мент или Таланты/Навыки/Знания)"
-                                                                                : $"выбрать поле";
-                                                                            menu.AddOption(new SelectMenuOptionBuilder()
-                                                                                .WithLabel(TruncateLabel(label, 25))
-                                                                                .WithValue(((int)t.Target).ToString())
-                                                                                .WithDescription(TruncateLabel(desc, 50)));
-                                                                        }
+                                                                                                                                                    // Человечность/Воля — кнопка-начисление сразу. Подгруппа не нужна:
+                                                                                                                                                    // это атомарные поля.
+                                                                                                                                                    var desc = (t.Target == VampireFinishingResolver.FreebieTarget.Humanity
+                                                                                                                                                                || t.Target == VampireFinishingResolver.FreebieTarget.Willpower)
+                                                                                                                                                        ? "одно нажатие — +1 или −1"
+                                                                                                                                                        : t.HasSubgroup
+                                                                                                                                                            ? "выбрать подгруппу (Физ/Соц/Мент или Таланты/Навыки/Знания)"
+                                                                                                                                                            : "выбрать поле";
+                                                                                                                                                    menu.AddOption(new SelectMenuOptionBuilder()
+                                                                                                                                                        .WithLabel(TruncateLabel(label, 25))
+                                                                                                                                                        .WithValue(((int)t.Target).ToString())
+                                                                                                                                                        .WithDescription(TruncateLabel(desc, 50)));
+                                                                                                                                                }
 
-                                                                        cb.WithSelectMenu(menu);
+                                                                        cb.WithSelectMenu(menu, row: 0);
                                                                     }
 
                                                                     /// <summary>
@@ -886,7 +1071,7 @@ public static class VampireWizardComponents
                                                                             }
                                                                         }
 
-                                                                        cb.WithSelectMenu(menu);
+                                                                        cb.WithSelectMenu(menu, row: 0);
                                                                         return true;
                                                                     }
 
@@ -901,9 +1086,15 @@ public static class VampireWizardComponents
                                                                     {
                                                                         var remaining = VampireFinishingResolver.RemainingFreebies(draft);
                                                                         var cost = VampireFinishingResolver.CostOf(target);
-                                                                        var menu = new SelectMenuBuilder()
-                                                                            .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.FinishingApplyField, draft.CharacterId, ((int)target).ToString()))
-                                                                            .WithPlaceholder($"Поле? (ост. {remaining}, цена -{cost})");
+                                                                                                                                            // Плейсхолдер: для Humanity/Willpower пишем «±1» — это атомарное
+                                                                                                                                            // действие, а не выбор поля из списка.
+                                                                                                                                            var placeholder = (target == VampireFinishingResolver.FreebieTarget.Humanity
+                                                                                                                                                               || target == VampireFinishingResolver.FreebieTarget.Willpower)
+                                                                                                                                                ? $"Человечность/Воля ±1? (ост. {remaining}, цена -{cost})"
+                                                                                                                                                : $"Поле? (ост. {remaining}, цена -{cost})";
+                                                                                                                                            var menu = new SelectMenuBuilder()
+                                                                                                                                                .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.FinishingApplyField, draft.CharacterId, ((int)target).ToString()))
+                                                                                                                                                .WithPlaceholder(placeholder);
 
                                                                         if (target == VampireFinishingResolver.FreebieTarget.Humanity)
                                                                         {
@@ -919,10 +1110,14 @@ public static class VampireWizardComponents
                                                                             var fields = ResolveFinishingFields(draft, target, subgroup);
                                                                             foreach (var field in fields)
                                                                             {
+                                                                                // Пункт 15: «cur» в плейсхолдере — итог (база + freebie),
+                                                                                // а canDec зависит только от freebie-бонуса, иначе на новом
+                                                                                // драфте (база=1) у каждого поля появлялось бы лишнее «−».
                                                                                 var cur = ReadFinishingFieldValue(draft, target, field);
+                                                                                var curFreebie = VampireFinishingResolver.ReadFieldValue(draft, target, field);
                                                                                 var hardCap = TargetHardCap(target);
                                                                                 var canAdd = remaining >= cost && cur + 1 <= hardCap;
-                                                                                var canDec = cur > 0;
+                                                                                var canDec = curFreebie > 0;
                                                                                 if (canAdd)
                                                                                 {
                                                                                     var incValue = $"+:{target}:{field}";
@@ -940,9 +1135,21 @@ public static class VampireWizardComponents
                                                                                         .WithDescription($"+{cost} свободных"));
                                                                                 }
                                                                             }
+
+                                                                            // Пункт 17: «+ Новый факт» — открывает текстовый ввод имени,
+                                                                            // не начисляет уровень. Доступно пока < MaxBackgroundsPerCharacter.
+                                                                            if (target == VampireFinishingResolver.FreebieTarget.Background
+                                                                                && (draft.Backgrounds == null
+                                                                                    || draft.Backgrounds.Count < VampireAdvantagesCatalog.MaxBackgroundsPerCharacter))
+                                                                            {
+                                                                                menu.AddOption(new SelectMenuOptionBuilder()
+                                                                                    .WithLabel("+ Новый факт")
+                                                                                    .WithValue("+:new_background")
+                                                                                    .WithDescription($"ввести имя нового факта (-{cost})"));
+                                                                            }
                                                                         }
 
-                                                                        cb.WithSelectMenu(menu);
+                                                                        cb.WithSelectMenu(menu, row: 0);
                                                                     }
 
                                                                     private static void AppendHumanityWillpowerOptions(
@@ -1006,7 +1213,7 @@ public static class VampireWizardComponents
                                                                         if (target == VampireFinishingResolver.FreebieTarget.Discipline)
                                                                             return VampireAdvantagesResolver.EffectiveDisciplineSlots(draft);
                                                                         if (target == VampireFinishingResolver.FreebieTarget.Background)
-                                                                            return draft.Backgrounds?.Keys.ToList() ?? new List<string>();
+                                                                                                                                                    return draft.Backgrounds?.Keys.ToList() ?? new List<string>();
                                                                         if (target == VampireFinishingResolver.FreebieTarget.Virtue)
                                                                             return VampireParameterCatalog.Virtues;
                                                                         return System.Array.Empty<string>();
@@ -1022,8 +1229,10 @@ public static class VampireWizardComponents
                                                                     {
                                                                         return target switch
                                                                         {
-                                                                            VampireFinishingResolver.FreebieTarget.Attribute  => VampireFinishingResolver.ReadFieldValue(draft, target, field),
-                                                                            VampireFinishingResolver.FreebieTarget.Ability    => VampireFinishingResolver.ReadFieldValue(draft, target, field),
+                                                                            // Пункт 15: показываем итог (база + freebie), а не только freebie-бонус,
+                                                                            // чтобы плейсхолдер «+ Сила (X→X+1)» отражал реальное значение.
+                                                                            VampireFinishingResolver.FreebieTarget.Attribute  => VampireFinishingResolver.ReadAttributeValue(draft, field),
+                                                                            VampireFinishingResolver.FreebieTarget.Ability    => VampireFinishingResolver.ReadAbilityValue(draft,   field),
                                                                             VampireFinishingResolver.FreebieTarget.Discipline => VampireAdvantagesResolver.GetDisciplineValue(draft, field),
                                                                             VampireFinishingResolver.FreebieTarget.Background => VampireAdvantagesResolver.GetBackgroundRank(draft, field),
                                                                             VampireFinishingResolver.FreebieTarget.Virtue     => VampireAdvantagesResolver.GetVirtueValue(draft, field),
@@ -1092,7 +1301,7 @@ public static class VampireWizardComponents
 
                                                                         var menu = new SelectMenuBuilder()
                                                                             .WithCustomId(BuildCustomId(VampireWizardAction.SpecChoice, draft.CharacterId))
-                                                                            .WithPlaceholder($"Специализация ({eligible.Count} пригодны, ≥4)");
+                                                                                                                                                    .WithPlaceholder($"Специализация ({eligible.Count} пригодны)");
 
                                                                         foreach (var (name, cur, spec) in eligible)
                                                                         {
@@ -1127,36 +1336,37 @@ public static class VampireWizardComponents
                                                                     };
 
                                 /// <summary>
-                                /// SelectMenu Шага 4.1: пары опций (± для каждой дисциплины),
-                                /// включая переименованные Каитифом ключи.
+                                /// SelectMenu Шага 4.1: список доступных дисциплин (только имена,
+                                /// без пар ± — паттерн как в Шагах 2 и 3). После выбора
+                                /// игрок жмёт −/+ под меню. Если передан
+                                /// <paramref name="selectedDiscipline"/>, соответствующая опция
+                                /// подсвечивается как «по умолчанию» (Discord ★).
                                 /// </summary>
-                                private static SelectMenuBuilder BuildDisciplineSelect(VampireCharacter draft)
+                                private static SelectMenuBuilder BuildDisciplineSelect(
+                                    VampireCharacter draft,
+                                    string? selectedDiscipline = null)
                                 {
                                     var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(draft);
                                     var remaining = VampireAdvantagesResolver.RemainingDisciplinePool(draft);
                                     var menu = new SelectMenuBuilder()
-                                        .WithCustomId(BuildCustomId(VampireWizardAction.DisciplineInc, draft.CharacterId))
-                                        .WithPlaceholder($"Дисциплины (±): ост. {remaining}");
+                                        .WithCustomId(BuildCustomId(VampireWizardAction.DisciplineSelect, draft.CharacterId))
+                                        .WithPlaceholder($"Дисциплины: осталось {remaining} очков — выберите для −/+");
 
                                     foreach (var name in slots)
                                     {
                                         var cur = VampireAdvantagesResolver.GetDisciplineValue(draft, name);
+                                        var isActive = !string.IsNullOrEmpty(selectedDiscipline) && name == selectedDiscipline;
+                                        var label = isActive
+                                            ? $"★ {Truncate(name, 22)} ({cur})"
+                                            : $"{Truncate(name, 24)} ({cur})";
 
-                                        var incVal = $"+:{name}";
-                                        var incDesc = $"текущее: {cur}";
-                                        if (cur >= VampireAdvantagesCatalog.PerFieldCap) incDesc = $"уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}";
                                         menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"+ {Truncate(name, 18)} ({cur})")
-                                            .WithValue(incVal)
-                                            .WithDescription(incDesc));
-
-                                        var decVal = $"−:{name}";
-                                        var decDesc = $"текущее: {cur}";
-                                        if (cur <= 0) decDesc = "уже 0 (минимум)";
-                                        menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"− {Truncate(name, 18)} ({cur})")
-                                            .WithValue(decVal)
-                                            .WithDescription(decDesc));
+                                            .WithLabel(label)
+                                            .WithValue(name)
+                                            .WithDescription(isActive
+                                                ? $"активная — нажмите −/+ ниже (сейчас {cur})"
+                                                : $"текущее: {cur}; выбрать для −/+")
+                                            .WithDefault(isActive));
                                     }
 
                                     return menu;
@@ -1166,8 +1376,12 @@ public static class VampireWizardComponents
                                 /// SelectMenu Шага 4.2: выбор активного факта для редактирования кнопками
                                 /// −/+ / Переименовать / Удалить (как в Шаге 2 и 3).
                                 /// Каждая опция: <c>value = "{name}"</c>.
+                                /// Если передан <paramref name="selectedBackground"/>, соответствующая опция
+                                /// подсвечивается как «по умолчанию» (Discord префикс ★ в списке).
                                 /// </summary>
-                                private static SelectMenuBuilder? BuildBackgroundSelect(VampireCharacter draft)
+                                private static SelectMenuBuilder? BuildBackgroundSelect(
+                                    VampireCharacter draft,
+                                    string? selectedBackground = null)
                                 {
                                     if (draft.Backgrounds == null || draft.Backgrounds.Count == 0) return null;
 
@@ -1180,49 +1394,48 @@ public static class VampireWizardComponents
                                         var name = kv.Key;
                                         var rank = kv.Value;
                                         var nameShort = Truncate(name, 32);
+                                        var isActive = !string.IsNullOrEmpty(selectedBackground) && name == selectedBackground;
 
                                         menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"«{nameShort}» (ранг {rank})")
+                                            .WithLabel($"{(isActive ? "★ " : "")}«{nameShort}» (ранг {rank})")
                                             .WithValue(name)
-                                            .WithDescription($"выбрать «{nameShort}» для редактирования"));
+                                            .WithDescription(isActive
+                                                ? $"активный факт — нажмите −/+ / ✎ / 🗑 ниже"
+                                                : $"выбрать «{nameShort}» для редактирования")
+                                            .WithDefault(isActive));
                                     }
 
                                     return menu;
                                 }
 
                                 /// <summary>
-                                /// SelectMenu Шага 4.3: 6 опций (±3 добродетели).
+                                /// SelectMenu Шага 4.3 (новый формат): выбор одной добродетели,
+                                /// после чего игрок нажимает −/+ под ним.
                                 /// </summary>
-                                private static SelectMenuBuilder BuildVirtueSelect(VampireCharacter draft)
+                                private static SelectMenuBuilder BuildVirtueChoiceSelect(
+                                    VampireCharacter draft,
+                                    string? selected)
                                 {
                                     var remaining = VampireAdvantagesResolver.RemainingVirtuePool(draft);
                                     var menu = new SelectMenuBuilder()
-                                        .WithCustomId(BuildCustomId(VampireWizardAction.VirtueInc, draft.CharacterId))
-                                        .WithPlaceholder($"Добродетели (±): ост. {remaining}");
+                                        .WithCustomId(BuildCustomId(VampireWizardAction.VirtueSelect, draft.CharacterId))
+                                        .WithPlaceholder(string.IsNullOrEmpty(selected)
+                                            ? $"Добродетель для изменения… (пул: {remaining})"
+                                            : $"Добродетель: {selected} (выберите другую)");
 
                                     foreach (var name in VampireParameterCatalog.Virtues)
                                     {
                                         var cur = VampireAdvantagesResolver.GetVirtueValue(draft, name);
-
-                                        var incVal = $"+:{name}";
-                                        var incDesc = $"текущее: {cur}";
-                                        if (cur >= VampireAdvantagesCatalog.PerFieldCap) incDesc = $"уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}";
+                                        var label = $"{(name == selected ? "★ " : "")}{name}: {cur}";
                                         menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"+ {Truncate(name, 18)} ({cur})")
-                                            .WithValue(incVal)
-                                            .WithDescription(incDesc));
-
-                                        var decVal = $"−:{name}";
-                                        var decDesc = $"текущее: {cur}";
-                                        if (cur <= VampireAdvantagesCatalog.MinVirtue) decDesc = $"уже на базе {VampireAdvantagesCatalog.MinVirtue}";
-                                        menu.AddOption(new SelectMenuOptionBuilder()
-                                            .WithLabel($"− {Truncate(name, 18)} ({cur})")
-                                            .WithValue(decVal)
-                                            .WithDescription(decDesc));
+                                            .WithLabel(label)
+                                            .WithValue(name)
+                                            .WithDescription($"текущее: {cur}"));
                                     }
 
                                     return menu;
                                 }
+
 
                                 /// <summary>
                                 /// SelectMenu выбора специализации для конкретного параметра
@@ -1344,6 +1557,25 @@ public static class VampireWizardComponents
         return s.Substring(0, max - 1) + "…";
     }
 
+    /// <summary>
+    /// Кнопки чернового листа после Шага 5: «Сохранить» и «Изменить».
+    /// </summary>
+    public static MessageComponent BuildForDraftSheetPreview(VampireCharacter draft)
+    {
+        if (draft == null) throw new ArgumentNullException(nameof(draft));
+        if (draft.CharacterId == Guid.Empty)
+            throw new ArgumentException("CharacterId обязателен", nameof(draft));
+
+        return new ComponentBuilder()
+            .WithButton("💾 Сохранить",
+                BuildCustomId(VampireWizardAction.SaveSheet, draft.CharacterId),
+                ButtonStyle.Success)
+            .WithButton("✏ Изменить",
+                BuildCustomId(VampireWizardAction.EditSheet, draft.CharacterId),
+                ButtonStyle.Secondary)
+            .Build();
+    }
+
     public static string BuildCustomId(VampireWizardAction action, Guid characterId)
         => $"{Prefix}:{ActionToString(action)}:{characterId:N}";
 
@@ -1395,8 +1627,8 @@ public static class VampireWizardComponents
         => !string.IsNullOrEmpty(customId) && customId.StartsWith(Prefix + ":");
 
     private static string ActionToString(VampireWizardAction action) => action switch
-    {
-        VampireWizardAction.SetConcept  => "set_concept",
+        {
+            VampireWizardAction.SetConcept  => "set_concept",
         VampireWizardAction.SetClan     => "set_clan",
         VampireWizardAction.SetNature   => "set_nature",
         VampireWizardAction.SetDemeanor => "set_demeanor",
@@ -1422,6 +1654,7 @@ public static class VampireWizardComponents
                                 VampireWizardAction.AttrPageNext => "attr_page_next",
                                 VampireWizardAction.AttrPagePrev => "attr_page_prev",
                 VampireWizardAction.ResetAttrProgress => "reset_attr_progress",
+                VampireWizardAction.ResetAttrGroup    => "reset_attr_group",
                 VampireWizardAction.ResetAttrAll      => "reset_attr_all",
                 VampireWizardAction.BackToConcept     => "back_to_concept",
             VampireWizardAction.AbilityPriority     => "ability_priority",
@@ -1434,6 +1667,7 @@ public static class VampireWizardComponents
             VampireWizardAction.ResetAbilityProgress => "reset_ability_progress",
             VampireWizardAction.ResetAbilityAll      => "reset_ability_all",
             VampireWizardAction.BackToAttributes     => "back_to_attributes",
+            VampireWizardAction.DisciplineSelect     => "discipline_select",
             VampireWizardAction.DisciplineInc        => "discipline_inc",
             VampireWizardAction.DisciplineDec        => "discipline_dec",
             VampireWizardAction.DisciplineRename     => "discipline_rename",
@@ -1445,11 +1679,16 @@ public static class VampireWizardComponents
             VampireWizardAction.BackgroundDec        => "background_dec",
             VampireWizardAction.VirtueInc            => "virtue_inc",
             VampireWizardAction.VirtueDec            => "virtue_dec",
+            VampireWizardAction.VirtueSelect         => "virtue_select",
             VampireWizardAction.ResetAdvDisciplines  => "reset_adv_disciplines",
             VampireWizardAction.ResetAdvBackgrounds  => "reset_adv_backgrounds",
             VampireWizardAction.ResetAdvVirtues      => "reset_adv_virtues",
             VampireWizardAction.ResetAdvProgress     => "reset_adv_progress",
             VampireWizardAction.ResetAdvAll          => "reset_adv_all",
+            VampireWizardAction.ConfirmResetAdvAll   => "confirm_reset_adv_all",
+            VampireWizardAction.CancelResetAdvAll    => "cancel_reset_adv_all",
+            VampireWizardAction.ConfirmResetFinishing => "confirm_reset_finishing",
+            VampireWizardAction.CancelResetFinishing  => "cancel_reset_finishing",
             VampireWizardAction.BackToAbilities      => "back_to_abilities",
             VampireWizardAction.BackToDisciplines    => "back_to_disciplines",
             VampireWizardAction.BackToBackgrounds    => "back_to_backgrounds",
@@ -1466,6 +1705,8 @@ public static class VampireWizardComponents
             VampireWizardAction.FinishingBackFromSubgroup => "finishing_back_from_subgroup",
             VampireWizardAction.FinishingBackFromField   => "finishing_back_from_field",
             VampireWizardAction.BackToAdvantages     => "back_to_advantages",
+            VampireWizardAction.SaveSheet            => "save_sheet",
+            VampireWizardAction.EditSheet            => "edit_sheet",
             _ => throw new InvalidEnumArgumentException(nameof(action), (int)action, typeof(VampireWizardAction)),
     };
 
@@ -1474,7 +1715,7 @@ public static class VampireWizardComponents
         switch (s)
         {
             case "set_concept":    action = VampireWizardAction.SetConcept;   return true;
-            case "set_clan":       action = VampireWizardAction.SetClan;      return true;
+                        case "set_clan":       action = VampireWizardAction.SetClan;      return true;
             case "set_nature":     action = VampireWizardAction.SetNature;    return true;
             case "set_demeanor":   action = VampireWizardAction.SetDemeanor;  return true;
             case "set_bio":        action = VampireWizardAction.SetBio;       return true;
@@ -1499,7 +1740,8 @@ public static class VampireWizardComponents
             case "attr_page_next": action = VampireWizardAction.AttrPageNext; return true;
             case "attr_page_prev": action = VampireWizardAction.AttrPagePrev; return true;
             case "reset_attr_progress": action = VampireWizardAction.ResetAttrProgress; return true;
-            case "reset_attr_all": action = VampireWizardAction.ResetAttrAll;  return true;
+            case "reset_attr_group":    action = VampireWizardAction.ResetAttrGroup;    return true;
+            case "reset_attr_all":      action = VampireWizardAction.ResetAttrAll;      return true;
             case "back_to_concept": action = VampireWizardAction.BackToConcept; return true;
             case "ability_priority":      action = VampireWizardAction.AbilityPriority;      return true;
             case "ability_group_select":  action = VampireWizardAction.AbilityGroupSelect;  return true;
@@ -1511,6 +1753,7 @@ public static class VampireWizardComponents
             case "reset_ability_progress": action = VampireWizardAction.ResetAbilityProgress; return true;
             case "reset_ability_all":     action = VampireWizardAction.ResetAbilityAll;     return true;
             case "back_to_attributes":    action = VampireWizardAction.BackToAttributes;    return true;
+            case "discipline_select":     action = VampireWizardAction.DisciplineSelect;     return true;
             case "discipline_inc":        action = VampireWizardAction.DisciplineInc;        return true;
             case "discipline_dec":        action = VampireWizardAction.DisciplineDec;        return true;
             case "discipline_rename":     action = VampireWizardAction.DisciplineRename;     return true;
@@ -1522,11 +1765,16 @@ public static class VampireWizardComponents
             case "background_dec":        action = VampireWizardAction.BackgroundDec;        return true;
             case "virtue_inc":            action = VampireWizardAction.VirtueInc;            return true;
             case "virtue_dec":            action = VampireWizardAction.VirtueDec;            return true;
+            case "virtue_select":         action = VampireWizardAction.VirtueSelect;         return true;
             case "reset_adv_disciplines": action = VampireWizardAction.ResetAdvDisciplines; return true;
             case "reset_adv_backgrounds": action = VampireWizardAction.ResetAdvBackgrounds; return true;
             case "reset_adv_virtues":     action = VampireWizardAction.ResetAdvVirtues;     return true;
             case "reset_adv_progress":    action = VampireWizardAction.ResetAdvProgress;    return true;
             case "reset_adv_all":         action = VampireWizardAction.ResetAdvAll;         return true;
+            case "confirm_reset_adv_all": action = VampireWizardAction.ConfirmResetAdvAll; return true;
+            case "cancel_reset_adv_all":  action = VampireWizardAction.CancelResetAdvAll;  return true;
+            case "confirm_reset_finishing": action = VampireWizardAction.ConfirmResetFinishing; return true;
+            case "cancel_reset_finishing":  action = VampireWizardAction.CancelResetFinishing;  return true;
             case "back_to_abilities":     action = VampireWizardAction.BackToAbilities;     return true;
             case "back_to_disciplines":   action = VampireWizardAction.BackToDisciplines;   return true;
             case "back_to_backgrounds":   action = VampireWizardAction.BackToBackgrounds;   return true;
@@ -1543,6 +1791,8 @@ public static class VampireWizardComponents
             case "finishing_back_from_subgroup": action = VampireWizardAction.FinishingBackFromSubgroup; return true;
             case "finishing_back_from_field":   action = VampireWizardAction.FinishingBackFromField;   return true;
             case "back_to_advantages":     action = VampireWizardAction.BackToAdvantages;     return true;
+            case "save_sheet":             action = VampireWizardAction.SaveSheet;            return true;
+            case "edit_sheet":             action = VampireWizardAction.EditSheet;            return true;
             default:               action = default;                         return false;
         }
     }
