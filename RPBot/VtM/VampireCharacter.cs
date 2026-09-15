@@ -295,6 +295,16 @@ public sealed class VampireCharacter
         public Dictionary<string, int> Disciplines { get; set; } = new();
 
         /// <summary>
+        /// Каталожные слоты Каитифа, которые были переименованы и больше не должны
+        /// показываться в <see cref="VampireAdvantagesResolver.EffectiveDisciplineSlots"/>.
+        /// Например, после <c>RenameCaitiffDiscipline("Дисциплина 1", "Воздействие")</c>
+        /// сюда добавляется «Дисциплина 1» — и в SelectMenu Шага 4.1 остаются только
+        /// «Дисциплина 2», «Дисциплина 3», «Воздействие» (ровно 3 строки, как и положено Каитифу).
+        /// </summary>
+        [JsonPropertyName("caitiffHiddenCatalogSlots")]
+        public HashSet<string> CaitiffHiddenCatalogSlots { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>
         /// Дисциплины, добавленные через freebie (Шаг 5).
         /// Хранится отдельно, чтобы <see cref="VampireAdvantagesResolver.IsDisciplinesComplete"/>
         /// считал только Шаг 4.1 пул (3/3), а не сумму с freebie.

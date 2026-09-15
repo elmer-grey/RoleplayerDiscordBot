@@ -218,6 +218,52 @@ public class VampireAdvantagesTests
     }
 
     [Fact]
+    public void Discipline_Caitiff_EffectiveSlots_AfterRename_HasThreeEntries()
+    {
+        // После rename catalog-слот «Дисциплина 1» должен пропасть из SelectMenu,
+        // иначе меню разрастается до 4 строк. Каитифу всегда 3 строки в UI.
+        var d = NewDraft("Каитиф");
+        Assert.Equal(3, VampireAdvantagesResolver.EffectiveDisciplineSlots(d).Count);
+
+        VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 1", "Анимализм");
+        var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(d);
+        Assert.Equal(3, slots.Count);
+        Assert.DoesNotContain("Дисциплина 1", slots);
+        Assert.Contains("Дисциплина 2", slots);
+        Assert.Contains("Дисциплина 3", slots);
+        Assert.Contains("Анимализм", slots);
+        Assert.Contains("Дисциплина 1", d.CaitiffHiddenCatalogSlots);
+    }
+
+    [Fact]
+    public void Discipline_Caitiff_EffectiveSlots_AfterAllRenames_StillThree()
+    {
+        // Переименовываем все 3 catalog-слота — должно остаться 3 строки в UI.
+        var d = NewDraft("Каитиф");
+        VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 1", "Анимализм");
+        VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 2", "Прорицание");
+        VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 3", "Стойкость");
+        var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(d);
+        Assert.Equal(3, slots.Count);
+        Assert.DoesNotContain("Дисциплина 1", slots);
+        Assert.DoesNotContain("Дисциплина 2", slots);
+        Assert.DoesNotContain("Дисциплина 3", slots);
+        Assert.Contains("Анимализм", slots);
+        Assert.Contains("Прорицание", slots);
+        Assert.Contains("Стойкость", slots);
+    }
+
+    [Fact]
+    public void Discipline_NonCaitiff_EffectiveSlots_NoHiddenSlotsApplied()
+    {
+        // Для не-Каитифа CaitiffHiddenCatalogSlots игнорируется — catalog возвращается как есть.
+        var d = NewDraft("Вентру");
+        d.CaitiffHiddenCatalogSlots.Add("Доминирование");
+        var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(d);
+        Assert.Contains("Доминирование", slots);
+    }
+
+    [Fact]
     public void Discipline_Caitiff_RenameToExistingName_Rejected()
     {
         var d = NewDraft("Каитиф");

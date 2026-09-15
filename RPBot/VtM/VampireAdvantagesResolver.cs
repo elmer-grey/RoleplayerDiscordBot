@@ -67,9 +67,17 @@ public static class VampireAdvantagesResolver
         if (!VampireAdvantagesCatalog.IsCaitiff(draft?.Clan))
             return catalog;
 
-        // Каитиф: объединяем каталожные слоты и любые уже введённые имена.
-        var seen = new HashSet<string>(catalog, StringComparer.Ordinal);
-        var combined = new List<string>(catalog);
+        // Каитиф: каталожные слоты за вычетом переименованных плюс любые уже введённые имена.
+        // Переименованный catalog-слот (например, «Дисциплина 1» → «Воздействие») больше не
+        // показывается в меню — CaitiffHiddenCatalogSlots хранит «Дисциплина 1».
+        var hidden = draft?.CaitiffHiddenCatalogSlots;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var combined = new List<string>();
+        foreach (var name in catalog)
+        {
+            if (hidden != null && hidden.Contains(name)) continue;
+            if (seen.Add(name)) combined.Add(name);
+        }
         if (draft?.Disciplines != null)
         {
             foreach (var key in draft.Disciplines.Keys)
@@ -218,12 +226,28 @@ public static class VampireAdvantagesResolver
         if (!draft.Disciplines.TryGetValue(oldName, out var value))
         {
             draft.Disciplines[trimmedNew] = 0;
+            // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
+            if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
+                VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
+            {
+                if (draft.CaitiffHiddenCatalogSlots == null)
+                    draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
+                draft.CaitiffHiddenCatalogSlots.Add(oldName);
+            }
             return Decision.Ok($"Слот «{oldName}» назван «{trimmedNew}» (значение 0).");
         }
 
         // Слот с ненулевым значением: переименовываем, сохраняя значение.
         draft.Disciplines.Remove(oldName);
         draft.Disciplines[trimmedNew] = value;
+        // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
+        if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
+            VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
+        {
+            if (draft.CaitiffHiddenCatalogSlots == null)
+                draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
+            draft.CaitiffHiddenCatalogSlots.Add(oldName);
+        }
         return Decision.Ok($"«{oldName}» → «{trimmedNew}» (сохранено значение {value}).");
     }
 
