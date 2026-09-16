@@ -101,6 +101,10 @@ public enum VampireWizardAction
                 ResetAbilityProgress,
                 /// <summary>Сбросить всё на Шаге 3 (приоритет и способности).</summary>
                 ResetAbilityAll,
+                /// <summary>Подтверждение полного сброса Шага 3 (после диалога).</summary>
+                ConfirmResetAbilityAll,
+                /// <summary>Отмена полного сброса Шага 3.</summary>
+                CancelResetAbilityAll,
                 /// <summary>Вернуться на Шаг 2 (Характеристики).</summary>
                 BackToAttributes,
 
@@ -743,6 +747,14 @@ public static class VampireWizardComponents
                                 /// UI Шага 4.1 «Дисциплины»: 4 ряда.
                                 ///   1) SelectMenu со списком дисциплин (только имена).
                                 ///   2) Кнопки − / + для активной дисциплины (по выбору).
+                                /// <summary>
+                                /// Перегрузка для тестов: только selected, без pendingRename.
+                                /// </summary>
+                                public static MessageComponent BuildForDisciplinesStep(
+                                    VampireCharacter draft,
+                                    string? selectedDiscipline)
+                                    => BuildForDisciplinesStep(draft, selectedDiscipline, pendingRename: null);
+
                                 ///   3) Для Каитифа — «✎ Переименовать активную».
                                 ///   4) Единый ряд «⬅ Назад (Шаг 3) / Сбросить группу / Сбросить всё / Далее → 4.2» (последняя — только при завершении).
                                 /// Для Каитифа каждый слот можно переименовать.
@@ -757,6 +769,12 @@ public static class VampireWizardComponents
                                         throw new ArgumentException("CharacterId обязателен", nameof(draft));
 
                                     var cb = new ComponentBuilder();
+                                    // Показываем ВСЕ слоты (включая «Дисциплина N» для Каитифа)
+                                    // и в SelectMenu, и в статусе. По требованию пользователя
+                                    // это единообразно: видим весь набор, но для непереименованных
+                                    // слотов Каитифа кнопки −/+ заблокированы — начислять
+                                    // очки можно только после переименования. До переименования
+                                    // доступна только кнопка «Переименовать».
                                     var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(draft);
                                     var isCaitiff = VampireAdvantagesCatalog.IsCaitiff(draft.Clan);
 
@@ -780,24 +798,43 @@ public static class VampireWizardComponents
                                             selectedRank = VampireAdvantagesResolver.GetDisciplineValue(draft, selectedDiscipline!);
                                         }
                                         var selArg = selectedDiscipline ?? string.Empty;
-                                        var decDisabled = !selectedRank.HasValue || selectedRank.Value <= 0;
+                                        // Для Каитифа ± заблокированы, если выбранная дисциплина —
+                                        // это непереименованный каталожный слот («Дисциплина N»).
+                                        // До переименования у Каитифа нет клановой дисциплины,
+                                        // поэтому начислять очки нельзя — только переименовать.
+                                        var isUnrenamedCatalogSlot = isCaitiff
+                                            && !string.IsNullOrWhiteSpace(selectedDiscipline)
+                                            && VampireAdvantagesCatalog.CaitiffDisciplineSlots.Contains(selectedDiscipline);
+                                        var decDisabled = !selectedRank.HasValue
+                                            || selectedRank.Value <= 0
+                                            || isUnrenamedCatalogSlot;
                                         // «+» блокируется, если у пула дисциплин закончились очки
                                         // (например, общая сумма уже = DisciplinePool), или
-                                        // дисциплина уже на максимуме PerFieldCap.
+                                        // дисциплина уже на максимуме PerFieldCap, или это
+                                        // непереименованный слот Каитифа.
                                         var poolRemaining = VampireAdvantagesResolver.RemainingDisciplinePool(draft);
                                         var incDisabled = !selectedRank.HasValue
                                             || selectedRank.Value >= VampireAdvantagesCatalog.PerFieldCap
-                                            || poolRemaining <= 0;
+                                            || poolRemaining <= 0
+                                            || isUnrenamedCatalogSlot;
 
                                         // В скобках у кнопок показываем ЗНАЧЕНИЕ, которое получится
                                         // после нажатия (как в Шаге 3). Если кнопка заблокирована
                                         // — показываем текущее, чтобы было понятно, почему она неактивна.
                                         var decShown = decDisabled ? (selectedRank ?? 0) : (selectedRank!.Value - 1);
                                         var incShown = incDisabled ? (selectedRank ?? 0) : (selectedRank!.Value + 1);
-                                        cb.WithButton($"− {Truncate(selectedDiscipline ?? "—", 14)} ({decShown})",
+                                        // Подпись чуть длиннее обычной, чтобы влезло объяснение
+                                        // «не переименовано».
+                                        string decLabel = isUnrenamedCatalogSlot
+                                            ? $"− {Truncate(selectedDiscipline ?? "—", 12)} (нужно переименовать)"
+                                            : $"− {Truncate(selectedDiscipline ?? "—", 14)} ({decShown})";
+                                        string incLabel = isUnrenamedCatalogSlot
+                                            ? $"+ {Truncate(selectedDiscipline ?? "—", 12)} (нужно переименовать)"
+                                            : $"+ {Truncate(selectedDiscipline ?? "—", 14)} ({incShown})";
+                                        cb.WithButton(decLabel,
                                                 BuildCustomIdWithArg(VampireWizardAction.DisciplineDec, draft.CharacterId, selArg),
                                                 ButtonStyle.Secondary, disabled: decDisabled, row: 1)
-                                          .WithButton($"+ {Truncate(selectedDiscipline ?? "—", 14)} ({incShown})",
+                                          .WithButton(incLabel,
                                                 BuildCustomIdWithArg(VampireWizardAction.DisciplineInc, draft.CharacterId, selArg),
                                                 ButtonStyle.Primary, disabled: incDisabled, row: 1);
 
@@ -820,7 +857,7 @@ public static class VampireWizardComponents
                                     // «Сбросить группу» — Primary (синий), «Сбросить всё» — Danger (красный).
                                     cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary, row: 3)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvDisciplines, draft.CharacterId), ButtonStyle.Primary, row: 3)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
+                                      .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsDisciplinesComplete(draft))
                                     {
                                         cb.WithButton("Далее → 4.2 (факты)", BuildCustomId(VampireWizardAction.NextAdvToBackgrounds, draft.CharacterId), ButtonStyle.Success, row: 3);
@@ -840,6 +877,14 @@ public static class VampireWizardComponents
                                 /// Если <paramref name="pendingAdd"/> или <paramref name="pendingRename"/> истинно —
                                 /// соответствующие кнопки блокируются и подписываются как «уже открыт ввод»,
                                 /// чтобы игрок не нажимал их второй раз, пока бот ждёт текстового ответа.
+                                /// <summary>
+                                /// Перегрузка для тестов: только selectedBackground.
+                                /// </summary>
+                                public static MessageComponent BuildForBackgroundsStep(
+                                    VampireCharacter draft,
+                                    string? selectedBackground)
+                                    => BuildForBackgroundsStep(draft, selectedBackground, pendingAdd: false, pendingRename: null);
+
                                 /// </remarks>
                                 public static MessageComponent BuildForBackgroundsStep(
                                     VampireCharacter draft,
@@ -858,9 +903,17 @@ public static class VampireWizardComponents
                                     // Ряд 0: «Добавить факт» (открывает текстовый ввод).
                                     // Если уже открыт ввод имени нового факта — блокируем кнопку
                                     // и показываем текст «Введите имя (ввод ниже)».
+                                    // Кнопка также блокируется, когда:
+                                    //   — исчерпан лимит количества фактов (MaxBackgroundsPerCharacter);
+                                    //   — ИСЧЕРПАН ПУЛ ПУНКТОВ (BackgroundPool): даже если < MaxBackgrounds,
+                                    //     новый факт с рангом 1 не влезет в пул.
+                                    // До этой правки при RemainingBackgroundPool == 0 кнопка оставалась
+                                    // активной и игрок успевал отправить имя, но получал «❌ Пул исчерпан»,
+                                    // а ask-сообщение оставалось висеть в DM (см. баг bg-add-when-pool-empty).
                                     var addFactLimitReached = draft.Backgrounds != null
                                         && draft.Backgrounds.Count >= VampireAdvantagesCatalog.MaxBackgroundsPerCharacter;
-                                    var addFactDisabled = pendingAdd || addFactLimitReached;
+                                    var poolExhausted = VampireAdvantagesResolver.RemainingBackgroundPool(draft) <= 0;
+                                    var addFactDisabled = pendingAdd || addFactLimitReached || poolExhausted;
                                     string addFactLabel;
                                     if (pendingAdd)
                                     {
@@ -869,6 +922,10 @@ public static class VampireWizardComponents
                                     else if (addFactLimitReached)
                                     {
                                         addFactLabel = $"Добавить факт (лимит {VampireAdvantagesCatalog.MaxBackgroundsPerCharacter})";
+                                    }
+                                    else if (poolExhausted)
+                                    {
+                                        addFactLabel = "Добавить факт (пул исчерпан)";
                                     }
                                     else
                                     {
@@ -929,7 +986,7 @@ public static class VampireWizardComponents
                                     // Ряд 3 оставляем пустым по логике Шагов 2/3 (SelectMenu + ± = 2 ряда; у нас + 2 кнопки = 3 ряда).
                                     cb.WithButton("⬅ Назад (4.1)", BuildCustomId(VampireWizardAction.BackToDisciplines, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvBackgrounds, draft.CharacterId), ButtonStyle.Primary, row: 4)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
+                                      .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                                     if (VampireAdvantagesResolver.IsBackgroundsComplete(draft))
                                     {
                                         cb.WithButton("Далее → 4.3 (добродетели)", BuildCustomId(VampireWizardAction.NextAdvToVirtues, draft.CharacterId), ButtonStyle.Success, row: 4);
@@ -986,7 +1043,7 @@ public static class VampireWizardComponents
                                     // Ряд 3: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
                                     cb.WithButton("⬅ Назад (4.2)", BuildCustomId(VampireWizardAction.BackToBackgrounds, draft.CharacterId), ButtonStyle.Secondary, row: 3)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvVirtues, draft.CharacterId), ButtonStyle.Primary, row: 3)
-                                      .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
+                                      .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsVirtuesComplete(draft))
                                     {
                                         cb.WithButton("Далее → Шаг 5 (финал)", BuildCustomId(VampireWizardAction.NextAdvToFinishing, draft.CharacterId), ButtonStyle.Success, row: 3);
@@ -1471,6 +1528,11 @@ public static class VampireWizardComponents
                                     VampireCharacter draft,
                                     string? selectedDiscipline = null)
                                 {
+                                    // SelectMenu Шага 4.1 показывает ВСЕ доступные слоты
+                                    // (включая непереименованные «Дисциплина N» для Каитифа).
+                                    // Для непереименованных кнопки −/+ заблокированы отдельно —
+                                    // их видимость в меню нужна игроку, чтобы понимать полный
+                                    // набор слотов и инициировать переименование.
                                     var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(draft);
                                     var remaining = VampireAdvantagesResolver.RemainingDisciplinePool(draft);
                                     var menu = new SelectMenuBuilder()
@@ -1481,16 +1543,24 @@ public static class VampireWizardComponents
                                     {
                                         var cur = VampireAdvantagesResolver.GetDisciplineValue(draft, name);
                                         var isActive = !string.IsNullOrEmpty(selectedDiscipline) && name == selectedDiscipline;
+                                        var isDefaultName = VampireAdvantagesResolver.IsDefaultCaitiffDisciplineSlot(draft, name);
                                         var label = isActive
                                             ? $"★ {Truncate(name, 22)} ({cur})"
                                             : $"{Truncate(name, 24)} ({cur})";
 
+                                        // Для «Дисциплина N» (default Caitiff slot) −/+ заблокированы —
+                                        // нужно сначала переименовать. Подсказка должна явно
+                                        // об этом говорить, чтобы игрок не кликал в пустоту.
+                                        string description = isDefaultName
+                                            ? "сначала переименуйте — нажмите ✎ Переименовать"
+                                            : isActive
+                                                ? $"активная — нажмите −/+ ниже (сейчас {cur})"
+                                                : $"текущее: {cur}; выбрать для −/+";
+
                                         menu.AddOption(new SelectMenuOptionBuilder()
                                             .WithLabel(label)
                                             .WithValue(name)
-                                            .WithDescription(isActive
-                                                ? $"активная — нажмите −/+ ниже (сейчас {cur})"
-                                                : $"текущее: {cur}; выбрать для −/+")
+                                            .WithDescription(description)
                                             .WithDefault(isActive));
                                     }
 
@@ -1793,6 +1863,8 @@ public static class VampireWizardComponents
             VampireWizardAction.SpecSet             => "spec_set",
             VampireWizardAction.ResetAbilityProgress => "reset_ability_progress",
             VampireWizardAction.ResetAbilityAll      => "reset_ability_all",
+            VampireWizardAction.ConfirmResetAbilityAll => "confirm_reset_ability_all",
+            VampireWizardAction.CancelResetAbilityAll  => "cancel_reset_ability_all",
             VampireWizardAction.BackToAttributes     => "back_to_attributes",
             VampireWizardAction.DisciplineSelect     => "discipline_select",
             VampireWizardAction.DisciplineInc        => "discipline_inc",
@@ -1881,6 +1953,8 @@ public static class VampireWizardComponents
             case "spec_set":              action = VampireWizardAction.SpecSet;              return true;
             case "reset_ability_progress": action = VampireWizardAction.ResetAbilityProgress; return true;
             case "reset_ability_all":     action = VampireWizardAction.ResetAbilityAll;     return true;
+            case "confirm_reset_ability_all": action = VampireWizardAction.ConfirmResetAbilityAll; return true;
+            case "cancel_reset_ability_all":  action = VampireWizardAction.CancelResetAbilityAll;  return true;
             case "back_to_attributes":    action = VampireWizardAction.BackToAttributes;    return true;
             case "discipline_select":     action = VampireWizardAction.DisciplineSelect;     return true;
             case "discipline_inc":        action = VampireWizardAction.DisciplineInc;        return true;

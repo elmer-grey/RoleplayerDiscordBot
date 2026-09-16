@@ -1381,10 +1381,13 @@ public class VampireWizardTests : IsolatedDataTestBase
             [Fact]
             public void ResetAll_ClearsPriorityAndAttributes()
             {
-                // После полного сброса Шага 2 приоритет и атрибуты должны быть
-                // пустыми (как у нового персонажа). Это страховка от регрессий
-                // в самом резолвере — раньше плейсхолдер «Активный: ...» залипал,
-                // потому что AttrSelected не очищался наверху.
+                // После полного сброса Шага 2 приоритет должен быть пустым,
+                // а атрибуты — возвращены к базовому значению 1 (как у нового
+                // персонажа). Это страховка от регрессий в самом резолвере:
+                // «VampireAttributes» хранит ИТОГОВОЕ значение характеристики
+                // (1 = база + 0 потрачено), а не потраченные очки. ResetAll
+                // обязан вернуть всё к 1 и очистить приоритет, иначе
+                // плейсхолдер «Активный: ...» залипнет на фантомных +1.
                 var draft = NewDraft();
                 draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString();
                 draft.AttributesStruct.Strength = 3;
@@ -1392,8 +1395,8 @@ public class VampireWizardTests : IsolatedDataTestBase
                 var result = VampireAttributesResolver.ResetAll(draft);
                 Assert.True(string.IsNullOrEmpty(draft.AttributesPriority),
                     "После ResetAll приоритет должен быть пустым.");
-                Assert.Equal(0, draft.AttributesStruct.Strength);
-                Assert.Equal(0, draft.AttributesStruct.Charisma);
+                Assert.Equal(1, draft.AttributesStruct.Strength);
+                Assert.Equal(1, draft.AttributesStruct.Charisma);
                 Assert.NotNull(result);
             }
         }

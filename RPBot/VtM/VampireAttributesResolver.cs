@@ -155,6 +155,13 @@ public static class VampireAttributesResolver
     /// <summary>
     /// Сбросить и приоритет, и атрибуты (для кнопки «Сбросить всё»).
     /// </summary>
+    /// <remarks>
+    /// <see cref="VampireAttributes"/> хранит ИТОГОВОЕ значение характеристики
+    /// (1 = база + 0 потрачено). После сброса все поля возвращаются к базовому
+    /// значению 1 (или 0 для Привлекательности Носферату/Самеди) — это поведение
+    /// идентично конструктору по умолчанию и согласовано с
+    /// <see cref="ResetProgress"/>.
+    /// </remarks>
     public static VampireAttributesResetAllResult ResetAll(VampireCharacter draft)
     {
         if (draft == null) throw new System.ArgumentNullException(nameof(draft));

@@ -1429,7 +1429,7 @@ private void SaveServerConfigs()
     GatewayIntents = GatewayIntents.Guilds | GatewayIntents.GuildMembers |
                                     GatewayIntents.GuildMessages | GatewayIntents.MessageContent |
                                     GatewayIntents.GuildScheduledEvents | GatewayIntents.DirectMessages |
-                                    GatewayIntents.GuildVoiceStates | GatewayIntents.GuildPresences,
+                                    GatewayIntents.GuildVoiceStates,
                 ConnectionTimeout = _config.Connection.ConnectionTimeout,
                 MessageCacheSize = _config.Connection.MessageCacheSize,
                 LogLevel = LogSeverity.Info,
@@ -4848,7 +4848,7 @@ await Task.CompletedTask;
                                               || cid.StartsWith("vtm_wiz:background_rename:")
                                               || cid.StartsWith("vtm_wiz:background_remove:"))
                                             await HandleVampireWizardBackgroundActionAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:virtue_inc:"))
+                                        else if (cid.StartsWith("vtm_wiz:virtue_select:"))
                                             await HandleVampireWizardVirtueSelectAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:finishing_inc:"))
                                             await HandleVampireWizardFinishingSelectAsync(component);
@@ -5415,16 +5415,40 @@ await Task.CompletedTask;
                                                                 // ModifyAsync in-place: при выборе дисциплины
                                                                 // НЕ пересоздаём сообщение — это та самая
                                                                 // «переотправка», которая ломает UX.
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                // Кеш канала из сессии вместо CreateDMChannelAsync —
+                                                                // иначе на медленном DM открытие канала заново
+                                                                // съедает 3-сек окно Discord (см. фикс 4.3 VirtueSelect).
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyDisciplinesStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.1 после select: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync(
-                                                                $"✅ Активная дисциплина: «{disciplineName}». Нажмите − или + ниже.",
-                                                                delaySeconds: 1);
+                                                            // Подсказка зависит от типа слота:
+                                                            // • непереименованный «Дисциплина N» у Каитифа —
+                                                            //   ± заблокированы, нужно сначала переименовать;
+                                                            // • переименованная/обычная дисциплина — ± доступны.
+                                                            // Держим 5 секунд (раньше было 3 — игроки не успевали
+                                                            // прочитать имя, и 1с — слишком быстро). Для
+                                                            // «непереименованной» ветки 5с критично — это
+                                                            // основная подсказка, что делать дальше.
+                                                            bool isUnrenamed = VampireAdvantagesResolver.IsDefaultCaitiffDisciplineSlot(
+                                                                session.Draft, disciplineName);
+                                                            if (isUnrenamed)
+                                                            {
+                                                                await component.FollowupEphemeralAsync(
+                                                                    $"✏️ «{disciplineName}» — это каталожный слот Каитифа. " +
+                                                                    $"Сначала переименуйте его (кнопка ✎ «Переименовать»), " +
+                                                                    $"после этого кнопки − и + станут активными.",
+                                                                    delaySeconds: 5);
+                                                            }
+                                                            else
+                                                            {
+                                                                await component.FollowupEphemeralAsync(
+                                                                    $"✅ Активная дисциплина: «{disciplineName}». Нажмите − или + ниже.",
+                                                                    delaySeconds: 3);
+                                                            }
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -5687,14 +5711,17 @@ await Task.CompletedTask;
                                                             {
                                                                 // ModifyAsync in-place: убираем «пересоздание сообщения»
                                                                 // при выборе добродетели — DM не должен «прыгать».
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                // Кеш DM-канала из сессии вместо CreateDMChannelAsync —
+                                                                // на медленном DM открытие канала заново каждый раз
+                                                                // съедало 3-сек окно Discord.
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.3 после select: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Активная добродетель: «{virtueName}».", delaySeconds: 1);
+                                                            await component.FollowupEphemeralAsync($"✅ Активная добродетель: «{virtueName}».", delaySeconds: 5);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6355,16 +6382,39 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     var text = (message.Content ?? string.Empty).Trim();
     if (text.Length == 0) return false;
 
+    // ── ВРЕМЕННО: прыжок на нужный шаг визарда кодовым словом.
+    // Формат: "jump:1".."jump:5" или "jump:4.1"/"4.2"/"4.3".
+    // Вводится в DM в любой момент — даже когда нет ожидающего поля.
+    // Никаких проверок прав: кроме игрока в ЛС бота никого нет.
+    // ПОТОМ УДАЛИТЬ вместе с кодом и тестами.
+    if (TryHandleWizardJumpCommand(text, session, message))
+        return true;
+
     // ── Шаг 4.1: переименование дисциплины Каитифа.
     if (!string.IsNullOrEmpty(session.PendingDisciplineRename))
     {
         var oldName = session.PendingDisciplineRename;
 
         VampireAdvantagesResolver.Decision dec;
+        // После успешного переименования переключаем активный слот на новое имя,
+        // чтобы в UI сразу же работали кнопки ± (как в Backgrounds при добавлении).
+        string? newDisciplineName = null;
         lock (session.Gate)
         {
             session.PendingDisciplineRename = null;
             dec = VampireAdvantagesResolver.RenameCaitiffDiscipline(session.Draft, oldName, text);
+            if (dec.IsSuccess)
+            {
+                // Вычисляем нормализованное имя для подсветки в SelectMenu.
+                var trimmedNew = text.Trim();
+                var normalizedNew = VampireParameterCatalog.NormalizeDiscipline(trimmedNew) ?? trimmedNew;
+                if (!string.IsNullOrEmpty(normalizedNew) && session.Draft.Disciplines != null
+                    && session.Draft.Disciplines.ContainsKey(normalizedNew))
+                {
+                    newDisciplineName = normalizedNew;
+                    session.DisciplineSelected = normalizedNew;
+                }
+            }
         }
         if (!dec.IsSuccess)
         {
@@ -6379,7 +6429,11 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         try
         {
             var dm = (IDMChannel)message.Channel;
-            await VampireWizardDmHandler.RenderDisciplinesStepAsync(dm, session);
+            // ModifyAsync in-place: после переименования дисциплины НЕ
+            // пересоздаём сообщение — DM остаётся на месте, как в Шаге 4.2.
+            // Раньше здесь был RenderDisciplinesStepAsync (ReplaceAsync),
+            // из-за чего DM «прыгал» — новое сообщение поверх старого.
+            await VampireWizardDmHandler.ModifyDisciplinesStepAsync(dm, session);
         }
         catch (Exception ex)
         {
@@ -6421,6 +6475,22 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
             WizardMessageCleaner.ScheduleAsync(err, 5);
             await message.AddReactionAsync(new Emoji("❌"));
+            // Если пул фактов исчерпан — повторять ввод имени бесполезно.
+            // Чистим ask-сообщение и сбрасываем PendingBackgroundOp, чтобы
+            // кнопка «Добавить факт» снова стала доступна (она уже
+            // заблокирована через BuildForBackgroundsStep, но текстовый ввод
+            // не должен висеть в DM). Для прочих ошибок (некорректное имя,
+            // «уже есть») сохраняем PendingBackgroundOp — игрок введёт заново.
+            if (dec.Failure == VampireAdvantagesResolver.Failure.PoolExhausted)
+            {
+                await TryDeleteAskMessageAsync(message.Channel, session);
+                lock (session.Gate)
+                {
+                    session.PendingBackgroundOp = null;
+                    session.PendingErrorMessageIds.Add(err.Id);
+                }
+                return true;
+            }
             lock (session.Gate) { session.PendingBackgroundOp = op; } // повторить попытку
             return true;
         }
@@ -6575,6 +6645,128 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     await TryDeleteAskMessageAsync(message.Channel, session);
     await ModifyConceptStepInPlaceAsync((IDMChannel)message.Channel, session);
     await message.AddReactionAsync(new Emoji("✅"));
+    return true;
+}
+
+/// <summary>
+/// ВРЕМЕННАЯ пасхалка для разработки: прыжок визарда на нужный шаг кодовым
+/// словом. Формат: <c>jump:N</c> (1..5) или <c>jump:N.M</c> (4.1..4.3).
+/// Вводится в любой момент в DM, даже когда нет ожидающего поля.
+/// Без проверки прав — в DM бота кроме самого игрока никого нет.
+/// <para>
+/// Удалить после отладки 4.3: код здесь, вызов в
+/// <see cref="TryHandleWizardDirectMessageAsync"/> и связанные тесты.
+/// </para>
+/// </summary>
+private static bool TryHandleWizardJumpCommand(
+    string text,
+    VampireWizardSession session,
+    SocketUserMessage message)
+{
+    if (string.IsNullOrWhiteSpace(text)) return false;
+    if (!text.StartsWith("jump:", StringComparison.OrdinalIgnoreCase)) return false;
+
+    var arg = text.Substring("jump:".Length).Trim();
+    VampireWizardStep? targetStep = null;
+    VampireWizardAdvantagesSubStep? targetSub = null;
+    string humanLabel;
+
+    switch (arg.ToLowerInvariant())
+    {
+        case "1":
+        case "concept":
+        case "start":
+            targetStep = VampireWizardStep.Concept;
+            humanLabel = "Шаг 1 — Концепция";
+            break;
+        case "2":
+        case "attributes":
+            targetStep = VampireWizardStep.Attributes;
+            humanLabel = "Шаг 2 — Характеристики";
+            break;
+        case "3":
+        case "abilities":
+            targetStep = VampireWizardStep.Abilities;
+            humanLabel = "Шаг 3 — Способности";
+            break;
+        case "4":
+        case "advantages":
+            targetStep = VampireWizardStep.Advantages;
+            targetSub = VampireWizardAdvantagesSubStep.Disciplines;
+            humanLabel = "Шаг 4 — Преимущества (4.1 Дисциплины)";
+            break;
+        case "4.1":
+        case "disciplines":
+            targetStep = VampireWizardStep.Advantages;
+            targetSub = VampireWizardAdvantagesSubStep.Disciplines;
+            humanLabel = "Шаг 4.1 — Дисциплины";
+            break;
+        case "4.2":
+        case "backgrounds":
+            targetStep = VampireWizardStep.Advantages;
+            targetSub = VampireWizardAdvantagesSubStep.Backgrounds;
+            humanLabel = "Шаг 4.2 — Факты биографии";
+            break;
+        case "4.3":
+        case "virtues":
+            targetStep = VampireWizardStep.Advantages;
+            targetSub = VampireWizardAdvantagesSubStep.Virtues;
+            humanLabel = "Шаг 4.3 — Добродетели";
+            break;
+        case "5":
+        case "finishing":
+        case "finish":
+            targetStep = VampireWizardStep.FinishingTouches;
+            humanLabel = "Шаг 5 — Последние штрихи";
+            break;
+        default:
+            return false;
+    }
+
+    var dm = message.Channel as IDMChannel;
+    if (dm == null) return false;
+
+    // Фиксируем состояние под session.Gate, как и весь остальной визард.
+    lock (session.Gate)
+    {
+        session.Step = targetStep!.Value;
+        if (targetSub.HasValue) session.AdvantagesSubStep = targetSub.Value;
+        // Сбрасываем все «ожидания» — иначе перенесённый шаг может тут же
+        // попытаться перечитать значение, которого у игрока ещё нет.
+        session.PendingField = null;
+        session.PendingDisciplineRename = null;
+        session.PendingBackgroundOp = null;
+    }
+
+    try
+    {
+        // Полный re-send: ReplaceAsync сам удалит прошлое DM-сообщение визарда
+        // и отправит новое для нужного шага/подшага. Ничего руками удалять
+        // не нужно.
+        if (session.Step == VampireWizardStep.Concept)
+            VampireWizardDmHandler.RenderConceptStepAsync(dm, session).GetAwaiter().GetResult();
+        else if (session.Step == VampireWizardStep.Attributes)
+            VampireWizardDmHandler.RenderAttributesStepAsync(dm, session).GetAwaiter().GetResult();
+        else if (session.Step == VampireWizardStep.Abilities)
+            VampireWizardDmHandler.RenderAbilitiesStepAsync(dm, session).GetAwaiter().GetResult();
+        else if (session.Step == VampireWizardStep.Advantages)
+            VampireWizardDmHandler.RenderAdvantagesBySubStepAsync(dm, session).GetAwaiter().GetResult();
+        else if (session.Step == VampireWizardStep.FinishingTouches)
+            VampireWizardDmHandler.RenderFinishingStepAsync(dm, session).GetAwaiter().GetResult();
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Error(LogCategory.Discord, $"[WizardJump] Ошибка перерисовки: {ex.Message}");
+        var err = dm.SendMessageAsync($"⚠️ Прыгнул на «{humanLabel}», но перерисовка упала: {ex.Message}");
+        WizardMessageCleaner.ScheduleAsync(err.Result, 10);
+        message.AddReactionAsync(new Emoji("⚠️")).GetAwaiter().GetResult();
+        return true;
+    }
+
+    BotLogger.Info(LogCategory.Discord, $"[WizardJump] user={message.Author.Id} → {humanLabel}");
+    var ack = dm.SendMessageAsync($"⏩ Прыжок: {humanLabel}.");
+    WizardMessageCleaner.ScheduleAsync(ack.Result, 5);
+    message.AddReactionAsync(new Emoji("⏩")).GetAwaiter().GetResult();
     return true;
 }
 

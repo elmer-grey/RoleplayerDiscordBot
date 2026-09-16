@@ -198,6 +198,13 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.Advantages;
             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Disciplines;
             session.DmChannelId = dmChannel.Id;
+            // При входе на подшаг 4.1 чистим текстовые ожидания от 4.2 (на случай,
+            // если игрок нажал «Добавить факт» и ушёл на 4.1 — раньше ввод имени
+            // факта ловился веткой `PendingDisciplineRename` от прошлой сессии
+            // или наоборот — и приводил к «пул дисциплин исчерпан» при попытке
+            // ввести имя факта). Также удаляем висящий ask-message, чтобы он
+            // не мозолил глаза и не блокировал ввод.
+            await TryClearPendingTextAsync(session);
 
             var text = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(session.Draft);
             // Прокидываем состояние текстового ввода (то же, что в ModifyDisciplinesStepAsync).
@@ -221,6 +228,8 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.Advantages;
             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Backgrounds;
             session.DmChannelId = dmChannel.Id;
+            // Тот же фикс — на 4.2 не должно быть открытого ввода от 4.1.
+            await TryClearPendingTextAsync(session);
 
             var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
             // Прокидываем состояние текстового ввода (то же, что в ModifyBackgroundsStepAsync).
@@ -254,10 +263,65 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.Advantages;
             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Virtues;
             session.DmChannelId = dmChannel.Id;
+            // 4.3 — добродетели. Текстового ввода здесь нет, чистим все хвосты.
+            await TryClearPendingTextAsync(session);
 
             var text = VampireAdvantagesResolver.BuildVirtuesStatusMessage(session.Draft);
             var components = VampireWizardComponents.BuildForVirtuesStep(session.Draft, session.VirtueSelected);
             await ReplaceAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Сбросить все ожидания текстового ввода для Шага 4
+        /// (PendingDisciplineRename / PendingBackgroundOp / PendingAskMessageId).
+        /// Вызывается при каждом входе на подшаг 4.1/4.2/4.3 — иначе при
+        /// переходе между подшагами кнопки остаются в режиме ожидания, и
+        /// введённый текст идёт не в то поле (например, имя факта уходит
+        /// в RenameCaitiffDiscipline).
+        /// </summary>
+        /// <remarks>
+        /// Не удаляем висящий ask-message здесь напрямую: для этого нужен
+        /// доступ к DiscordSocketClient, который instance-level в Program.
+        /// Само сообщение перестанет быть «активным» благодаря сброшенному
+        /// Pending-полю — введённый текст больше не привязан к нему. Очистка
+        /// канала от старых ask-msg выполняется при следующем ModifyAsync
+        /// или ReplaceAsync, которые тоже убирают устаревшие подсказки.
+        /// </remarks>
+        private static Task TryClearPendingTextAsync(VampireWizardSession session)
+        {
+            if (session == null) return Task.CompletedTask;
+            lock (session.Gate)
+            {
+                session.PendingDisciplineRename = null;
+                session.PendingBackgroundOp = null;
+                session.PendingAskMessageId = null;
+            }
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Перерисовать текущий под-шаг Шага 4 (Render — delete+send).
+        /// Используется для возврата на нужный экран из любого места
+        /// (например, после «Сбросить весь шаг 4» → всегда на 4.1).
+        /// </summary>
+        public static Task RenderAdvantagesBySubStepAsync(
+            IMessageChannel dm,
+            VampireWizardSession session,
+            VampireWizardAdvantagesSubStep? targetSub = null)
+        {
+            if (dm == null) throw new ArgumentNullException(nameof(dm));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            var sub = targetSub ?? session.AdvantagesSubStep;
+            switch (sub)
+            {
+                case VampireWizardAdvantagesSubStep.Disciplines:
+                    return RenderDisciplinesStepAsync(dm, session);
+                case VampireWizardAdvantagesSubStep.Backgrounds:
+                    return RenderBackgroundsStepAsync(dm, session);
+                case VampireWizardAdvantagesSubStep.Virtues:
+                    return RenderVirtuesStepAsync(dm, session);
+            }
+            return RenderDisciplinesStepAsync(dm, session);
         }
 
         /// <summary>
