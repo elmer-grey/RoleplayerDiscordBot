@@ -74,6 +74,10 @@ public enum VampireWizardAction
                 ResetAttrGroup,
                 /// <summary>Сбросить всё на Шаге 2 (приоритет и атрибуты).</summary>
                 ResetAttrAll,
+                /// <summary>Подтвердить сброс всего Шага 2 (после диалога-предупреждения).</summary>
+                ConfirmResetAttrAll,
+                /// <summary>Отменить сброс Шага 2 (вернуться к текущему шагу).</summary>
+                CancelResetAttrAll,
                 /// <summary>Вернуться на Шаг 1 (Концепция).</summary>
                 BackToConcept,
 
@@ -215,7 +219,7 @@ public static class VampireWizardComponents
     /// </summary>
     /// <param name="draft">Текущий черновик персонажа (для определения, какие кнопки показывать).</param>
     /// <returns>Компонент с кнопками в 1-2 ряда.</returns>
-    public static MessageComponent BuildForConceptStep(VampireCharacter draft)
+    public static MessageComponent BuildForConceptStep(VampireCharacter draft, string? pendingField = null)
     {
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         if (draft.CharacterId == Guid.Empty)
@@ -225,39 +229,93 @@ public static class VampireWizardComponents
 
         // Discord лимит — 5 ActionRow на сообщение, в каждом — до 5 элементов.
         // Шаг 1 имеет 5 логических рядов, задаём row явно.
+        // Заполненные поля помечаются префиксом «✓ », чтобы визуально
+        // показать прогресс заполнения концепта. Цвет намеренно остаётся
+        // Secondary (серый) — Success (зелёный) уже занят под «Далее»,
+        // Danger (красный) под «Отмена», а Primary (синий) в Шагах 2–5
+        // закреплён за «Сбросить группу». Чтобы не путать игрока, за
+        // «галочку прогресса» отвечает только значок ✓.
+        var conceptDone = !string.IsNullOrWhiteSpace(draft.Concept);
+        var clanDone = !string.IsNullOrWhiteSpace(draft.Clan);
+        var natureDone = !string.IsNullOrWhiteSpace(draft.Nature);
+        var demeanorDone = !string.IsNullOrWhiteSpace(draft.Demeanor);
+
+        // Если в данный момент открыт текстовый ввод для поля X — кнопка X
+        // блокируется и получает подпись «… (ввод ниже)», чтобы игрок
+        // не дёргал её повторно и сразу видел, что ввод уже активен.
+        // Поддерживаемые имена полей: concept/clan/nature/demeanor/sire/generation/bio.
+        string FieldLabel(string baseLabel, string fieldName, string displayName)
+        {
+            return pendingField == fieldName
+                ? $"{baseLabel} (ввод ниже)"
+                : baseLabel;
+        }
+        bool FieldDisabled(string fieldName) => pendingField == fieldName;
+
         // Ряд 0 (4 кнопки): Амплуа, Клан, Натура, Маска.
-        cb.WithButton("Амплуа", BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId), ButtonStyle.Secondary, row: 0)
-          .WithButton("Клан",   BuildCustomId(VampireWizardAction.SetClan,   draft.CharacterId), ButtonStyle.Secondary, row: 0)
-          .WithButton("Натура", BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId), ButtonStyle.Secondary, row: 0)
-          .WithButton("Маска",  BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId), ButtonStyle.Secondary, row: 0);
+        cb.WithButton(conceptDone ? FieldLabel("✓ Амплуа", "concept", "амплуа") : FieldLabel("Амплуа", "concept", "амплуа"),
+                BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId),
+                ButtonStyle.Secondary, disabled: FieldDisabled("concept"), row: 0)
+          .WithButton(clanDone ? FieldLabel("✓ Клан", "clan", "клан") : FieldLabel("Клан", "clan", "клан"),
+                BuildCustomId(VampireWizardAction.SetClan, draft.CharacterId),
+                ButtonStyle.Secondary, disabled: FieldDisabled("clan"), row: 0)
+          .WithButton(demeanorDone ? FieldLabel("✓ Маска", "demeanor", "маска") : FieldLabel("Маска", "demeanor", "маска"),
+                BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId),
+                ButtonStyle.Secondary, disabled: FieldDisabled("demeanor"), row: 0)
+          .WithButton(natureDone ? FieldLabel("✓ Натура", "nature", "натура") : FieldLabel("Натура", "nature", "натура"),
+                BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId),
+                ButtonStyle.Secondary, disabled: FieldDisabled("nature"), row: 0);
 
         // Ряд 1 (1-2 кнопки): Сир (+ «Очистить сира», если задан).
         // Логика как у текстовых полей: нажатие кнопки ВСЕГДА открывает ввод;
         // старое значение в draft'е лежит, пока игрок не введёт новое.
         // Очистка — отдельной кнопкой, чтобы случайно не стереть введённое.
-        var sirePreview = string.IsNullOrWhiteSpace(draft.Sire)
-            ? "Указать сира"
-            : $"Сир: {TruncateLabel(draft.Sire, 18)} (нажмите, чтобы изменить)";
-        cb.WithButton(sirePreview, BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId), ButtonStyle.Secondary, row: 1);
-        if (!string.IsNullOrWhiteSpace(draft.Sire))
+        var sireDone = !string.IsNullOrWhiteSpace(draft.Sire);
+        var sirePreview = sireDone
+            ? $"✓ Сир: {TruncateLabel(draft.Sire, 18)}"
+            : "Указать сира";
+        if (FieldDisabled("sire"))
+        {
+            sirePreview = "Указать сира (ввод ниже)";
+        }
+        cb.WithButton(sirePreview, BuildCustomId(VampireWizardAction.SetSire, draft.CharacterId),
+            ButtonStyle.Secondary, disabled: FieldDisabled("sire"), row: 1);
+        if (sireDone && !FieldDisabled("sire"))
         {
             cb.WithButton("Очистить сира", BuildCustomId(VampireWizardAction.ClearSire, draft.CharacterId), ButtonStyle.Secondary, row: 1);
         }
 
         // Ряд 2 (1-2 кнопки): Поколение (+ «Сбросить поколение (13)», если не 13).
-        var genStyle = draft.Generation == 13 ? ButtonStyle.Secondary : ButtonStyle.Primary;
-        cb.WithButton($"Поколение: {draft.Generation}", BuildCustomId(VampireWizardAction.SetGeneration, draft.CharacterId), genStyle, row: 2);
-        if (draft.Generation != 13)
+        // Поколение по умолчанию = 13 (стандарт для новообращённого). Любое
+        // другое значение считается «заполненным» (например, 12 у старейшин).
+        var genDone = draft.Generation != 13;
+        var genLabel = genDone
+            ? $"✓ Поколение: {draft.Generation}"
+            : $"Поколение: {draft.Generation}";
+        if (FieldDisabled("generation"))
+        {
+            genLabel = "Поколение (ввод ниже)";
+        }
+        cb.WithButton(genLabel,
+            BuildCustomId(VampireWizardAction.SetGeneration, draft.CharacterId),
+            ButtonStyle.Secondary, disabled: FieldDisabled("generation"), row: 2);
+        if (genDone && !FieldDisabled("generation"))
         {
             cb.WithButton("Сбросить поколение (13)", BuildCustomId(VampireWizardAction.ResetGeneration, draft.CharacterId), ButtonStyle.Secondary, row: 2);
         }
 
         // Ряд 3 (1-2 кнопки): Описание (+ «Очистить описание», если задано).
-        var bioPreview = string.IsNullOrWhiteSpace(draft.Bio)
-            ? "Описание"
-            : $"Описание: {TruncateLabel(draft.Bio, 18)} (нажмите, чтобы изменить)";
-        cb.WithButton(bioPreview, BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId), ButtonStyle.Secondary, row: 3);
-        if (!string.IsNullOrWhiteSpace(draft.Bio))
+        var bioDone = !string.IsNullOrWhiteSpace(draft.Bio);
+        var bioPreview = bioDone
+            ? $"✓ Описание: {TruncateLabel(draft.Bio, 18)}"
+            : "Описание";
+        if (FieldDisabled("bio"))
+        {
+            bioPreview = "Описание (ввод ниже)";
+        }
+        cb.WithButton(bioPreview, BuildCustomId(VampireWizardAction.SetBio, draft.CharacterId),
+            ButtonStyle.Secondary, disabled: FieldDisabled("bio"), row: 3);
+        if (bioDone && !FieldDisabled("bio"))
         {
             cb.WithButton("Очистить описание", BuildCustomId(VampireWizardAction.ClearBio, draft.CharacterId), ButtonStyle.Secondary, row: 3);
         }
@@ -324,6 +382,29 @@ public static class VampireWizardComponents
             }
 
             /// <summary>
+            /// Шаг «Подтверждение сброса всего Шага 2»: две кнопки — «Отмена» (нейтральная)
+            /// и «Подтвердить сброс» (опасная). Показывается вместо обычного UI шага,
+            /// когда игрок нажал «Сбросить всё» — операция необратима.
+            /// </summary>
+            public static MessageComponent BuildForResetAttrAllConfirm(VampireCharacter draft)
+            {
+                if (draft == null) throw new ArgumentNullException(nameof(draft));
+                if (draft.CharacterId == Guid.Empty)
+                    throw new ArgumentException("CharacterId обязателен", nameof(draft));
+                var cb = new ComponentBuilder();
+                // Диалог сброса — две кнопки в одном ряду (лимит 5 кнопок/ряд, 5 рядов).
+                cb.WithButton("Отмена",
+                    BuildCustomId(VampireWizardAction.CancelResetAttrAll, draft.CharacterId),
+                    ButtonStyle.Secondary,
+                    row: 0);
+                cb.WithButton("✅ Сбросить",
+                    BuildCustomId(VampireWizardAction.ConfirmResetAttrAll, draft.CharacterId),
+                    ButtonStyle.Danger,
+                    row: 0);
+                return cb.Build();
+            }
+
+            /// <summary>
             /// Собрать UI Шага 2 на конкретной странице (группе) с уже выбранным
             /// атрибутом (опционально).
             /// </summary>
@@ -363,9 +444,15 @@ public static class VampireWizardComponents
                 cb.WithSelectMenu(priorityMenu, row: 0);
 
                 // Ряд 1: SelectMenu «Атрибут для изменения».
+                // Плейсхолдер показывает выбранный атрибут и его значение —
+                // чтобы после ± игрок видел в закрытом меню, что выбор
+                // сохранён (раньше приходилось заново открывать меню, чтобы
+                // найти ★ Сила среди опций).
                 var menu = new SelectMenuBuilder()
                     .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.AttrSelect, draft.CharacterId, group.ToString()))
-                    .WithPlaceholder($"Атрибут для изменения ({GroupLabel(group)})…");
+                    .WithPlaceholder(!string.IsNullOrEmpty(selectedAttribute) && groupNames.Contains(selectedAttribute)
+                        ? $"Активный: ★ {selectedAttribute}: {GetAttrValue(draft, selectedAttribute)} (изменить)…"
+                        : $"Атрибут для изменения ({GroupLabel(group)})…");
                 foreach (var name in groupNames)
                 {
                     var cur = GetAttrValue(draft, name);
@@ -403,12 +490,16 @@ public static class VampireWizardComponents
                     var groupRemaining = VampireAttributesResolver.RemainingInGroup(draft, group);
                     var incDisabled = clanStriked || cur >= max || groupRemaining <= 0;
 
-                    cb.WithButton($"− {selectedAttribute} ({cur})",
-                        BuildCustomIdWithArg(VampireWizardAction.AttrDec, draft.CharacterId, selectedAttribute!),
-                        ButtonStyle.Secondary, disabled: decDisabled, row: 2);
-                    cb.WithButton($"+ {selectedAttribute} ({cur})",
-                        BuildCustomIdWithArg(VampireWizardAction.AttrInc, draft.CharacterId, selectedAttribute!),
-                        incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 2);
+                                        // В скобках показываем значение ПОСЛЕ нажатия (как в Шаге 3),
+                                        // чтобы игрок сразу видел, к чему приведёт клик.
+                                        var decShown = decDisabled ? cur : cur - 1;
+                                        var incShown = incDisabled ? cur : cur + 1;
+                                        cb.WithButton($"− {selectedAttribute} ({decShown})",
+                                            BuildCustomIdWithArg(VampireWizardAction.AttrDec, draft.CharacterId, selectedAttribute!),
+                                            ButtonStyle.Secondary, disabled: decDisabled, row: 2);
+                                        cb.WithButton($"+ {selectedAttribute} ({incShown})",
+                                            BuildCustomIdWithArg(VampireWizardAction.AttrInc, draft.CharacterId, selectedAttribute!),
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 2);
                 }
                 else if (selInGroup && !HasPriority(draft))
                 {
@@ -656,7 +747,10 @@ public static class VampireWizardComponents
                                 ///   4) Единый ряд «⬅ Назад (Шаг 3) / Сбросить группу / Сбросить всё / Далее → 4.2» (последняя — только при завершении).
                                 /// Для Каитифа каждый слот можно переименовать.
                                 /// </summary>
-                                public static MessageComponent BuildForDisciplinesStep(VampireCharacter draft, string? selectedDiscipline = null)
+                                public static MessageComponent BuildForDisciplinesStep(
+                                    VampireCharacter draft,
+                                    string? selectedDiscipline = null,
+                                    string? pendingRename = null)
                                 {
                                     if (draft == null) throw new ArgumentNullException(nameof(draft));
                                     if (draft.CharacterId == Guid.Empty)
@@ -710,9 +804,13 @@ public static class VampireWizardComponents
                                         // Ряд 2: для Каитифа — «✎ Переименовать активную».
                                         if (isCaitiff)
                                         {
-                                            var renameDisabled = string.IsNullOrWhiteSpace(selectedDiscipline);
+                                            var renameActive = !string.IsNullOrEmpty(pendingRename);
+                                            var renameDisabled = string.IsNullOrWhiteSpace(selectedDiscipline) || renameActive;
+                                            string renameLabel = renameActive
+                                                ? $"✎ Введите новое имя «{Truncate(pendingRename!, 14)}»"
+                                                : $"✎ Переименовать «{Truncate(selectedDiscipline ?? "—", 14)}»";
                                             cb.WithButton(
-                                                $"✎ Переименовать «{Truncate(selectedDiscipline ?? "—", 14)}»",
+                                                renameLabel,
                                                 BuildCustomIdWithArg(VampireWizardAction.DisciplineRename, draft.CharacterId, selArg),
                                                 ButtonStyle.Secondary, disabled: renameDisabled, row: 2);
                                         }
@@ -739,8 +837,15 @@ public static class VampireWizardComponents
                                 /// <remarks>
                                 /// Кнопки действий рендерятся только если <paramref name="selectedBackground"/> непуст
                                 /// и факт существует; иначе выводится «выберите факт выше».
+                                /// Если <paramref name="pendingAdd"/> или <paramref name="pendingRename"/> истинно —
+                                /// соответствующие кнопки блокируются и подписываются как «уже открыт ввод»,
+                                /// чтобы игрок не нажимал их второй раз, пока бот ждёт текстового ответа.
                                 /// </remarks>
-                                public static MessageComponent BuildForBackgroundsStep(VampireCharacter draft, string? selectedBackground = null)
+                                public static MessageComponent BuildForBackgroundsStep(
+                                    VampireCharacter draft,
+                                    string? selectedBackground = null,
+                                    bool pendingAdd = false,
+                                    string? pendingRename = null)
                                 {
                                     if (draft == null) throw new ArgumentNullException(nameof(draft));
                                     if (draft.CharacterId == Guid.Empty)
@@ -751,12 +856,26 @@ public static class VampireWizardComponents
                                     // Discord лимит — 5 ActionRow, до 5 элементов в каждом.
                                     // Шаг 4.2 имеет 5 логических рядов, задаём row явно.
                                     // Ряд 0: «Добавить факт» (открывает текстовый ввод).
-                                    var addFactDisabled = draft.Backgrounds != null
+                                    // Если уже открыт ввод имени нового факта — блокируем кнопку
+                                    // и показываем текст «Введите имя (ввод ниже)».
+                                    var addFactLimitReached = draft.Backgrounds != null
                                         && draft.Backgrounds.Count >= VampireAdvantagesCatalog.MaxBackgroundsPerCharacter;
+                                    var addFactDisabled = pendingAdd || addFactLimitReached;
+                                    string addFactLabel;
+                                    if (pendingAdd)
+                                    {
+                                        addFactLabel = "✏️ Введите имя факта (ввод ниже)";
+                                    }
+                                    else if (addFactLimitReached)
+                                    {
+                                        addFactLabel = $"Добавить факт (лимит {VampireAdvantagesCatalog.MaxBackgroundsPerCharacter})";
+                                    }
+                                    else
+                                    {
+                                        addFactLabel = "Добавить факт";
+                                    }
                                     cb.WithButton(
-                                        addFactDisabled
-                                            ? $"Добавить факт (лимит {VampireAdvantagesCatalog.MaxBackgroundsPerCharacter})"
-                                            : "Добавить факт",
+                                        addFactLabel,
                                         BuildCustomId(VampireWizardAction.BackgroundAdd, draft.CharacterId),
                                         ButtonStyle.Secondary,
                                         disabled: addFactDisabled,
@@ -782,7 +901,13 @@ public static class VampireWizardComponents
                                     var hasSelection = selectedRank.HasValue;
                                     var decDisabled = !hasSelection || selectedRank!.Value <= 1;
                                     var incDisabled = !hasSelection || selectedRank!.Value >= VampireAdvantagesCatalog.PerFieldCap;
-                                    var renameDisabled = !hasSelection;
+                                    // «✎ Переименовать» блокируется, если уже открыт ввод переименования
+                                    // ИЛИ не выбран активный факт.
+                                    var renameActive = !string.IsNullOrEmpty(pendingRename);
+                                    var renameDisabled = !hasSelection || renameActive;
+                                    string renameLabel = renameActive
+                                        ? $"✎ Введите новое имя «{Truncate(pendingRename!, 14)}»"
+                                        : "✎ Переименовать";
                                     var removeDisabled = !hasSelection;
 
                                     var selArg = selectedBackground ?? string.Empty;
@@ -792,7 +917,7 @@ public static class VampireWizardComponents
                                       .WithButton("+ ранг",
                                         BuildCustomIdWithArg(VampireWizardAction.BackgroundInc, draft.CharacterId, selArg),
                                         ButtonStyle.Secondary, disabled: incDisabled, row: 2)
-                                      .WithButton("✎ Переименовать",
+                                      .WithButton(renameLabel,
                                         BuildCustomIdWithArg(VampireWizardAction.BackgroundRename, draft.CharacterId, selArg),
                                         ButtonStyle.Secondary, disabled: renameDisabled, row: 2)
                                       .WithButton("🗑 Удалить",
@@ -1656,6 +1781,8 @@ public static class VampireWizardComponents
                 VampireWizardAction.ResetAttrProgress => "reset_attr_progress",
                 VampireWizardAction.ResetAttrGroup    => "reset_attr_group",
                 VampireWizardAction.ResetAttrAll      => "reset_attr_all",
+                VampireWizardAction.ConfirmResetAttrAll => "confirm_reset_attr_all",
+                VampireWizardAction.CancelResetAttrAll  => "cancel_reset_attr_all",
                 VampireWizardAction.BackToConcept     => "back_to_concept",
             VampireWizardAction.AbilityPriority     => "ability_priority",
             VampireWizardAction.AbilityGroupSelect  => "ability_group_select",
@@ -1742,6 +1869,8 @@ public static class VampireWizardComponents
             case "reset_attr_progress": action = VampireWizardAction.ResetAttrProgress; return true;
             case "reset_attr_group":    action = VampireWizardAction.ResetAttrGroup;    return true;
             case "reset_attr_all":      action = VampireWizardAction.ResetAttrAll;      return true;
+            case "confirm_reset_attr_all": action = VampireWizardAction.ConfirmResetAttrAll; return true;
+            case "cancel_reset_attr_all":  action = VampireWizardAction.CancelResetAttrAll;  return true;
             case "back_to_concept": action = VampireWizardAction.BackToConcept; return true;
             case "ability_priority":      action = VampireWizardAction.AbilityPriority;      return true;
             case "ability_group_select":  action = VampireWizardAction.AbilityGroupSelect;  return true;

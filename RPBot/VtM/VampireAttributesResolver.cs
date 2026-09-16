@@ -272,7 +272,7 @@ public static class VampireAttributesResolver
         }
         else
         {
-            sb.AppendLine("_Приоритет не выбран. Используйте выпадающее меню выше._");
+            sb.AppendLine("_Приоритет не выбран. Используйте выпадающее меню ниже._");
             sb.AppendLine();
         }
 
@@ -292,7 +292,7 @@ public static class VampireAttributesResolver
             if (budget > 0)
                 sb.AppendLine($"**{groupNames}** (потрачено {spent}/{budget}):");
             else
-                sb.AppendLine($"**{groupNames}** (бюджет неизвестен — выберите приоритет выше):");
+                sb.AppendLine($"**{groupNames}** (бюджет неизвестен — выберите приоритет ниже):");
 
             foreach (var name in VampireAttributeCatalog.NamesInGroup(group))
             {

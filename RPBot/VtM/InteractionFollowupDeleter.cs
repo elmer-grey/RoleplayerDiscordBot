@@ -25,8 +25,13 @@ internal static class InteractionFollowupDeleter
 
     private static readonly Lazy<HttpClient> _http = new(() => new HttpClient
     {
-        // Discord ответит 4xx за миллисекунды; лимит ставим на всякий случай.
-        Timeout = TimeSpan.FromSeconds(10)
+        // Discord DELETE followup иногда зависает на 5–10 секунд (особенно
+        // сразу после FollowupAsync — на стороне Discord состояние
+        // взаимодействия ещё «прогревается»). 10 секунд не хватало — клиент
+        // фейлил TaskCanceledException и ephemeral оставался висеть навсегда.
+        // 30 секунд — с запасом, и это всё равно быстрее, чем пользователь
+        // успеет заметить задержку.
+        Timeout = TimeSpan.FromSeconds(30)
     });
 
     /// <summary>

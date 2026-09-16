@@ -253,7 +253,7 @@ public static class VampireAbilitiesResolver
         }
         else
         {
-            sb.AppendLine("_Приоритет не выбран. Используйте выпадающее меню выше._");
+            sb.AppendLine("_Приоритет не выбран. Используйте выпадающее меню ниже._");
             sb.AppendLine();
         }
 

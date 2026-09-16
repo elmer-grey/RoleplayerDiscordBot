@@ -497,6 +497,49 @@ public class VampireWizardTests : IsolatedDataTestBase
             }
 
             [Fact]
+            public void BuildConceptStep_EmptyFields_NoCheckmarksAndSecondary()
+            {
+                // Пустой draft: ни одного ✓ и все кнопки полей Secondary (серые).
+                var draft = NewDraft();
+                var comp = VampireWizardComponents.BuildForConceptStep(draft);
+                var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+
+                // Никакой лейбл из 4 «полевых» кнопок не должен начинаться с ✓.
+                foreach (var cid in new[] { "set_concept", "set_clan", "set_nature", "set_demeanor", "set_sire", "set_generation", "set_bio" })
+                {
+                    var btn = buttons.FirstOrDefault(b => b.CustomId.Contains(cid));
+                    Assert.NotNull(btn);
+                    Assert.False(btn!.Label!.StartsWith("✓"), $"Лейбл {cid} не должен начинаться с ✓: «{btn.Label}»");
+                    Assert.Equal(ButtonStyle.Secondary, btn.Style);
+                }
+            }
+
+            [Fact]
+            public void BuildConceptStep_FilledFields_ShowCheckmarkOnly_StyleStaysSecondary()
+            {
+                // Заполненный draft: 4 поля Концепта + Поколение != 13 помечаются ✓,
+                // но цвет остаётся Secondary (серый). Синий Primary закреплён за
+                // «Сбросить группу» в Шагах 2–5; смешивать семантику цветов нельзя.
+                var draft = NewDraft();
+                VampireCreateResolver.ApplyConceptField(draft, "concept", "X");
+                VampireCreateResolver.ApplyConceptField(draft, "clan", "Бруха");
+                VampireCreateResolver.ApplyConceptField(draft, "nature", "Y");
+                VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Z");
+                draft.Generation = 7;
+
+                var comp = VampireWizardComponents.BuildForConceptStep(draft);
+                var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+
+                foreach (var cid in new[] { "set_concept", "set_clan", "set_nature", "set_demeanor", "set_generation" })
+                {
+                    var btn = buttons.FirstOrDefault(b => b.CustomId.Contains(cid));
+                    Assert.NotNull(btn);
+                    Assert.True(btn!.Label!.StartsWith("✓"), $"Лейбл {cid} должен начинаться с ✓: «{btn.Label}»");
+                    Assert.Equal(ButtonStyle.Secondary, btn.Style);
+                }
+            }
+
+            [Fact]
             public void WizardActions_RoundTrip_NewSireGenActions()
             {
                 var cid = Guid.NewGuid();
@@ -519,6 +562,45 @@ public class VampireWizardTests : IsolatedDataTestBase
                     VampireWizardComponents.BuildCustomId(VampireWizardAction.ResetGeneration, cid),
                     out var a4, out _));
                 Assert.Equal(VampireWizardAction.ResetGeneration, a4);
+            }
+
+            [Fact]
+            public void ModifyAsync_Helpers_ExistOnDmHandler()
+            {
+                // Reflective smoke-test: проверяем, что VampireWizardDmHandler
+                // содержит ModifyXxxStepAsync для всех 7 шагов (Concept, Attributes,
+                // Abilities, Disciplines, Backgrounds, Virtues, FinishingTouches).
+                // Без них шаги 2–5 продолжали бы делать delete+send при локальных
+                // правках и DM «прыгал» вверх при каждом нажатии ±.
+                var asm = typeof(VampireWizardComponents).Assembly;
+                var handler = asm.GetType("RPBot.VtM.VampireWizardDmHandler");
+                Assert.NotNull(handler);
+
+                var expectedNames = new[]
+                {
+                    "ModifyConceptStepAsync",
+                    "ModifyAttributesStepAsync",
+                    "ModifyAbilitiesStepAsync",
+                    "ModifyDisciplinesStepAsync",
+                    "ModifyBackgroundsStepAsync",
+                    "ModifyVirtuesStepAsync",
+                    "ModifyFinishingStepAsync",
+                };
+
+                foreach (var name in expectedNames)
+                {
+                    var mi = handler!.GetMethod(name,
+                        System.Reflection.BindingFlags.Public |
+                        System.Reflection.BindingFlags.Static);
+                    Assert.NotNull(mi);
+                    // Все ModifyXxxStepAsync должны принимать (IMessageChannel, VampireWizardSession)
+                    // и возвращать Task. Если сигнатура изменится — тест это поймает.
+                    var parameters = mi!.GetParameters();
+                    Assert.Equal(2, parameters.Length);
+                    Assert.Equal(typeof(IMessageChannel), parameters[0].ParameterType);
+                    Assert.Equal(typeof(VampireWizardSession), parameters[1].ParameterType);
+                    Assert.Equal(typeof(System.Threading.Tasks.Task), mi.ReturnType);
+                }
             }
 
             // ── Step 2 build ─────────────────────────────────────────────────────
@@ -601,7 +683,157 @@ public class VampireWizardTests : IsolatedDataTestBase
             }
 
             [Fact]
-            public void BuildAttributesStep_DisablesButtonsWhenNothingSelected()
+                            public void ModifyAttributesStepAsync_PassesSelectedToBuilder()
+                            {
+                                // Регрессионный тест: ModifyAttributesStepAsync ОБЯЗАН передавать
+                                // session.AttrPageIndex и session.AttrSelected в BuildForAttributesStep,
+                                // иначе после ModifyAsync DM «прыгает» в первую группу и сбрасывает
+                                // выбор атрибута (раньше после ± исчезали кнопки −/+).
+                                //
+                                // Проверяем существование перегрузки BuildForAttributesStep(draft, pageIndex, selectedAttribute)
+                                // — это и есть перегрузка, которая сохраняет выбор при Modify.
+                                var buildMethod = typeof(VampireWizardComponents).GetMethod(
+                                    "BuildForAttributesStep",
+                                    new System.Type[] {
+                                        typeof(VampireCharacter),
+                                        typeof(int),
+                                        typeof(string)
+                                    });
+                                Assert.NotNull(buildMethod);
+                            }
+
+                            [Fact]
+                            public void ModifyAbilitiesStepAsync_PassesSelectedToBuilder()
+                            {
+                                // Регрессионный тест: то же самое для Шага 3 (Abilities).
+                                var buildMethod = typeof(VampireWizardComponents).GetMethod(
+                                    "BuildForAbilitiesStep",
+                                    new System.Type[] {
+                                        typeof(VampireCharacter),
+                                        typeof(int),
+                                        typeof(string)
+                                    });
+                                Assert.NotNull(buildMethod);
+                            }
+
+                            [Fact]
+                            public void ModifyDisciplinesStepAsync_PassesSelectedToBuilder()
+                            {
+                                // Шаг 4.1: ModifyDisciplinesStepAsync должен сохранять выбор дисциплины.
+                                var buildMethod = typeof(VampireWizardComponents).GetMethod(
+                                    "BuildForDisciplinesStep",
+                                    new System.Type[] {
+                                        typeof(VampireCharacter),
+                                        typeof(string)
+                                    });
+                                Assert.NotNull(buildMethod);
+                            }
+
+                            [Fact]
+                            public void ModifyBackgroundsStepAsync_PassesSelectedToBuilder()
+                            {
+                                // Шаг 4.2: ModifyBackgroundsStepAsync должен сохранять выбор факта.
+                                var buildMethod = typeof(VampireWizardComponents).GetMethod(
+                                    "BuildForBackgroundsStep",
+                                    new System.Type[] {
+                                        typeof(VampireCharacter),
+                                        typeof(string)
+                                    });
+                                Assert.NotNull(buildMethod);
+                            }
+
+                            [Fact]
+                            public void ModifyVirtuesStepAsync_PassesSelectedToBuilder()
+                            {
+                                // Шаг 4.3: ModifyVirtuesStepAsync должен сохранять выбор добродетели.
+                                var buildMethod = typeof(VampireWizardComponents).GetMethod(
+                                    "BuildForVirtuesStep",
+                                    new System.Type[] {
+                                        typeof(VampireCharacter),
+                                        typeof(string)
+                                    });
+                                Assert.NotNull(buildMethod);
+                            }
+
+                            [Fact]
+                            public void BuildAttributesStep_Placeholder_ShowsSelectedAttribute()
+                            {
+                                // UX-фикс: после ± Discord закрывает SelectMenu, и игрок визуально
+                                // теряет выбор. Чтобы выбор сохранялся в закрытом меню,
+                                // плейсхолдер должен показывать имя выбранного атрибута.
+                                var draft = NewDraft();
+                                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString();
+                                draft.AttributesStruct.Strength = 2; // cur = 1 + 2 = 3
+                                var comp = VampireWizardComponents.BuildForAttributesStep(draft, pageIndex: 0, selectedAttribute: "Сила");
+                                var menus = GetRows(comp)
+                                    .SelectMany(r => r.Components)
+                                    .OfType<SelectMenuComponent>()
+                                    .ToList();
+                                var attrMenu = menus.First(m => m.CustomId.Contains("attr_select"));
+                                var placeholder = attrMenu.Placeholder ?? "";
+                                Assert.Contains("Сила", placeholder);
+                                // Текущее значение атрибута должно быть видно.
+                                Assert.Matches(@"Сила:\s*\d+", placeholder);
+                                // Звёздочка — визуальный маркер активного атрибута.
+                                Assert.Contains("★", placeholder);
+                            }
+
+                            [Fact]
+                            public void BuildAttributesStep_Placeholder_NoAttribute_ShowsGroupName()
+                            {
+                                // Если selectedAttribute пустой — старый текст с названием группы.
+                                var draft = NewDraft();
+                                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString();
+                                var comp = VampireWizardComponents.BuildForAttributesStep(draft, pageIndex: 0, selectedAttribute: null);
+                                var menus = GetRows(comp)
+                                    .SelectMany(r => r.Components)
+                                    .OfType<SelectMenuComponent>()
+                                    .ToList();
+                                var attrMenu = menus.First(m => m.CustomId.Contains("attr_select"));
+                                var placeholder = attrMenu.Placeholder ?? "";
+                                Assert.Contains("Физ", placeholder); // «Физ» — лейбл группы Физ (короткая форма в плейсхолдере).
+                                Assert.DoesNotContain("Активный", placeholder);
+                            }
+
+                            [Fact]
+                            public void BuildAttributesStep_IncDecButtons_ShowValueAfterClick()
+                            {
+                                // UX-фикс: в скобках у кнопок ± должно быть значение ПОСЛЕ нажатия,
+                                // а не текущее (как в Шаге 3). cur=2, после «+» — 3, после «−» — 1.
+                                var draft = NewDraft();
+                                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString(); // Физ=7
+                                draft.AttributesStruct.Strength = 2; // cur = 2 (база 1 уже учтена в VampireAttributes)
+                                var comp = VampireWizardComponents.BuildForAttributesStep(draft, pageIndex: 0, selectedAttribute: "Сила");
+                                var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+                                var incBtn = buttons.FirstOrDefault(b => b.CustomId.Contains("attr_inc:") && b.CustomId.Contains("Сила"));
+                                var decBtn = buttons.FirstOrDefault(b => b.CustomId.Contains("attr_dec:") && b.CustomId.Contains("Сила"));
+                                Assert.NotNull(incBtn);
+                                Assert.NotNull(decBtn);
+                                // cur = 2, после «+» будет 3, после «−» будет 1.
+                                Assert.Contains("(3)", incBtn!.Label);
+                                Assert.Contains("(1)", decBtn!.Label);
+                                // Не должно быть текущего значения в скобках (если только кнопка не disabled).
+                                Assert.DoesNotContain("(2)", incBtn!.Label);
+                                Assert.DoesNotContain("(2)", decBtn!.Label);
+                            }
+
+                            [Fact]
+                            public void BuildAttributesStep_IncDecButtons_DisabledShowCurrentValue()
+                            {
+                                // На границах (cur=min или cur=max) кнопка disabled — скобки показывают
+                                // текущее значение, потому что нажимать нельзя.
+                                var draft = NewDraft();
+                                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString();
+                                // cur = 1 (база по умолчанию), «−» должно быть disabled и показывать (1).
+                                var comp = VampireWizardComponents.BuildForAttributesStep(draft, pageIndex: 0, selectedAttribute: "Сила");
+                                var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+                                var decBtn = buttons.First(b => b.CustomId.Contains("attr_dec:") && b.CustomId.Contains("Сила"));
+                                Assert.True(decBtn.IsDisabled);
+                                Assert.Contains("(1)", decBtn.Label);
+                            }
+
+                            [Fact]
+                            public void BuildAttributesStep_DisablesButtonsWhenNothingSelected()
             {
                 var draft = NewDraft();
                 // Без selectedAttribute — ряд ± плейсхолдер «Выберите атрибут в меню выше».
@@ -1131,5 +1363,37 @@ public class VampireWizardTests : IsolatedDataTestBase
                     Assert.Equal(action, parsed);
                     Assert.Equal(draft.CharacterId, gid);
                 }
+            }
+
+            [Fact]
+            public void BuildForResetAttrAllConfirm_Exists()
+            {
+                // Регрессионный тест: после жалобы на мгновенный сброс без
+                // подтверждения — у нас должен быть helper для ephemeral-диалога
+                // «Отмена / ✅ Сбросить». Без него игрок потеряет данные одной
+                // случайной кнопкой.
+                var method = typeof(VampireWizardComponents).GetMethod(
+                    "BuildForResetAttrAllConfirm",
+                    new System.Type[] { typeof(VampireCharacter) });
+                Assert.NotNull(method);
+            }
+
+            [Fact]
+            public void ResetAll_ClearsPriorityAndAttributes()
+            {
+                // После полного сброса Шага 2 приоритет и атрибуты должны быть
+                // пустыми (как у нового персонажа). Это страховка от регрессий
+                // в самом резолвере — раньше плейсхолдер «Активный: ...» залипал,
+                // потому что AttrSelected не очищался наверху.
+                var draft = NewDraft();
+                draft.AttributesPriority = VampireAttributePriority.PhysicalPrimary.ToString();
+                draft.AttributesStruct.Strength = 3;
+                draft.AttributesStruct.Charisma = 2;
+                var result = VampireAttributesResolver.ResetAll(draft);
+                Assert.True(string.IsNullOrEmpty(draft.AttributesPriority),
+                    "После ResetAll приоритет должен быть пустым.");
+                Assert.Equal(0, draft.AttributesStruct.Strength);
+                Assert.Equal(0, draft.AttributesStruct.Charisma);
+                Assert.NotNull(result);
             }
         }

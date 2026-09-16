@@ -93,4 +93,18 @@ public static class SocketMessageComponentExtensions
         // RespondAsync возвращает void — см. перегрузку выше.
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
     }
+
+    /// <summary>
+    /// RespondAsync с Embed + MessageComponent (кнопки) — с автоудалением через <paramref name="delaySeconds"/>.
+    /// Используется для диалога отмены визарда, где игрок видит карточку с уже введёнными полями.
+    /// </summary>
+    public static async Task RespondEphemeralAsync(
+        this SocketMessageComponent component,
+        Embed embed,
+        MessageComponent components,
+        int delaySeconds = DefaultEphemeralDelaySeconds)
+    {
+        await component.RespondAsync(embed: embed, components: components, ephemeral: true);
+        WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+    }
 }

@@ -36,7 +36,12 @@ public static class VampireWizardDmHandler
         session.DmChannelId = dmChannel.Id;
 
         var text = VampireCreateResolver.BuildConceptStatusMessage(session.Draft);
-        var components = VampireWizardComponents.BuildForConceptStep(session.Draft);
+        // Прокидываем состояние текстового ввода в UI: если сейчас открыт
+        // ввод имени поля — соответствующая кнопка блокируется с подписью
+        // «(ввод ниже)». Защищает от двойного нажатия одной и той же кнопки.
+        string? pendingField;
+        lock (session.Gate) { pendingField = session.PendingField; }
+        var components = VampireWizardComponents.BuildForConceptStep(session.Draft, pendingField);
         await ReplaceAsync(dmChannel, session, text, components);
     }
 
@@ -195,7 +200,11 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
 
             var text = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForDisciplinesStep(session.Draft, session.DisciplineSelected);
+            // Прокидываем состояние текстового ввода (то же, что в ModifyDisciplinesStepAsync).
+            string? pendingRename;
+            lock (session.Gate) { pendingRename = session.PendingDisciplineRename; }
+            var components = VampireWizardComponents.BuildForDisciplinesStep(
+                session.Draft, session.DisciplineSelected, pendingRename);
             await ReplaceAsync(dmChannel, session, text, components);
         }
 
@@ -214,7 +223,21 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
 
             var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForBackgroundsStep(session.Draft, session.BackgroundSelected);
+            // Прокидываем состояние текстового ввода (то же, что в ModifyBackgroundsStepAsync).
+            string? pendingRename = null;
+            bool pendingAdd = false;
+            lock (session.Gate)
+            {
+                var op = session.PendingBackgroundOp;
+                if (op == "add") pendingAdd = true;
+                else if (!string.IsNullOrEmpty(op) && op.StartsWith("rename:", StringComparison.Ordinal))
+                    pendingRename = op.Substring("rename:".Length);
+            }
+            var components = VampireWizardComponents.BuildForBackgroundsStep(
+                session.Draft,
+                session.BackgroundSelected,
+                pendingAdd,
+                pendingRename);
             await ReplaceAsync(dmChannel, session, text, components);
         }
 
@@ -345,5 +368,230 @@ public static class VampireWizardDmHandler
             // 3) Шлём свежее сообщение и обновляем id под локом.
             var sent = await dmChannel.SendMessageAsync(text, components: components);
             lock (session.Gate) { session.DmMessageId = sent.Id; }
+        }
+
+        /// <summary>
+        /// Универсальный helper для локальных правок: обновить текст и кнопки
+        /// текущего DM-сообщения визарда на месте через <c>ModifyAsync</c>,
+        /// НЕ удаляя его. Используется для ± атрибутов, ± способностей,
+        /// выборов из SelectMenu, переключения страниц и т.п. — то есть когда
+        /// шаг визарда НЕ меняется.
+        /// </summary>
+        /// <remarks>
+        /// <para>Почему ModifyAsync вместо delete+send: при локальной правке
+        /// внутри одного шага DM не должен «прыгать» вверх — игрок теряет
+        /// контекст (например, открытое меню SelectMenu сбрасывается,
+        /// приходится снова скроллить к кнопкам). ModifyAsync обновляет
+        /// сообщение in-place, и Discord НЕ сбрасывает состояние компонентов.</para>
+        /// <para>Если сообщение недоступно (404/timeout) или его id не
+        /// сохранён — fallback на <see cref="ReplaceAsync"/>: шлём новое,
+        /// чтобы игрок не застрял на пустом экране.</para>
+        /// <para>Блокировка через <c>session.Gate</c> гарантирует, что два
+        /// обработчика не будут одновременно править одно DM-сообщение.</para>
+        /// </remarks>
+        private static async Task ModifyAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session,
+            string text,
+            MessageComponent components)
+        {
+            // 1) Берём id DM-сообщения под локом (короткая синхронная часть).
+            ulong? msgId;
+            lock (session.Gate) { msgId = session.DmMessageId; }
+
+            // 2) Если id нет — fallback на полный ререндер.
+            if (!msgId.HasValue)
+            {
+                await ReplaceAsync(dmChannel, session, text, components);
+                return;
+            }
+
+            // 3) Пытаемся обновить существующее сообщение.
+            try
+            {
+                var msg = await dmChannel.GetMessageAsync(msgId.Value);
+                if (msg is IUserMessage um)
+                {
+                    await um.ModifyAsync(m =>
+                    {
+                        m.Content = text;
+                        m.Components = components;
+                    });
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                // Сообщение недоступно (404, timeout, нет прав) — fallback.
+                BotLogger.Warn(
+                    LogCategory.Discord,
+                    $"[WizardModify] ModifyAsync failed for msg={msgId}: {ex.GetType().Name}: {ex.Message}. " +
+                    $"Fallback to ReplaceAsync.");
+            }
+
+            // 4) Fallback: пересоздаём сообщение (delete + send).
+            await ReplaceAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 1 «Концепция» на месте (ModifyAsync).
+        /// Используется при Clear*/Reset*/Skip* и при ApplyConceptField
+        /// (текстовый ввод). При вызове из обработчика НЕ происходит
+        /// delete+send — DM остаётся на месте.
+        /// </summary>
+        public static async Task ModifyConceptStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireCreateResolver.BuildConceptStatusMessage(session.Draft);
+            // Прокидываем состояние текстового ввода в UI (как в RenderConceptStepAsync).
+            string? pendingField;
+            lock (session.Gate) { pendingField = session.PendingField; }
+            var components = VampireWizardComponents.BuildForConceptStep(session.Draft, pendingField);
+            await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 2 «Характеристики 7/5/3» на месте.
+        /// </summary>
+        public static async Task ModifyAttributesStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
+                        // ВАЖНО: передаём session.AttrPageIndex и session.AttrSelected, иначе
+                        // после ModifyAsync «прыгнет» в первую группу и сбросит выбор атрибута
+                        // (раньше из-за этого при нажатии ± исчезали кнопки −/+, потому что
+                        // BuildForAttributesStep по умолчанию считал, что атрибут не выбран).
+                        var components = VampireWizardComponents.BuildForAttributesStep(
+                            session.Draft, session.AttrPageIndex, session.AttrSelected);
+                        await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 3 «Способности 13/9/5» на месте.
+        /// </summary>
+        public static async Task ModifyAbilitiesStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
+                        // ВАЖНО: передаём session.AbilityGroupIndex и session.AbilitySelected,
+                        // иначе после ModifyAsync «прыгнет» в первую группу и сбросит выбор
+                        // способности.
+                        var components = VampireWizardComponents.BuildForAbilitiesStep(
+                            session.Draft, session.AbilityGroupIndex, session.AbilitySelected);
+                        await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 4.1 «Дисциплины» на месте.
+        /// </summary>
+        public static async Task ModifyDisciplinesStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(session.Draft);
+            // Прокидываем состояние текстового ввода в UI: если уже открыт
+            // ввод нового имени дисциплины Каитифа — кнопка «✎ Переименовать»
+            // блокируется с подписью «Введите новое имя «...»». Защита от
+            // двойного нажатия.
+            string? pendingRename;
+            lock (session.Gate) { pendingRename = session.PendingDisciplineRename; }
+            var components = VampireWizardComponents.BuildForDisciplinesStep(
+                session.Draft, session.DisciplineSelected, pendingRename);
+            await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 4.2 «Факты биографии» на месте.
+        /// </summary>
+        public static async Task ModifyBackgroundsStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireAdvantagesResolver.BuildBackgroundsStatusMessage(session.Draft);
+            // Прокидываем состояние текстового ввода в UI: если уже открыт
+            // ввод имени или переименования — кнопки «Добавить» / «✎ Переименовать»
+            // блокируются с подписью «ввод выше». Защищает от двойного нажатия.
+            string? pendingRename = null;
+            bool pendingAdd = false;
+            lock (session.Gate)
+            {
+                var op = session.PendingBackgroundOp;
+                if (op == "add") pendingAdd = true;
+                else if (!string.IsNullOrEmpty(op) && op.StartsWith("rename:", StringComparison.Ordinal))
+                    pendingRename = op.Substring("rename:".Length);
+            }
+            var components = VampireWizardComponents.BuildForBackgroundsStep(
+                session.Draft,
+                session.BackgroundSelected,
+                pendingAdd,
+                pendingRename);
+            await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 4.3 «Добродетели» на месте.
+        /// </summary>
+        public static async Task ModifyVirtuesStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var text = VampireAdvantagesResolver.BuildVirtuesStatusMessage(session.Draft);
+                        var components = VampireWizardComponents.BuildForVirtuesStep(session.Draft, session.VirtueSelected);
+            await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 5 «Свободные пункты» на месте.
+        /// </summary>
+        public static async Task ModifyFinishingStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var statusText = VampireFinishingResolver.BuildStatusMessage(session.Draft);
+
+            // Подсказка про специализации — появляется, если Шаг 5 «свободен»
+            // для них (пул = 0 или заморожен). Без подсказки пользователь
+            // не замечает SelectMenu, появившийся в нижнем ряду.
+            var specHint = string.Empty;
+            if (VampireFinishingResolver.SpecializationsAllowed(session.Draft))
+            {
+                var eligibleCount = CountEligibleSpecializations(session.Draft);
+                if (eligibleCount > 0)
+                {
+                    specHint = "\n\n📚 **Доступен ввод специализаций** — внизу появилось SelectMenu «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
+                }
+            }
+
+            var text = statusText + specHint;
+            var components = VampireWizardComponents.BuildForFinishingStep(
+                session.Draft,
+                session.FreebieCascadeStep,
+                session.FinishingTarget,
+                session.FinishingSubgroup);
+            await ModifyAsync(dmChannel, session, text, components);
         }
 }

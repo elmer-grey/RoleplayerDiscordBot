@@ -40,6 +40,8 @@ public enum VampireWizardStep
 /// </summary>
 public enum VampireWizardAdvantagesSubStep
 {
+    /// <summary>Не в под-шаге (после завершения Шага 4 или до входа в него).</summary>
+    None = 0,
     /// <summary>4.1 — Дисциплины.</summary>
     Disciplines = 1,
     /// <summary>4.2 — Факты биографии.</summary>

@@ -217,15 +217,21 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.UnknownField,
                 $"«{oldName}» не найдено среди дисциплин.");
 
+        // Новое имя: нормализуем регистр, если это имя из каталога дисциплин
+        // («анимализм» → «Анимализм»). Для свободных имён Каитифа просто
+        // Capitalize, чтобы в листе не висело «воздействие» с маленькой буквы.
+        var normalizedNew = VampireParameterCatalog.NormalizeDiscipline(trimmedNew)
+            ?? CapitalizeFirst(trimmedNew);
+
         // Не даём переименовать в имя, которое уже занято другой дисциплиной.
-        if (draft.Disciplines.ContainsKey(trimmedNew) && trimmedNew != oldName)
+        if (draft.Disciplines.ContainsKey(normalizedNew) && normalizedNew != oldName)
             return Decision.Fail(Failure.BackgroundAlreadyExists,
-                $"Дисциплина «{trimmedNew}» уже есть.");
+                $"Дисциплина «{normalizedNew}» уже есть.");
 
         // Пустой слот: создаём запись с 0 и сразу переименовываем.
         if (!draft.Disciplines.TryGetValue(oldName, out var value))
         {
-            draft.Disciplines[trimmedNew] = 0;
+            draft.Disciplines[normalizedNew] = 0;
             // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
             if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
                 VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
@@ -234,12 +240,12 @@ public static class VampireAdvantagesResolver
                     draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
                 draft.CaitiffHiddenCatalogSlots.Add(oldName);
             }
-            return Decision.Ok($"Слот «{oldName}» назван «{trimmedNew}» (значение 0).");
+            return Decision.Ok($"Слот «{oldName}» назван «{normalizedNew}» (значение 0).");
         }
 
         // Слот с ненулевым значением: переименовываем, сохраняя значение.
         draft.Disciplines.Remove(oldName);
-        draft.Disciplines[trimmedNew] = value;
+        draft.Disciplines[normalizedNew] = value;
         // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
         if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
             VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
@@ -248,7 +254,18 @@ public static class VampireAdvantagesResolver
                 draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
             draft.CaitiffHiddenCatalogSlots.Add(oldName);
         }
-        return Decision.Ok($"«{oldName}» → «{trimmedNew}» (сохранено значение {value}).");
+        return Decision.Ok($"«{oldName}» → «{normalizedNew}» (сохранено значение {value}).");
+    }
+
+    /// <summary>
+    /// Сделать первую букву заглавной, остальное оставить как есть.
+    /// Для кириллицы ToUpper()/ToLower() работают корректно, регистр сохраняется
+    /// для остальных символов строки («мощь» → «Мощь», «ОБАЯНИЕ» → «ОБАЯНИЕ»).
+    /// </summary>
+    private static string CapitalizeFirst(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return s;
+        return char.ToUpper(s[0], System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) + s.Substring(1);
     }
 
     // ═══ Факты биографии ══════════════════════════════════════════════
@@ -290,17 +307,20 @@ public static class VampireAdvantagesResolver
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя факта не указано.");
-        var trimmed = name.Trim();
+        // Канонизируем регистр: «союзники» / «Союзники» → «Союзники».
+        // Свободные имена (Каитиф) — Capitalize первой буквы.
+        var normalized = VampireParameterCatalog.NormalizeBackground(name)
+            ?? CapitalizeFirst(name.Trim());
         if (draft.Backgrounds == null) draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (draft.Backgrounds.ContainsKey(trimmed))
+        if (draft.Backgrounds.ContainsKey(normalized))
             return Decision.Fail(Failure.BackgroundAlreadyExists,
-                $"Факт «{trimmed}» уже есть.");
+                $"Факт «{normalized}» уже есть.");
         if (TotalBackgroundSpent(draft) + 1 > VampireAdvantagesCatalog.BackgroundPool)
             return Decision.Fail(Failure.PoolExhausted,
                 $"Пул фактов ({VampireAdvantagesCatalog.BackgroundPool}) уже исчерпан.");
 
-        draft.Backgrounds[trimmed] = 1;
-        return Decision.Ok($"Факт «{trimmed}» добавлен (ранг 1).");
+        draft.Backgrounds[normalized] = 1;
+        return Decision.Ok($"Факт «{normalized}» добавлен (ранг 1).");
     }
 
     /// <summary>Удалить факт.</summary>
@@ -324,12 +344,17 @@ public static class VampireAdvantagesResolver
         if (draft.Backgrounds == null || !draft.Backgrounds.TryGetValue(oldName.Trim(), out var rank))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{oldName}» не найден.");
         var newTrim = newName.Trim();
-        if (draft.Backgrounds.ContainsKey(newTrim) && newTrim != oldName.Trim())
+        // Если пользователь ввёл стандартный фон с другим регистром
+        // («союзники» / «Союзники»), подставляем каноническое написание из каталога.
+        // Свободные имена (произвольные факты Каитифа) — Capitalize первой буквы.
+        var normalizedNew = VampireParameterCatalog.NormalizeBackground(newTrim)
+            ?? CapitalizeFirst(newTrim);
+        if (draft.Backgrounds.ContainsKey(normalizedNew) && normalizedNew != oldName.Trim())
             return Decision.Fail(Failure.BackgroundAlreadyExists,
-                $"Факт «{newTrim}» уже есть.");
+                $"Факт «{normalizedNew}» уже есть.");
         draft.Backgrounds.Remove(oldName.Trim());
-        draft.Backgrounds[newTrim] = rank;
-        return Decision.Ok($"«{oldName}» → «{newTrim}».");
+        draft.Backgrounds[normalizedNew] = rank;
+        return Decision.Ok($"«{oldName}» → «{normalizedNew}».");
     }
 
     /// <summary>Поднять ранг факта на 1.</summary>

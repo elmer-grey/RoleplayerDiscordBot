@@ -72,26 +72,32 @@ public static class VampireCreateResolver
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.ClanRequired,
                         "Укажите клан (см. /vampire_create — там подсказка со списком).");
-                if (!VampireParameterCatalog.IsValidClan(value))
+                // Принимаем любой регистр («вентру» = «Вентру») и подставляем в лист
+                // каноническое написание, чтобы в Discord-сообщениях и сохранении
+                // было «Вентру», а не «вентру». Если клана нет в каталоге — ошибка.
+                var normalizedClan = VampireParameterCatalog.NormalizeClan(value);
+                if (normalizedClan == null)
                     return Fail(draft, VampireCreateConceptFailure.ClanInvalid,
                         $"«{value}» — не валидный клан. Допустимые: {string.Join(", ", VampireParameterCatalog.Clans)}.");
-                draft.Clan = value;
+                draft.Clan = normalizedClan;
                 // Клановый изъян сохраняем в Weakness сразу — чтобы не вводить отдельно.
-                draft.Weakness = VampireParameterCatalog.GetClanFlawShort(value);
+                draft.Weakness = VampireParameterCatalog.GetClanFlawShort(normalizedClan);
                 break;
 
             case "nature":
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.NatureRequired,
                         "Натура не может быть пустой.");
-                draft.Nature = value;
+                // Архетипы-Натура: регистр не важен, в лист подставляем канон.
+                draft.Nature = VampireParameterCatalog.NormalizeArchetype(value) ?? value.Trim();
                 break;
 
             case "demeanor":
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.DemeanorRequired,
                         "Маска не может быть пустой.");
-                draft.Demeanor = value;
+                // Маска: тоже архетип, нормализуем аналогично.
+                draft.Demeanor = VampireParameterCatalog.NormalizeArchetype(value) ?? value.Trim();
                 break;
 
             case "bio":
@@ -167,18 +173,16 @@ public static class VampireCreateResolver
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("**Шаг 1 — Концепция персонажа**");
         sb.AppendLine();
-        sb.AppendLine("Заполните 4 обязательных поля (амплуа, клан, натура, маска). Описание — опционально.");
+        sb.AppendLine("Заполните 4 обязательных поля (амплуа, клан, маска, натура). Описание — опционально.");
         sb.AppendLine();
 
         AppendFieldStatus(sb, "Амплуа (concept)", draft.Concept);
         AppendFieldStatus(sb, "Клан (clan)",     draft.Clan);
-        AppendFieldStatus(sb, "Натура (nature)",  draft.Nature);
         AppendFieldStatus(sb, "Маска (demeanor)", draft.Demeanor);
+        AppendFieldStatus(sb, "Натура (nature)",  draft.Nature);
+        AppendFieldStatus(sb, "Сир (sire)",      draft.Sire, optional: true);
+        sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой выше; 3–15)_");
         AppendFieldStatus(sb, "Описание (bio)",   draft.Bio, optional: true);
-
-                // Sire и Generation — опциональные, но Generation всегда показывается.
-                AppendFieldStatus(sb, "Сир (sire)",      draft.Sire, optional: true);
-                sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой выше; 3–15)_");
 
                 if (!string.IsNullOrEmpty(draft.Clan))
         {

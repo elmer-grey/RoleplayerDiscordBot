@@ -183,7 +183,25 @@ namespace RPBot.VtM
 
         /// <summary>Является ли имя валидным кланом.</summary>
         public static bool IsValidClan(string clanName)
-            => !string.IsNullOrEmpty(clanName) && Clans.Contains(clanName);
+            => !string.IsNullOrEmpty(clanName) && NormalizeClan(clanName) != null;
+
+        /// <summary>
+        /// Нормализовать имя клана: вернуть каноническое написание из каталога,
+        /// если ввод совпадает без учёта регистра. Иначе — null.
+        /// Используется при вводе клана пользователем: «вентру» / «Вентру» / «вЕНТРУ»
+        /// все дают «Вентру», чтобы в листе подставлялся канонический регистр.
+        /// </summary>
+        public static string? NormalizeClan(string? clanName)
+        {
+            if (string.IsNullOrWhiteSpace(clanName)) return null;
+            var trimmed = clanName.Trim();
+            foreach (var c in Clans)
+            {
+                if (string.Equals(c, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return c;
+            }
+            return null;
+        }
 
         // ─── Архетипы (V20 стр. 92) ────────────────────────────────────────
 
@@ -212,7 +230,23 @@ namespace RPBot.VtM
 
         /// <summary>Является ли имя валидным архетипом.</summary>
         public static bool IsValidArchetype(string name)
-            => !string.IsNullOrEmpty(name) && Archetypes.Contains(name);
+            => !string.IsNullOrEmpty(name) && NormalizeArchetype(name) != null;
+
+        /// <summary>
+        /// Нормализовать имя архетипа к каноническому написанию из каталога
+        /// (без учёта регистра). null если не нашли.
+        /// </summary>
+        public static string? NormalizeArchetype(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            var trimmed = name.Trim();
+            foreach (var a in Archetypes)
+            {
+                if (string.Equals(a, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return a;
+            }
+            return null;
+        }
 
         /// <summary>
         /// Короткое описание условия восстановления Воли для архетипа.
@@ -291,6 +325,41 @@ namespace RPBot.VtM
                 if (string.Equals(b, name, System.StringComparison.OrdinalIgnoreCase))
                     return true;
             return false;
+        }
+
+        /// <summary>
+        /// Нормализовать имя стандартного фона к каноническому написанию
+        /// (без учёта регистра). null если имя не из каталога — вызывающий
+        /// решит сам (для свободных имён Каитифа — Capitalize).
+        /// </summary>
+        public static string? NormalizeBackground(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            var trimmed = name.Trim();
+            foreach (var b in Backgrounds)
+            {
+                if (string.Equals(b, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return b;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Нормализовать имя дисциплины к каноническому написанию из
+        /// <see cref="VampireParameterCatalog.AllDisciplines"/> (без учёта регистра).
+        /// Если имя не из каталога — вернуть null, чтобы вызывающий решил сам
+        /// (например, для Каитифа — оставить как есть, но с Capitalize).
+        /// </summary>
+        public static string? NormalizeDiscipline(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            var trimmed = name.Trim();
+            foreach (var d in AllDisciplines)
+            {
+                if (string.Equals(d, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return d;
+            }
+            return null;
         }
 
         /// <summary>
