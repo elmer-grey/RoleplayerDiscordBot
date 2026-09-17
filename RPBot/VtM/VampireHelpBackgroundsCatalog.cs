@@ -7,6 +7,34 @@ namespace RPBot.VtM;
 /// </summary>
 public static class VampireHelpBackgroundsCatalog
 {
+    /// <summary>
+    /// Найти запись фона по русскому имени (например, «Союзники» в «Allies (Союзники)»).
+    /// Регистронезависимо. null если не нашли.
+    /// </summary>
+    public static VampireHelpItem? FindByRussianName(string? russianName)
+    {
+        if (string.IsNullOrWhiteSpace(russianName)) return null;
+        var needle = russianName.Trim();
+        foreach (var item in BuildSection().Items)
+        {
+            var name = item.Name ?? "";
+            // Извлекаем русскую часть из скобок. Если скобок нет — сравниваем по всему Name.
+            var open = name.IndexOf('(');
+            var close = name.LastIndexOf(')');
+            if (open >= 0 && close > open)
+            {
+                var ru = name.Substring(open + 1, close - open - 1).Trim();
+                if (string.Equals(ru, needle, System.StringComparison.OrdinalIgnoreCase))
+                    return item;
+            }
+            else if (string.Equals(name, needle, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return item;
+            }
+        }
+        return null;
+    }
+
     public static VampireHelpSection BuildSection() => new VampireHelpSection(
         key: "backgrounds",
         title: "Фоны",

@@ -13,6 +13,31 @@ namespace RPBot.VtM;
 /// </remarks>
 public static class VampireHelpDisciplinesCatalog
 {
+    /// <summary>
+    /// Найти запись дисциплины по ключу (slug имени из <see cref="VampireHelpItem.Key"/>).
+    /// Регистронезависимо. null если не нашли.
+    /// </summary>
+    public static VampireHelpItem? FindByKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var trimmed = key.Trim();
+        return BuildSection().Items
+            .FirstOrDefault(i => string.Equals(i.Key, trimmed, System.StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Найти запись дисциплины по русскому имени (<see cref="VampireHelpItem.Name"/>).
+    /// Используется при матчинге с <c>VampireCharacter.Disciplines</c> (где ключи — русские).
+    /// Регистронезависимо.
+    /// </summary>
+    public static VampireHelpItem? FindByName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var trimmed = name.Trim();
+        return BuildSection().Items
+            .FirstOrDefault(i => string.Equals(i.Name, trimmed, System.StringComparison.OrdinalIgnoreCase));
+    }
+
     public static VampireHelpSection BuildSection() => new VampireHelpSection(
         key: "disciplines",
         title: "Дисциплины",

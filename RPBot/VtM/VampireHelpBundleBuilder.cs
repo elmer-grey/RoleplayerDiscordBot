@@ -58,27 +58,27 @@ public static class VampireHelpBundleBuilder
 
                 var attrLines = BuildAttributeLines(c);
                 if (attrLines.Count > 0)
-                    result["attributes"] = "Атрибуты персонажа:\n" + string.Join("\n", attrLines);
+                    result["attributes"] = TrimString("Атрибуты персонажа:\n" + string.Join("\n", attrLines));
 
                 var abilityLines = BuildAbilityLines(c);
                 if (abilityLines.Count > 0)
-                    result["abilities"] = "Способности персонажа:\n" + string.Join("\n", abilityLines);
+                    result["abilities"] = TrimString("Способности персонажа:\n" + string.Join("\n", abilityLines));
 
         var disciplineLines = BuildDisciplineLines(c);
         if (disciplineLines.Count > 0)
-            result["disciplines"] = "Дисциплины персонажа:\n" + string.Join("\n", disciplineLines);
+            result["disciplines"] = TrimString("Дисциплины персонажа:\n" + string.Join("\n", disciplineLines));
 
         var virtueLines = BuildVirtueLines(c);
         if (virtueLines.Count > 0)
-            result["virtues"] = "Добродетели:\n" + string.Join("\n", virtueLines);
+            result["virtues"] = TrimString("Добродетели:\n" + string.Join("\n", virtueLines));
 
         var bgLines = BuildBackgroundLines(c);
         if (bgLines.Count > 0)
-            result["backgrounds"] = "Фоны / факты:\n" + string.Join("\n", bgLines);
+            result["backgrounds"] = TrimString("Фоны / факты:\n" + string.Join("\n", bgLines));
 
         var mfLines = BuildMeritsFlawsLines(c);
         if (mfLines.Count > 0)
-            result["merits_flaws"] = "Merits / Flaws:\n" + string.Join("\n", mfLines);
+            result["merits_flaws"] = TrimString("Merits / Flaws:\n" + string.Join("\n", mfLines));
 
         if (!string.IsNullOrWhiteSpace(c.Clan))
         {
@@ -196,11 +196,33 @@ public static class VampireHelpBundleBuilder
                 sources.TryGetValue(kv.Key, out var cur);
                 sources[kv.Key] = cur + kv.Value;
             }
-        foreach (var kv in sources.Where(x => x.Value > 0)
+
+        // Клановые дисциплины (по русскому имени) — для пометки незадействованных.
+        var clanDisciplines = VampireParameterCatalog.GetClanDisciplines(c.Clan ?? "");
+
+        foreach (var kv in sources
+                                  .Where(x => x.Value > 0)
                                   .OrderByDescending(x => x.Value)
                                   .ThenBy(x => x.Key))
         {
             lines.Add($"• **{kv.Key}** — {kv.Value}");
+            // Под ней расписываем уровни, которые игрок вложил (1..Value).
+            var entry = VampireHelpDisciplinesCatalog.FindByName(kv.Key);
+            if (entry?.Levels != null)
+            {
+                for (int lvl = 1; lvl <= Math.Min(kv.Value, entry.Levels.Count); lvl++)
+                {
+                    if (entry.Levels.TryGetValue(lvl, out var desc) && !string.IsNullOrEmpty(desc))
+                        lines.Add($"    └ Ур. {lvl}: {desc}");
+                }
+            }
+        }
+
+        // Незадействованные клановые — краткая пометка (одной строкой на каждую).
+        foreach (var clanDisc in clanDisciplines)
+        {
+            if (sources.TryGetValue(clanDisc, out var v) && v > 0) continue;
+            lines.Add($"• {clanDisc} — клановое, не взято");
         }
         return lines;
     }
@@ -241,6 +263,10 @@ public static class VampireHelpBundleBuilder
                                   .ThenBy(x => x.Key))
         {
             lines.Add($"• {kv.Key} — {kv.Value}");
+            // Краткое описание из каталога под каждой выбранной записью.
+            var entry = VampireHelpBackgroundsCatalog.FindByRussianName(kv.Key);
+            if (entry != null && !string.IsNullOrEmpty(entry.Description))
+                lines.Add($"    └ {entry.Description}");
         }
         return lines;
     }
@@ -273,10 +299,12 @@ public static class VampireHelpBundleBuilder
             };
         }
 
-    private static string Trim(StringBuilder sb)
+    private static string TrimString(string s)
     {
-        var s = sb.ToString();
+        if (s == null) return "";
         if (s.Length <= MaxDiscordFieldLength) return s;
         return s.Substring(0, MaxDiscordFieldLength - 1) + "…";
     }
+
+    private static string Trim(StringBuilder sb) => TrimString(sb.ToString());
 }
