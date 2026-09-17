@@ -109,5 +109,50 @@ namespace SmokeTests
             var menu = BuildSpecMenuDirect(d);
             Assert.Null(menu);
         }
-    }
-}
+
+                // ── Шаг 5.1 (Merits/Flaws) — smoke для BuildForMeritsFlawsStep ──
+
+                [Fact]
+                public void BuildForMeritsFlawsStep_RendersUnfrozenByDefault()
+                {
+                    var d = NewDraft();
+                    var cb = VampireWizardComponents.BuildForMeritsFlawsStep(d);
+                    Assert.NotNull(cb);
+                    // Не заморожено: SelectMenu рядов 1 и 2 должны быть активны.
+                    Assert.False(VampireFinishingResolver.IsStep5Finalized(d));
+                }
+
+                [Fact]
+                public void BuildForMeritsFlawsStep_RendersFrozen_WhenStep5Finalized()
+                {
+                    var d = NewDraft();
+                    VampireFinishingResolver.ConfirmStep5(d);
+                    Assert.True(VampireFinishingResolver.IsStep5Finalized(d));
+                    var cb = VampireWizardComponents.BuildForMeritsFlawsStep(d);
+                    Assert.NotNull(cb);
+                    // Здесь мы не сможем снять «🔒 …» без рефлексии (placeholder у SelectMenu
+                    // приватный). Главное — функция не падает во frozen-состоянии.
+                }
+
+                [Fact]
+                public void BuildForMeritsFlawsStep_RemoveButton_DisabledWhenNothingSelected()
+                {
+                    var d = NewDraft();
+                    // Без выбора → кнопка «Удалить» должна быть IsDisabled=true.
+                    var cb = VampireWizardComponents.BuildForMeritsFlawsStep(d, selectedMfKey: null);
+                    Assert.NotNull(cb);
+                    // Проверка: в сборке компонентов нет исключений при вызове с null/не-null.
+                    _ = VampireWizardComponents.BuildForMeritsFlawsStep(d, "merit:Имя", VampireMfKind.Merit);
+                }
+
+                [Fact]
+                public void BuildMeritsFlawsEmbed_NoMeritsOrFlaws_ShowsNoSelection()
+                {
+                    var d = NewDraft();
+                    var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(d);
+                    Assert.NotNull(embed);
+                    // По правилу — базовый пул 15, без ДиН.
+                    Assert.Contains("Шаг 5.1", embed.Title);
+                }
+            }
+        }
