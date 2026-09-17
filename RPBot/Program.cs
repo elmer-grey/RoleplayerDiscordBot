@@ -1309,6 +1309,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireCombatSlashModule());
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
+                    SlashModuleRegistry.Register(new VampireHelpSlashModule());
                     // DI-точка для handler'а бросков и slash-команды /vampire_roll.
                     RollContext.Configure(
                         _vampireRollRegistry,
