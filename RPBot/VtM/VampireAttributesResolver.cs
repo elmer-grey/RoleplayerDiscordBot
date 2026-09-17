@@ -27,17 +27,24 @@ public enum VampireAttributesFailure
 /// <summary>
 /// Решение резолвера Шага 2: статус, ошибка, обновлённый черновик, готовность шага.
 /// </summary>
+/// <remarks>
+/// Поле <see cref="RemovedSpecialization"/> заполняется, когда декремент параметра
+/// опустил его итог ниже 4 — вместе с этим автоматически удаляется связанная
+/// специализация из черновика (правило V20 стр. 101). UI-обработчики используют
+/// это поле, чтобы сообщить игроку «Специализация параметра X была удалена».
+/// </remarks>
 public sealed record VampireAttributesDecision(
     VampireAttributesFailure Failure,
     string Message,
     VampireCharacter Draft,
-    bool StepComplete)
+    bool StepComplete,
+    string? RemovedSpecialization = null)
 {
     public bool IsSuccess => Failure == VampireAttributesFailure.None;
 
     /// <summary>Создать копию с другим Message (для обновления статуса без потери Draft/StepComplete).</summary>
     public VampireAttributesDecision WithMessage(string message)
-        => new VampireAttributesDecision(Failure, message, Draft, StepComplete);
+        => new VampireAttributesDecision(Failure, message, Draft, StepComplete, RemovedSpecialization);
 }
 
 /// <summary>
@@ -385,8 +392,33 @@ public static class VampireAttributesResolver
                     $"Превышен бюджет группы {g}. Доступно: {budget - spent} (нужно {delta}).");
 
             SetAttributeValue(draft.AttributesStruct, attributeName, newValue);
-            return CompleteCheck(draft);
-        }
+
+                        // Согласно правилу V20 стр. 101, специализация требуется при итоге 4+.
+                        // Если декремент опустил параметр ниже 4 — связанная специализация
+                        // становится невалидной и должна быть удалена из draft. Без этого
+                        // UI Шага 5 продолжает предлагать ввести специализацию, а лист
+                        // показывает призрак невозможной спец-ции.
+                        //
+                        // ВАЖНО: специализации для атрибутов и способностей лежат в одном
+                        // словаре draft.Specializations по имени параметра. Когда имя
+                        // совпадает с уже существующей специализацией — удаляем тихо.
+                        // UI-обработчик сигнализирует игроку через RemovedSpecialization.
+                        string? removed = null;
+                        if (delta < 0
+                            && newValue < 4
+                            && draft.Specializations != null
+                            && draft.Specializations.TryGetValue(attributeName, out var existingSpec)
+                            && !string.IsNullOrEmpty(existingSpec))
+                        {
+                            draft.Specializations.Remove(attributeName);
+                            removed = attributeName;
+                        }
+
+                        var result = CompleteCheck(draft);
+                        return removed == null
+                            ? result
+                            : new VampireAttributesDecision(result.Failure, result.Message, result.Draft, result.StepComplete, removed);
+                    }
 
     private static List<string> AllAttributesFlat()
     {

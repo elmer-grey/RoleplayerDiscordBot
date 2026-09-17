@@ -644,4 +644,84 @@ public class VampireAttributesTests
             Assert.True(attrRes.IsSuccess, attrRes.Message);
             Assert.Equal("поднятие тяжестей", VampireAbilitiesResolver.GetSpecialization(draft, "Сила"));
         }
-    }
+
+                // ── Автоудаление специализации при декременте ниже 4 (V20 стр. 101) ──
+
+                [Fact]
+                public void DecrementBelowFour_RemovesAttributeSpecialization()
+                {
+                    var draft = BuildAttrAt4PlusDraft();
+                    // Специализация задана.
+                    VampireAttributesResolver.SetAttributeSpecialization(draft, "Сила", "поднятие тяжестей");
+                    Assert.True(draft.Specializations.ContainsKey("Сила"));
+
+                    // Декремент 4 → 3 (ниже порога).
+                    var dec = VampireAttributesResolver.Decrement(draft, "Сила");
+
+                    Assert.True(dec.IsSuccess, dec.Message);
+                    Assert.False(draft.Specializations.ContainsKey("Сила"),
+                        "Специализация должна удалиться автоматически при падении значения ниже 4.");
+                    Assert.Equal("Сила", dec.RemovedSpecialization);
+                }
+
+                [Fact]
+                public void DecrementFourToThree_RemovesAbilitiesSpecialization()
+                {
+                    // Способности ниже 4: freebie могут поднять с 3 до 4, и тогда снова
+                    // появится специализация. Но сам декремент вниз обязан её убирать.
+                    var draft = NewDraft();
+                    // Шаг 3 в Талантах max=3, но Шаг 5 + freebie доводит до 5.
+                    // Имитируем пост-Шаг-5: прямая запись struct + пометка пула,
+                    // как сделано в SetSpecialization_GetSpecialization_RoundTrip.
+                    draft.AbilitiesPriority = VampireAbilityPriority.TalentsPrimary.ToString();
+                    draft.AbilitiesStruct.Атлетика = 4;
+                    VampireFinishingResolver.MarkFreebiesExhausted(draft);
+                    var specRes = VampireAbilitiesResolver.SetSpecialization(draft, "Атлетика", "бег");
+                    Assert.True(specRes.IsSuccess, specRes.Message);
+                    Assert.True(draft.Specializations.ContainsKey("Атлетика"));
+
+                    // Декремент 4 → 3.
+                    var dec = VampireAbilitiesResolver.Decrement(
+                        draft, VampireAbilityGroup.Talents, "Атлетика");
+
+                    Assert.True(dec.IsSuccess, dec.Message);
+                    Assert.False(draft.Specializations.ContainsKey("Атлетика"),
+                        "Специализация способности должна удалиться при падении ниже 4.");
+                }
+
+                [Fact]
+                public void DecrementAboveFour_KeepsSpecialization()
+                {
+                    // 5 → 4 порога не пересекает, специализация остаётся.
+                    var draft = BuildAttrAt4PlusDraft();
+                    VampireAttributesResolver.SetAttributeSpecialization(draft, "Сила", "поднятие тяжестей");
+                    Assert.Equal(4, draft.GetAttributeValue("Сила"));
+                    var r = VampireAttributesResolver.Increment(draft, "Сила");
+                    Assert.True(r.IsSuccess, r.Message);
+                    Assert.Equal(5, draft.GetAttributeValue("Сила"));
+                    // Декремент 5 → 4.
+                    var dec = VampireAttributesResolver.Decrement(draft, "Сила");
+                    Assert.True(dec.IsSuccess, dec.Message);
+                    Assert.True(draft.Specializations.ContainsKey("Сила"),
+                        "Специализация должна остаться при значении ровно 4.");
+                    Assert.Null(dec.RemovedSpecialization);
+                }
+
+                [Fact]
+                public void IncrementBelowFour_DoesNotTouchSpecialization()
+                {
+                    // Инкремент не должен затрагивать специализации.
+                    var draft = NewDraft();
+                    VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.PhysicalPrimary);
+                    // 3 инкремента → Сила = 4. Имитируем уже заданную специализацию.
+                    VampireAttributesResolver.Increment(draft, "Сила");
+                    VampireAttributesResolver.Increment(draft, "Сила");
+                    VampireAttributesResolver.Increment(draft, "Сила");
+                    Assert.Equal(4, draft.GetAttributeValue("Сила"));
+                    draft.Specializations["Сила"] = "уже задана";
+                    var inc = VampireAttributesResolver.Increment(draft, "Сила");
+                    Assert.True(inc.IsSuccess);
+                    Assert.Equal(5, draft.GetAttributeValue("Сила"));
+                    Assert.Equal("уже задана", draft.Specializations["Сила"]);
+                }
+            }

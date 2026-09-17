@@ -459,22 +459,47 @@ public sealed class VampireCommands
                                                         }
                                                         var group = VampireAbilitiesCatalog.FindGroup(session.AbilitySelected)!.Value;
 
-                                                        VampireAbilitiesResolver.VampireAbilitiesDecision dec;
-                                                        lock (session.Gate)
-                                                        {
-                                                            session.AbilityGroupIndex = (int)group;
-                                                            dec = action == VampireWizardAction.AbilityInc
-                                                                ? VampireAbilitiesResolver.Increment(session.Draft, group, session.AbilitySelected)
-                                                                : VampireAbilitiesResolver.Decrement(session.Draft, group, session.AbilitySelected);
-                                                        }
-                                                        if (!dec.IsSuccess)
-                                                        {
-                                                            await component.FollowupEphemeralAsync("❌ " + dec.Message);
-                                                            return;
-                                                        }
-                                                        await ModifyCurrentWizardStepAsync(component, session);
-                                                        return;
-                                                    }
+                                                        bool hadSpec;
+                                                                                                                VampireAbilitiesResolver.VampireAbilitiesDecision dec;
+                                                                                                                lock (session.Gate)
+                                                                                                                {
+                                                                                                                    session.AbilityGroupIndex = (int)group;
+                                                                                                                    hadSpec = session.Draft != null
+                                                                                                                        && session.Draft.Specializations != null
+                                                                                                                        && session.Draft.Specializations.ContainsKey(session.AbilitySelected);
+                                                                                                                    dec = action == VampireWizardAction.AbilityInc
+                                                                                                                        ? VampireAbilitiesResolver.Increment(session.Draft, group, session.AbilitySelected)
+                                                                                                                        : VampireAbilitiesResolver.Decrement(session.Draft, group, session.AbilitySelected);
+                                                                                                                }
+                                                                                                                if (!dec.IsSuccess)
+                                                                                                                {
+                                                                                                                    await component.FollowupEphemeralAsync("❌ " + dec.Message);
+                                                                                                                    return;
+                                                                                                                }
+
+                                                                                                                // Если декремент опустил способность ниже 4, и при этом
+                                                                                                                // у неё была выбрана специализация — она удалена из draft
+                                                                                                                // (правило V20 стр. 101). Сообщаем отдельным эфемером.
+                                                                                                                bool specRemoved = false;
+                                                                                                                lock (session.Gate)
+                                                                                                                {
+                                                                                                                    if (hadSpec
+                                                                                                                        && session.Draft != null
+                                                                                                                        && session.Draft.Specializations != null
+                                                                                                                        && !session.Draft.Specializations.ContainsKey(session.AbilitySelected))
+                                                                                                                    {
+                                                                                                                        specRemoved = true;
+                                                                                                                    }
+                                                                                                                }
+                                                                                                                await ModifyCurrentWizardStepAsync(component, session);
+                                                                                                                if (specRemoved)
+                                                                                                                {
+                                                                                                                    await component.FollowupEphemeralAsync(
+                                                                                                                        $"⚠ Специализация параметра «{session.AbilitySelected}» была удалена (значение упало ниже 4).",
+                                                                                                                        delaySeconds: 5);
+                                                                                                                }
+                                                                                                                return;
+                                                                                                            }
 
                                                 // ── Шаг 4 «Преимущества»: кнопки (часть — обрабатывается через selectmenu) ──
 
@@ -1762,6 +1787,17 @@ public sealed class VampireCommands
                                         return;
                                     }
                                     await ModifyCurrentWizardStepAsync(component, session);
+                                    // Если декремент опустил атрибут ниже 4, и у этого
+                                    // атрибута была выбрана специализация, она была
+                                    // удалена из draft. Сообщаем игроку отдельным
+                                    // ephemeral, чтобы он видел причину (правило
+                                    // V20 стр. 101).
+                                    if (dec.RemovedSpecialization != null)
+                                    {
+                                        await component.FollowupEphemeralAsync(
+                                            $"⚠ Специализация параметра «{dec.RemovedSpecialization}» была удалена (значение упало ниже 4).",
+                                            delaySeconds: 5);
+                                    }
                                     return;
                                 }
                             case VampireWizardAction.AttrSelect:

@@ -362,8 +362,22 @@ public static class VampireAbilitiesResolver
                 $"Превышен бюджет группы {g}. Доступно: {budget - spent} (нужно {delta}).");
 
         SetAbilityValue(draft.AbilitiesStruct, abilityName, newValue);
-        return CompleteCheck(draft);
-    }
+
+                    // По правилу V20 стр. 101 специализация нужна при итоге 4+.
+                    // Декремент ниже 4 → удалить связанную специализацию (если была),
+                    // иначе UI Шага 5/лист продолжат показывать «фантомную»
+                    // специализацию, требующую выбора, при недостижимом значении.
+                    if (delta < 0
+                        && newValue < 4
+                        && draft.Specializations != null
+                        && draft.Specializations.TryGetValue(abilityName, out var existingSpec)
+                        && !string.IsNullOrEmpty(existingSpec))
+                    {
+                        draft.Specializations.Remove(abilityName);
+                    }
+
+                    return CompleteCheck(draft);
+                }
 
     private static bool TryParsePriority(string s, out VampireAbilityPriority priority)
     {
