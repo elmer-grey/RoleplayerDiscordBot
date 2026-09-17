@@ -459,6 +459,14 @@ public static class VampireWizardDmHandler
             VampireWizardSession session,
             string text,
             MessageComponent components)
+            => await ReplaceAsync(dmChannel, session, text, components, embed: null);
+
+        private static async Task ReplaceAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session,
+            string text,
+            MessageComponent components,
+            Embed? embed)
         {
             // 1) Берём id старого сообщения под локом (короткая синхронная часть).
             ulong? oldId;
@@ -480,7 +488,7 @@ public static class VampireWizardDmHandler
             }
 
             // 3) Шлём свежее сообщение и обновляем id под локом.
-            var sent = await dmChannel.SendMessageAsync(text, components: components);
+            var sent = await dmChannel.SendMessageAsync(text, embed: embed, components: components);
             lock (session.Gate) { session.DmMessageId = sent.Id; }
         }
 
@@ -508,6 +516,14 @@ public static class VampireWizardDmHandler
             VampireWizardSession session,
             string text,
             MessageComponent components)
+            => await ModifyAsync(dmChannel, session, text, components, embed: null);
+
+        private static async Task ModifyAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session,
+            string text,
+            MessageComponent components,
+            Embed? embed)
         {
             // 1) Берём id DM-сообщения под локом (короткая синхронная часть).
             ulong? msgId;
@@ -516,7 +532,7 @@ public static class VampireWizardDmHandler
             // 2) Если id нет — fallback на полный ререндер.
             if (!msgId.HasValue)
             {
-                await ReplaceAsync(dmChannel, session, text, components);
+                await ReplaceAsync(dmChannel, session, text, components, embed);
                 return;
             }
 
@@ -530,6 +546,7 @@ public static class VampireWizardDmHandler
                     {
                         m.Content = text;
                         m.Components = components;
+                        if (embed != null) m.Embed = embed;
                     });
                     return;
                 }
@@ -558,7 +575,7 @@ public static class VampireWizardDmHandler
             // старое сообщение остаётся, новое логируется как ошибка.
             try
             {
-                var newMsg = await dmChannel.SendMessageAsync(text, components: components);
+                var newMsg = await dmChannel.SendMessageAsync(text, embed: embed, components: components);
                 // Успех: удаляем старое и обновляем DmMessageId.
                 try
                 {
@@ -740,5 +757,45 @@ public static class VampireWizardDmHandler
                 session.FinishingTarget,
                 session.FinishingSubgroup);
             await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Шаг 5.1 — Достоинства и Недостатки (Merits/Flaws).
+        /// Идёт ПЕРЕД Шагом 5.2 и формирует эффективный пул свободных пунктов.
+        /// </summary>
+        public static async Task RenderMeritsFlawsStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            session.Step = VampireWizardStep.MeritsFlaws;
+            session.DmChannelId = dmChannel.Id;
+
+            var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
+            var components = VampireWizardComponents.BuildForMeritsFlawsStep(
+                session.Draft,
+                session.MfSelectedForRemoval);
+
+            await ReplaceAsync(dmChannel, session, "", components, embed);
+        }
+
+        /// <summary>
+        /// Локальная правка Шага 5.1 на месте (без delete+send).
+        /// </summary>
+        public static async Task ModifyMeritsFlawsStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
+            var components = VampireWizardComponents.BuildForMeritsFlawsStep(
+                session.Draft,
+                session.MfSelectedForRemoval);
+
+            await ModifyAsync(dmChannel, session, "", components, embed);
         }
 }

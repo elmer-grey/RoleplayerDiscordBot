@@ -901,15 +901,15 @@ public sealed class VampireCommands
                                                         lock (session.Gate)
                                                         {
                                                             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.None;
-                                                            session.Step = VampireWizardStep.FinishingTouches;
+                                                            session.Step = VampireWizardStep.MeritsFlaws;
                                                         }
                                                         try
                                                         {
                                                             // Кеш DM-канала + ModifyAsync вместо Render (delete+send).
                                                             var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
+                                                            await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
                                                             await component.FollowupEphemeralAsync(
-                                                                "✅ Шаг 4 сохранён. Открыт Шаг 5 «Последние штрихи».",
+                                                                "✅ Шаг 4 сохранён. Открыт Шаг 5.1 «Достоинства и Недостатки».",
                                                                 delaySeconds: 5);
                                                         }
                                                         catch (Exception ex)
@@ -1971,6 +1971,10 @@ public sealed class VampireCommands
             {
                 await RerenderAdvantagesAsync(dm, session);
             }
+            else if (session.Step == VampireWizardStep.MeritsFlaws)
+            {
+                await VampireWizardDmHandler.RenderMeritsFlawsStepAsync(dm, session);
+            }
             else if (session.Step == VampireWizardStep.FinishingTouches)
             {
                 await VampireWizardDmHandler.RenderFinishingStepAsync(dm, session);
@@ -2013,6 +2017,10 @@ public sealed class VampireCommands
             else if (session.Step == VampireWizardStep.Advantages)
             {
                 await ModifyCurrentAdvantagesSubStepAsync(dm, session);
+            }
+            else if (session.Step == VampireWizardStep.MeritsFlaws)
+            {
+                await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
             }
             else if (session.Step == VampireWizardStep.FinishingTouches)
             {

@@ -6828,10 +6828,17 @@ private static bool TryHandleWizardJumpCommand(
             humanLabel = "Шаг 4.3 — Добродетели";
             break;
         case "5":
+        case "5.1":
+        case "merits_flaws":
+        case "meritsflaws":
+            targetStep = VampireWizardStep.MeritsFlaws;
+            humanLabel = "Шаг 5.1 — Достоинства и Недостатки";
+            break;
+        case "5.2":
         case "finishing":
         case "finish":
             targetStep = VampireWizardStep.FinishingTouches;
-            humanLabel = "Шаг 5 — Последние штрихи";
+            humanLabel = "Шаг 5.2 — Последние штрихи";
             break;
         default:
             return false;
@@ -6866,6 +6873,8 @@ private static bool TryHandleWizardJumpCommand(
             VampireWizardDmHandler.RenderAbilitiesStepAsync(dm, session).GetAwaiter().GetResult();
         else if (session.Step == VampireWizardStep.Advantages)
             VampireWizardDmHandler.RenderAdvantagesBySubStepAsync(dm, session).GetAwaiter().GetResult();
+        else if (session.Step == VampireWizardStep.MeritsFlaws)
+            VampireWizardDmHandler.RenderMeritsFlawsStepAsync(dm, session).GetAwaiter().GetResult();
         else if (session.Step == VampireWizardStep.FinishingTouches)
             VampireWizardDmHandler.RenderFinishingStepAsync(dm, session).GetAwaiter().GetResult();
     }
