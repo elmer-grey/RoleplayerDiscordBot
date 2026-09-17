@@ -61,6 +61,11 @@ public static class VampireAdvantagesResolver
     /// <summary>
     /// Публичный аналог <see cref="Slots"/> — для UI и внешних вызовов.
     /// </summary>
+    /// <remarks>
+    /// Возвращает ВСЕ слоты, доступные Каитифу: каталожные плюс уже переименованные.
+    /// Используется для статус-сообщения Шага 4.1 (где непереименованные слоты
+    /// видны как пустые заглушки).
+    /// </remarks>
     public static IReadOnlyList<string> EffectiveDisciplineSlots(VampireCharacter draft)
     {
         var catalog = VampireAdvantagesCatalog.GetDisciplineSlots(draft?.Clan);
@@ -86,6 +91,66 @@ public static class VampireAdvantagesResolver
             }
         }
         return combined;
+    }
+
+    /// <summary>
+    /// Является ли слот «непереименованным» слотом Каитифа
+    /// («Дисциплина N»). Только для UI-подсказок: на таких слотах
+    /// кнопки −/+ заблокированы, нужно сначала переименовать.
+    /// </summary>
+    public static bool IsDefaultCaitiffDisciplineSlot(VampireCharacter draft, string slotName)
+    {
+        if (draft == null || string.IsNullOrEmpty(slotName)) return false;
+        if (!VampireAdvantagesCatalog.IsCaitiff(draft.Clan)) return false;
+        var catalog = VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan);
+        return catalog != null && catalog.Contains(slotName);
+    }
+
+    /// <summary>
+    /// Слоты для SelectMenu Шага 4.1: только переименованные дисциплины Каитифа
+    /// (те, что реально можно редактировать). Непереименованные «Дисциплина N»
+    /// нельзя начислять до переименования, поэтому в SelectMenu их не показываем.
+    /// Для не-Каитифа совпадает с <see cref="EffectiveDisciplineSlots"/>.
+    /// </summary>
+    /// <remarks>
+    /// Раньше SelectMenu показывал и «Дисциплина 1/2/3», и можно было начислять
+    /// на них очки. По правилам V20 Каитиф должен назвать дисциплины — до
+    /// переименования у него нет клановых дисциплин. Теперь SelectMenu пуст,
+    /// пока ни одна не переименована, и наполняется по мере переименования.
+    /// </remarks>
+    public static IReadOnlyList<string> SelectableDisciplineSlots(VampireCharacter draft)
+    {
+        if (draft == null) return System.Array.Empty<string>();
+        if (!VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
+            return EffectiveDisciplineSlots(draft);
+
+        // Каитиф: только переименованные (= реальные ключи draft.Disciplines).
+        // Порядок стабильный: по возрастанию oldName из CaitiffDisciplineRenames,
+        // потом «лишние» ключи (если такие появятся в обход визарда).
+        var renames = draft.CaitiffDisciplineRenames;
+        var ordered = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (renames != null)
+        {
+            // Сортируем по oldName для стабильного порядка (Дисциплина 1 → 2 → 3).
+            foreach (var oldName in renames.Keys.OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var newName = renames[oldName];
+                if (draft.Disciplines != null && draft.Disciplines.ContainsKey(newName))
+                {
+                    if (seen.Add(newName)) ordered.Add(newName);
+                }
+            }
+        }
+        // Добиваем «лишними» ключами, если они есть (например, добавлены freebie'й).
+        if (draft.Disciplines != null)
+        {
+            foreach (var key in draft.Disciplines.Keys)
+            {
+                if (seen.Add(key)) ordered.Add(key);
+            }
+        }
+        return ordered;
     }
 
     /// <summary>Получить значение дисциплины (Step 4.1 + freebie; 0 если не задано).</summary>
@@ -228,10 +293,22 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.BackgroundAlreadyExists,
                 $"Дисциплина «{normalizedNew}» уже есть.");
 
-        // Пустой слот: создаём запись с 0 и сразу переименовываем.
+        // Пустой слот: создаём запись с 1 и сразу переименовываем.
+        // Это контракт UX-выбора для Каитифа: сначала называешь дисциплину —
+        // и у неё сразу появляется 1 очко (как в Backgrounds при добавлении факта).
+        // Так «Дисциплина 2/3» не пропадают из SelectMenu, и игрок может сразу
+        // продолжать распределение остатка пула.
+        //
+        // ВАЖНО: проверяем пул ДО списания очка. Иначе при исчерпанном пуле
+        // игрок переименовывал слот, очко списывалось, а защита (проверка
+        // RemainingDisciplinePool при −/+) его потом блокировала. Возникал
+        // «залипший» шаг 4.1 — выйти из переименования нельзя, откатить тоже.
         if (!draft.Disciplines.TryGetValue(oldName, out var value))
         {
-            draft.Disciplines[normalizedNew] = 0;
+            if (TotalDisciplineSpent(draft) + 1 > VampireAdvantagesCatalog.DisciplinePool)
+                return Decision.Fail(Failure.PoolExhausted,
+                    $"Пул дисциплин ({VampireAdvantagesCatalog.DisciplinePool}) уже исчерпан — нельзя создать новую запись.");
+            draft.Disciplines[normalizedNew] = 1;
             // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
             if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
                 VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
@@ -239,8 +316,13 @@ public static class VampireAdvantagesResolver
                 if (draft.CaitiffHiddenCatalogSlots == null)
                     draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
                 draft.CaitiffHiddenCatalogSlots.Add(oldName);
+                // Записываем маппинг oldName → newName, чтобы статус Шага 4.1
+                // мог показать «`Воздействие` ●○○○○» под строкой слота.
+                if (draft.CaitiffDisciplineRenames == null)
+                    draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
+                draft.CaitiffDisciplineRenames[oldName] = normalizedNew;
             }
-            return Decision.Ok($"Слот «{oldName}» назван «{normalizedNew}» (значение 0).");
+            return Decision.Ok($"Слот «{oldName}» назван «{normalizedNew}» (значение 1, можно начислять дальше).");
         }
 
         // Слот с ненулевым значением: переименовываем, сохраняя значение.
@@ -253,20 +335,20 @@ public static class VampireAdvantagesResolver
             if (draft.CaitiffHiddenCatalogSlots == null)
                 draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
             draft.CaitiffHiddenCatalogSlots.Add(oldName);
+            if (draft.CaitiffDisciplineRenames == null)
+                draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
+            draft.CaitiffDisciplineRenames[oldName] = normalizedNew;
         }
         return Decision.Ok($"«{oldName}» → «{normalizedNew}» (сохранено значение {value}).");
     }
 
     /// <summary>
-    /// Сделать первую букву заглавной, остальное оставить как есть.
-    /// Для кириллицы ToUpper()/ToLower() работают корректно, регистр сохраняется
-    /// для остальных символов строки («мощь» → «Мощь», «ОБАЯНИЕ» → «ОБАЯНИЕ»).
+    /// Сделать первую букву заглавной, остальные строчные.
+    /// Делегирует <see cref="VampireCreateResolver.NormalizeTitleCase"/> для
+    /// единообразия нормализации по всему модулю (Шаги 1, 4.1, 4.2).
     /// </summary>
     private static string CapitalizeFirst(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return s;
-        return char.ToUpper(s[0], System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) + s.Substring(1);
-    }
+        => VampireCreateResolver.NormalizeTitleCase(s);
 
     // ═══ Факты биографии ══════════════════════════════════════════════
 
@@ -479,11 +561,24 @@ public static class VampireAdvantagesResolver
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         draft.Disciplines = new Dictionary<string, int>(StringComparer.Ordinal);
         draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Каитиф: полный сброс — очищаем также скрытые слоты и маппинг
+        // переименований, чтобы можно было начать распределение заново.
+        if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
+        {
+            draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
+            draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
+        }
         ResetVirtues(draft);
         return Decision.Ok("Прогресс Шага 4 сброшен.");
     }
 
     /// <summary>Сбросить только дисциплины (Шаг 4.1). Клановые слоты Каитифа остаются, значения = 0.</summary>
+    /// <remarks>
+    /// Для Каитифа дополнительно очищаем <c>CaitiffHiddenCatalogSlots</c> и
+    /// <c>CaitiffDisciplineRenames</c>, чтобы после сброса все три каталожных
+    /// слота «Дисциплина 1/2/3» снова были доступны для переименования.
+    /// Раньше скрытые слоты оставались скрытыми — игрок не мог начать сначала.
+    /// </remarks>
     public static Decision ResetDisciplines(VampireCharacter draft)
     {
         if (draft == null) throw new ArgumentNullException(nameof(draft));
@@ -499,6 +594,13 @@ public static class VampireAdvantagesResolver
             {
                 draft.Disciplines[key] = 0;
             }
+        }
+        // Для Каитифа: возвращаем скрытые слоты и маппинг переименований.
+        // Это позволяет игроку начать распределение дисциплин заново.
+        if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
+        {
+            draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
+            draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
         }
         return Decision.Ok("Дисциплины сброшены (значения = 0).");
     }
@@ -547,25 +649,44 @@ public static class VampireAdvantagesResolver
 
         var slots = Slots(draft);
         sb.AppendLine($"Клан: **{draft.Clan}** {(VampireAdvantagesCatalog.IsCaitiff(draft.Clan) ? "(Каитиф — свободный ввод)" : "")}");
-        // Для Каитифа показываем реально существующие ключи в draft.Disciplines.
-        // Если ни один слот ещё не использован — рисуем три пустые заглушки.
-        // Переименованный слот (например, "Дисциплина 1" → "Анимализм") отображается
-        // только под новым именем — без дублирования старого.
+        // Для Каитифа показываем ВСЕ три каталожных слота в фиксированном порядке.
+        // Переименованный слот (например, "Дисциплина 1" → "Воздействие") отображается
+        // под НОВЫМ именем со своим значением; непереименованные — как пустые заглушки.
+        // Маппинг oldName → newName хранится в CaitiffDisciplineRenames (заполняется
+        // при RenameCaitiffDiscipline). Раньше при первом же переименовании
+        // «Дисциплина 2/3» исчезали из статуса, что вводило игрока в заблуждение.
         if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
         {
-            if (draft.Disciplines != null && draft.Disciplines.Count > 0)
+            var hidden = draft.CaitiffHiddenCatalogSlots;
+            var renames = draft.CaitiffDisciplineRenames;
+            foreach (var slotName in slots)
             {
-                foreach (var kv in draft.Disciplines)
+                // Строим обратный маппинг newName → oldName — для отображения
+                // переименованного слота под НОВЫМ именем в цикле по EffectiveDisciplineSlots.
+                // Без этого условие ниже не находило бы переименование, потому что
+                // hidden/renames хранят oldName ("Дисциплина 1"), а slotName здесь — уже
+                // новое имя ("Воздействие"). Это и был баг "● не закрашиваются для
+                // переименованных дисциплин Каитифа".
+                string? oldNameForThis = null;
+                if (renames != null)
                 {
-                    sb.Append("`").Append(PadRight(kv.Key, NameColumnWidth))
-                      .Append("` ").AppendLine(Dots(kv.Value, VampireAdvantagesCatalog.PerFieldCap));
+                    foreach (var kv in renames)
+                    {
+                        if (kv.Value == slotName) { oldNameForThis = kv.Key; break; }
+                    }
                 }
-            }
-            else
-            {
-                foreach (var s in slots)
+                bool isRenamed = hidden != null && oldNameForThis != null && hidden.Contains(oldNameForThis);
+                if (isRenamed)
                 {
-                    sb.Append("`").Append(PadRight(s, NameColumnWidth))
+                    int v = draft.Disciplines != null && draft.Disciplines.TryGetValue(slotName, out var val)
+                        ? val : 0;
+                    sb.Append("`").Append(PadRight(slotName, NameColumnWidth))
+                      .Append("` ").AppendLine(Dots(v, VampireAdvantagesCatalog.PerFieldCap));
+                }
+                else
+                {
+                    // Непереименованный каталожный слот — пустая заглушка.
+                    sb.Append("`").Append(PadRight(slotName, NameColumnWidth))
                       .Append("` ").AppendLine(Dots(0, VampireAdvantagesCatalog.PerFieldCap));
                 }
             }

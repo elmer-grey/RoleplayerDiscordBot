@@ -65,7 +65,8 @@ public static class VampireCreateResolver
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.ConceptRequired,
                         "Амплуа не может быть пустым.");
-                draft.Concept = value;
+                // TitleCase: «хиппи» → «Хиппи». Bio ниже не трогаем.
+                draft.Concept = NormalizeTitleCase(value);
                 break;
 
             case "clan":
@@ -89,7 +90,7 @@ public static class VampireCreateResolver
                     return Fail(draft, VampireCreateConceptFailure.NatureRequired,
                         "Натура не может быть пустой.");
                 // Архетипы-Натура: регистр не важен, в лист подставляем канон.
-                draft.Nature = VampireParameterCatalog.NormalizeArchetype(value) ?? value.Trim();
+                draft.Nature = VampireParameterCatalog.NormalizeArchetype(value) ?? NormalizeTitleCase(value);
                 break;
 
             case "demeanor":
@@ -97,18 +98,35 @@ public static class VampireCreateResolver
                     return Fail(draft, VampireCreateConceptFailure.DemeanorRequired,
                         "Маска не может быть пустой.");
                 // Маска: тоже архетип, нормализуем аналогично.
-                draft.Demeanor = VampireParameterCatalog.NormalizeArchetype(value) ?? value.Trim();
+                draft.Demeanor = VampireParameterCatalog.NormalizeArchetype(value) ?? NormalizeTitleCase(value);
                 break;
 
             case "bio":
                 // Bio можно пропустить (пустая строка = «без описания»).
+                // Намеренно НЕ нормализуем регистр — описание остаётся as-is.
                 draft.Bio = value;
                 break;
 
                         case "sire":
                             // Sire опционален. Пустое значение трактуется как «очистить».
-                            draft.Sire = value;
+                            draft.Sire = NormalizeTitleCase(value);
                             break;
+
+                                                case "chronicle":
+                                                    // Chronicle опциональна. Пустое значение трактуется как «очистить».
+                                                    // В prompt'е написано «напишите «нет» или «-»» — трактуем эти токены как пусто.
+                                                    if (string.IsNullOrEmpty(value)
+                                                        || value.Trim().Equals("нет", System.StringComparison.OrdinalIgnoreCase)
+                                                        || value.Trim().Equals("-", System.StringComparison.OrdinalIgnoreCase)
+                                                        || value.Trim().Equals("skip", System.StringComparison.OrdinalIgnoreCase))
+                                                    {
+                                                        draft.Chronicle = "";
+                                                    }
+                                                    else
+                                                    {
+                                                        draft.Chronicle = NormalizeTitleCase(value);
+                                                    }
+                                                    break;
 
                         case "generation":
                             if (!int.TryParse(value, out var gen))
@@ -145,7 +163,7 @@ public static class VampireCreateResolver
             case "demeanor": draft.Demeanor = ""; break;
             case "bio":     draft.Bio = ""; break;
                         case "sire":    draft.Sire = ""; break;
-                        case "generation": draft.Generation = 13; break; // возврат к дефолту
+                                                case "generation": draft.Generation = 13; break; // возврат к дефолту
                         default:
                             return Fail(draft, VampireCreateConceptFailure.UnknownField,
                                 $"Неизвестное поле «{field}».");
@@ -233,4 +251,24 @@ public static class VampireCreateResolver
             IsConceptComplete(draft) ? "Поля обновлены. Все обязательные заполнены." : "Поля обновлены.",
             draft,
             IsConceptComplete(draft));
+
+    /// <summary>
+    /// Нормализовать пользовательский ввод в TitleCase: первая буква заглавная,
+    /// остальные строчные. Применяется к коротким полям Шага 1 (Амплуа, Сир, Хроника),
+    /// чтобы «хиппи» автоматически становилось «Хиппи» без ошибки валидации.
+    /// К Bio НЕ применяется — описание персонажа остаётся as-is.
+    /// </summary>
+    /// <remarks>
+    /// <para>Если строка пустая — возвращается как есть. Нормализуется только
+    /// первая буква строки: «граф владимир ромашков» → «Граф владимир ромашков».
+    /// Остальные слова сохраняют свой регистр как ввёл пользователь — иначе
+    /// теряются намеренные капитализации («деревня Озерная», «граф владимир»).</para>
+    /// </remarks>
+    internal static string NormalizeTitleCase(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0) return trimmed;
+        return char.ToUpperInvariant(trimmed[0]) + trimmed.Substring(1).ToLowerInvariant();
+    }
 }

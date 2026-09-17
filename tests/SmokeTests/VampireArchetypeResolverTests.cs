@@ -41,11 +41,26 @@ public class VampireArchetypeResolverTests
     [Theory]
     [InlineData("")]
     [InlineData("Воин")]
-    [InlineData("автократ")]      // регистр важен
-    [InlineData("Автократ ")]     // пробел важен
     public void IsValidArchetype_RejectsOthers(string name)
     {
         Assert.False(VampireParameterCatalog.IsValidArchetype(name));
+    }
+
+    /// <summary>
+    /// Проверка отказоустойчивости: «автократ» (другой регистр) и «Автократ » (лишний пробел)
+    /// теперь СЧИТАЮТСЯ валидным архетипом, потому что валидация идёт через
+    /// <see cref="VampireParameterCatalog.NormalizeArchetype"/>. Это сознательное UX-решение:
+    /// пользователь не должен видеть ошибки из-за случайного регистра или пробела.
+    /// </summary>
+    [Theory]
+    [InlineData("автократ")]
+    [InlineData("Автократ ")]
+    [InlineData("АВТОКРАТ")]
+    [InlineData(" мудрец")]
+    public void IsValidArchetype_NormalizesCaseAndWhitespace(string name)
+    {
+        Assert.True(VampireParameterCatalog.IsValidArchetype(name));
+        Assert.NotNull(VampireParameterCatalog.NormalizeArchetype(name));
     }
 
     [Theory]

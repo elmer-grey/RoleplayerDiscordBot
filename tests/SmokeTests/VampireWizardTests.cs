@@ -53,7 +53,7 @@ public class VampireWizardTests : IsolatedDataTestBase
     [InlineData("Гангрел",          "Анимализм,Стойкость,Метаморфозы")]
     [InlineData("Джованни",         "Доминирование,Некромантия,Мощь")]
     [InlineData("Каитиф",           "")]
-    [InlineData("Ласомбра",         "Доминирование,Затемнение,Мощь")]
+    [InlineData("Ласомбра",         "Доминирование,Затмение,Мощь")]
     [InlineData("Малкавиан",        "Ясновидение,Помешательство,Сокрытие")]
     [InlineData("Носферату",        "Анимализм,Сокрытие,Мощь")]
     [InlineData("Последователь Сета", "Сокрытие,Величие,Серпентис")]
@@ -377,9 +377,10 @@ public class VampireWizardTests : IsolatedDataTestBase
             public void ApplySire_ValidName_SetsSire()
             {
                 var draft = NewDraft();
-                var dec = VampireCreateResolver.ApplyConceptField(draft, "sire", "Граф Владимир Ромашков");
+                var dec = VampireCreateResolver.ApplyConceptField(draft, "sire", "граф владимир ромашков");
                 Assert.Equal(VampireCreateConceptFailure.None, dec.Failure);
-                Assert.Equal("Граф Владимир Ромашков", dec.Draft.Sire);
+                // NormalizeTitleCase: первая буква заглавная, остальные строчные.
+                Assert.Equal("Граф владимир ромашков", dec.Draft.Sire);
             }
 
             [Fact]

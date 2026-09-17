@@ -1,0 +1,282 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace RPBot.VtM;
+
+/// <summary>
+/// Строит <c>HelpNotes</c> для <see cref="VampireCharacter"/>:
+/// словарь { sectionKey: текстПодсказки } по реальным значениям персонажа.
+/// </summary>
+/// <remarks>
+/// <para>Алгоритм:</para>
+/// <list type="number">
+/// <item>Для каждой секции каталога собираем только «интересные» пункты —
+/// те, что совпадают с выбранным значением (>= 1 для атрибутов/дисциплин/фонов).</item>
+/// <item>Пустые секции в bundle не попадают.</item>
+/// <item>Итоговый текст под ключом секции сохраняется в
+/// <see cref="VampireCharacter.HelpNotes"/> и рендерится через
+/// кнопку "ℹ️ Справка" под финальным листом.</item>
+/// </list>
+/// </remarks>
+public static class VampireHelpBundleBuilder
+{
+    /// <summary>Жёсткий лимит длины Discord-поля embed'а.</summary>
+    public const int MaxDiscordFieldLength = 1024;
+
+    /// <summary>
+    /// Собрать bundle по персонажу. Возвращает новый словарь
+    /// <c>{ sectionKey: text }</c>; пустой, если персонаж null.
+    /// </summary>
+    public static Dictionary<string, string> Build(VampireCharacter? c)
+    {
+        var result = new Dictionary<string, string>();
+        if (c == null) return result;
+
+        // 1. Архетип / Натура / Маска.
+                var archetype = !string.IsNullOrWhiteSpace(c.Archetype)
+                    ? VampireHelpArchetypeCatalog.FormatForArchetype(c.Archetype)
+                    : "";
+                if (!string.IsNullOrEmpty(archetype)
+                    || !string.IsNullOrWhiteSpace(c.Nature)
+                    || !string.IsNullOrWhiteSpace(c.Demeanor))
+                {
+                    var sb = new StringBuilder();
+                    if (!string.IsNullOrEmpty(archetype))
+                    {
+                        sb.AppendLine($"• Архетип: **{c.Archetype}**");
+                        var entry = VampireHelpArchetypeCatalog.FindByName(c.Archetype);
+                        if (entry != null && !string.IsNullOrEmpty(entry.Restore))
+                            sb.AppendLine($"    Воля восстанавливается за **{entry.Restore}**.");
+                    }
+                    if (!string.IsNullOrWhiteSpace(c.Nature))
+                        sb.AppendLine($"• Натура: **{c.Nature}** — как ведёт себя персонаж.");
+                    if (!string.IsNullOrWhiteSpace(c.Demeanor))
+                        sb.AppendLine($"• Маска: **{c.Demeanor}** — как выглядит со стороны.");
+                    result["archetype"] = Trim(sb);
+                }
+
+                var attrLines = BuildAttributeLines(c);
+                if (attrLines.Count > 0)
+                    result["attributes"] = "Атрибуты персонажа:\n" + string.Join("\n", attrLines);
+
+                var abilityLines = BuildAbilityLines(c);
+                if (abilityLines.Count > 0)
+                    result["abilities"] = "Способности персонажа:\n" + string.Join("\n", abilityLines);
+
+        var disciplineLines = BuildDisciplineLines(c);
+        if (disciplineLines.Count > 0)
+            result["disciplines"] = "Дисциплины персонажа:\n" + string.Join("\n", disciplineLines);
+
+        var virtueLines = BuildVirtueLines(c);
+        if (virtueLines.Count > 0)
+            result["virtues"] = "Добродетели:\n" + string.Join("\n", virtueLines);
+
+        var bgLines = BuildBackgroundLines(c);
+        if (bgLines.Count > 0)
+            result["backgrounds"] = "Фоны / факты:\n" + string.Join("\n", bgLines);
+
+        var mfLines = BuildMeritsFlawsLines(c);
+        if (mfLines.Count > 0)
+            result["merits_flaws"] = "Merits / Flaws:\n" + string.Join("\n", mfLines);
+
+        if (!string.IsNullOrWhiteSpace(c.Clan))
+        {
+            var clanItems = VampireHelpClansCatalog.BuildSection().Items;
+            var hint = clanItems.FirstOrDefault(i =>
+                string.Equals(i.Name, c.Clan, System.StringComparison.OrdinalIgnoreCase));
+            var desc = hint?.Description ?? "Клановые особенности — см. книгу V20.";
+            result["clans"] = $"Клан **{c.Clan}** — {desc}";
+        }
+
+        var wlLines = new List<string>();
+        if (c.Willpower > 0)
+            wlLines.Add($"• Воля: {c.Willpower} (текущая: {c.WillpowerPoints})");
+        if (c.Humanity > 0)
+            wlLines.Add($"• Человечность: {c.Humanity}/10");
+        if (wlLines.Count > 0)
+            result["willpower_health"] = "Состояние:\n" + string.Join("\n", wlLines);
+
+        return result;
+    }
+
+    private static List<string> BuildAttributeLines(VampireCharacter c)
+    {
+        var lines = new List<string>();
+        if (c.AttributesStruct != null)
+        {
+                foreach (var (key, ru, get) in _attributeSpec)
+            {
+                    var v = get(c.AttributesStruct);
+                    if (v > 0) lines.Add($"• **{ru}** — {v}");
+            }
+        }
+        return lines
+            .Distinct(System.StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(s => ExtractInt(s))
+            .ThenBy(s => s)
+            .ToList();
+    }
+
+        private static readonly (string Key, string Ru, Func<VampireAttributes, int> Get)[] _attributeSpec =
+    {
+            ("strength",     "Сила",         a => a.Strength),
+            ("dexterity",    "Ловкость",     a => a.Dexterity),
+            ("stamina",      "Выносливость", a => a.Stamina),
+            ("charisma",     "Обаяние",      a => a.Charisma),
+            ("manipulation", "Манипулирование", a => a.Manipulation),
+            ("appearance",   "Внешность",    a => a.Appearance),
+            ("perception",   "Восприятие",   a => a.Perception),
+            ("intelligence", "Интеллект",    a => a.Intelligence),
+            ("wits",         "Хитрость",     a => a.Wits),
+        };
+
+        private static readonly (string Key, string Ru, Func<VampireAbilities, int> Get)[] _abilitySpec =
+        {
+            ("alertness",         "Бдительность",          a => a.Бдительность),
+            ("athletics",         "Атлетика",              a => a.Атлетика),
+            ("brawl",             "Драка",                 a => a.Драка),
+            ("empathy",           "Эмпатия",               a => a.Эмпатия),
+            ("expression",        "Красноречие",           a => a.Красноречие),
+            ("intimidation",      "Запугивание",           a => a.Запугивание),
+            ("leadership",        "Лидерство",             a => a.Лидерство),
+            ("streetwise",        "УличноеЧутьё",          a => a.УличноеЧутьё),
+            ("subterfuge",        "ШестоеЧувство",         a => a.ШестоеЧувство),
+            ("animalken",         "ОбращениеСЖивотными",   a => a.ОбращениеСЖивотными),
+            ("crafts",            "Ремесло",               a => a.Ремесло),
+            ("drive",             "Вождение",              a => a.Вождение),
+            ("etiquette",         "Этикет",                a => a.Этикет),
+            ("firearms",          "Стрельба",              a => a.Стрельба),
+            ("larceny",           "Воровство",             a => a.Воровство),
+            ("martial_arts",      "Хитрость",              a => a.Хитрость),
+            ("meditation",        "Исполнение",            a => a.Исполнение),
+            ("melee",             "Фехтование",            a => a.Фехтование),
+            ("performance",       "Бдительность2?",        a => 0), // performance не заведен
+            ("stealth",           "Скрытность",            a => a.Скрытность),
+            ("survival",          "Выживание",             a => a.Выживание),
+            ("academics",         "ГуманитарныеНауки",     a => a.ГуманитарныеНауки),
+            ("computer",          "Информатика",           a => a.Информатика),
+            ("finance",           "Финансы",               a => a.Финансы),
+            ("investigation",     "Расследование",         a => a.Расследование),
+            ("law",               "Юриспруденция",         a => a.Юриспруденция),
+            ("medicine",          "Медицина",              a => a.Медицина),
+            ("occult",            "Оккультизм",            a => a.Оккультизм),
+            ("politics",          "Политика",              a => a.Политика),
+            ("science",           "ЕстественныеНауки",     a => a.ЕстественныеНауки),
+            ("technology",        "Электроника",           a => a.Электроника),
+        };
+
+        private static List<string> BuildAbilityLines(VampireCharacter c)
+        {
+            var lines = new List<string>();
+            if (c.AbilitiesStruct != null)
+            {
+                foreach (var (key, ru, get) in _abilitySpec)
+                {
+                    var v = get(c.AbilitiesStruct);
+                    if (v > 0) lines.Add($"• **{ru}** — {v}");
+                }
+            }
+            return lines
+                .Distinct(System.StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(s => ExtractInt(s))
+                .ThenBy(s => s)
+                .ToList();
+        }
+
+    private static List<string> BuildDisciplineLines(VampireCharacter c)
+    {
+        var lines = new List<string>();
+        var sources = new Dictionary<string, int>(System.StringComparer.OrdinalIgnoreCase);
+        if (c.Disciplines != null)
+            foreach (var kv in c.Disciplines) sources[kv.Key] = kv.Value;
+        if (c.FreebieDisciplines != null)
+            foreach (var kv in c.FreebieDisciplines)
+            {
+                sources.TryGetValue(kv.Key, out var cur);
+                sources[kv.Key] = cur + kv.Value;
+            }
+        foreach (var kv in sources.Where(x => x.Value > 0)
+                                  .OrderByDescending(x => x.Value)
+                                  .ThenBy(x => x.Key))
+        {
+            lines.Add($"• **{kv.Key}** — {kv.Value}");
+        }
+        return lines;
+    }
+
+    private static List<string> BuildVirtueLines(VampireCharacter c)
+    {
+        var lines = new List<string>();
+        if (c.Virtues != null)
+        {
+                var keys = new[] {
+                    VampireParameterCatalog.VirtueConscience,
+                    VampireParameterCatalog.VirtueSelfControl,
+                    VampireParameterCatalog.VirtueCourage,
+                };
+                foreach (var key in keys)
+                {
+                    if (c.Virtues.TryGetValue(key, out var v) && v > 0)
+                        lines.Add($"• {VirtueRu(key)} — {v}");
+                }
+            }
+            return lines;
+        }
+
+    private static List<string> BuildBackgroundLines(VampireCharacter c)
+    {
+        var lines = new List<string>();
+        var sources = new Dictionary<string, int>(System.StringComparer.OrdinalIgnoreCase);
+        if (c.Backgrounds != null)
+            foreach (var kv in c.Backgrounds) sources[kv.Key] = kv.Value;
+        if (c.FreebieBackgrounds != null)
+            foreach (var kv in c.FreebieBackgrounds)
+            {
+                sources.TryGetValue(kv.Key, out var cur);
+                sources[kv.Key] = cur + kv.Value;
+            }
+        foreach (var kv in sources.Where(x => x.Value > 0)
+                                  .OrderByDescending(x => x.Value)
+                                  .ThenBy(x => x.Key))
+        {
+            lines.Add($"• {kv.Key} — {kv.Value}");
+        }
+        return lines;
+    }
+
+    private static List<string> BuildMeritsFlawsLines(VampireCharacter c)
+    {
+        var lines = new List<string>();
+        foreach (var kv in c.Merits ?? new Dictionary<string, int>())
+            if (kv.Value > 0) lines.Add($"+ {kv.Key} ({kv.Value})");
+        foreach (var kv in c.Flaws ?? new Dictionary<string, int>())
+            if (kv.Value > 0) lines.Add($"− {kv.Key} ({kv.Value})");
+        return lines;
+    }
+
+    private static int ExtractInt(string s)
+    {
+        var i = s.LastIndexOf("— ", System.StringComparison.Ordinal);
+        return i >= 0 && int.TryParse(s.Substring(i + 2).Trim().Split(' ')[0], out var n) ? n : 0;
+    }
+
+    private static string VirtueRu(string key)
+    {
+            // В VampireCharacter.Virtues ключи — русские константы VampireParameterCatalog.
+            return key switch
+            {
+                VampireParameterCatalog.VirtueConscience => "Совесть",
+                VampireParameterCatalog.VirtueSelfControl => "Самообладание",
+                VampireParameterCatalog.VirtueCourage => "Смелость",
+                _ => key ?? "",
+            };
+        }
+
+    private static string Trim(StringBuilder sb)
+    {
+        var s = sb.ToString();
+        if (s.Length <= MaxDiscordFieldLength) return s;
+        return s.Substring(0, MaxDiscordFieldLength - 1) + "…";
+    }
+}
