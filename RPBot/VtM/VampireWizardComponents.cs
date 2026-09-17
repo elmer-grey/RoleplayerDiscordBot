@@ -41,6 +41,8 @@ public enum VampireWizardAction
     SetSire,
     /// <summary>Очистить поле «Сир».</summary>
     ClearSire,
+        /// <summary>Задать поле «Хроника» (Chronicle) — название сюжета. Опционально.</summary>
+        SetChronicle,
     /// <summary>Задать поле «Поколение» (Generation, 3-15).</summary>
     SetGeneration,
     /// <summary>Сбросить поколение к 13 (дефолт).</summary>
@@ -256,21 +258,28 @@ public static class VampireWizardComponents
         }
         bool FieldDisabled(string fieldName) => pendingField == fieldName;
 
-        // Ряд 0 (4 кнопки): Амплуа, Клан, Натура, Маска.
-        cb.WithButton(conceptDone ? FieldLabel("✓ Амплуа", "concept", "амплуа") : FieldLabel("Амплуа", "concept", "амплуа"),
-                BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId),
-                ButtonStyle.Secondary, disabled: FieldDisabled("concept"), row: 0)
-          .WithButton(clanDone ? FieldLabel("✓ Клан", "clan", "клан") : FieldLabel("Клан", "clan", "клан"),
-                BuildCustomId(VampireWizardAction.SetClan, draft.CharacterId),
-                ButtonStyle.Secondary, disabled: FieldDisabled("clan"), row: 0)
-          .WithButton(demeanorDone ? FieldLabel("✓ Маска", "demeanor", "маска") : FieldLabel("Маска", "demeanor", "маска"),
-                BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId),
-                ButtonStyle.Secondary, disabled: FieldDisabled("demeanor"), row: 0)
-          .WithButton(natureDone ? FieldLabel("✓ Натура", "nature", "натура") : FieldLabel("Натура", "nature", "натура"),
-                BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId),
-                ButtonStyle.Secondary, disabled: FieldDisabled("nature"), row: 0);
+        // Ряд 0 (5 кнопок max): Амплуа, Клан, Маска, Натура, Хроника.
+                // «Хроника» опциональна, но всегда показывается в визарде (на Шаге 1,
+                // где заполняется шапка листа). Не помечена обязательной, как clan/nature/demeanor,
+                // и не блокирует «Далее».
+                var chronicleDone = !string.IsNullOrWhiteSpace(draft.Chronicle);
+                cb.WithButton(conceptDone ? FieldLabel("✓ Амплуа", "concept", "амплуа") : FieldLabel("Амплуа", "concept", "амплуа"),
+                        BuildCustomId(VampireWizardAction.SetConcept, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("concept"), row: 0)
+                  .WithButton(clanDone ? FieldLabel("✓ Клан", "clan", "клан") : FieldLabel("Клан", "clan", "клан"),
+                        BuildCustomId(VampireWizardAction.SetClan, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("clan"), row: 0)
+                  .WithButton(demeanorDone ? FieldLabel("✓ Маска", "demeanor", "маска") : FieldLabel("Маска", "demeanor", "маска"),
+                        BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("demeanor"), row: 0)
+                  .WithButton(natureDone ? FieldLabel("✓ Натура", "nature", "натура") : FieldLabel("Натура", "nature", "натура"),
+                        BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("nature"), row: 0)
+                  .WithButton(chronicleDone ? FieldLabel("✓ Хроника", "chronicle", "хроника") : FieldLabel("Хроника", "chronicle", "хроника"),
+                        BuildCustomId(VampireWizardAction.SetChronicle, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("chronicle"), row: 0);
 
-        // Ряд 1 (1-2 кнопки): Сир (+ «Очистить сира», если задан).
+                // Ряд 1 (1-2 кнопки): Сир (+ «Очистить сира», если задан).
         // Логика как у текстовых полей: нажатие кнопки ВСЕГДА открывает ввод;
         // старое значение в draft'е лежит, пока игрок не введёт новое.
         // Очистка — отдельной кнопкой, чтобы случайно не стереть введённое.
@@ -1331,7 +1340,61 @@ public static class VampireWizardComponents
                                                                             }
                                                                         }
 
+                                                                        // Защита от BASE_TYPE_BAD_LENGTH: Discord не принимает SelectMenu с 0 опций.
+                                                                        // Если все опции отфильтровались (например, все поля уже на кэпе и нет
+                                                                        // freebie-бонуса для −), не добавляем меню — вместо него кнопка «⬅ Назад»
+                                                                        // и текст-предупреждение показываются в BuildForFinishingStep.
+                                                                        if (menu.Options.Count == 0)
+                                                                            return;
                                                                         cb.WithSelectMenu(menu, row: 0);
+                                                                    }
+
+                                                                    /// <summary>
+                                                                    /// Публичный счётчик опций, которые будут показаны в SelectMenu
+                                                                    /// Шага 5 для выбранной категории (target) и подгруппы (subgroup).
+                                                                    /// Нужен <c>ModifyFinishingStepAsync</c>, чтобы показать текст-предупреждение
+                                                                    /// ДО сборки компонентов: «⚠ Для дисциплин нужно 7 очков, у вас 5» — иначе
+                                                                    /// игрок видел пустой экран без SelectMenu и не понимал, что делать.
+                                                                    /// </summary>
+                                                                    public static int CountFinishingFieldOptions(
+                                                                        VampireCharacter draft,
+                                                                        VampireFinishingResolver.FreebieTarget target,
+                                                                        string? subgroup)
+                                                                    {
+                                                                        if (draft == null) return 0;
+                                                                        var remaining = VampireFinishingResolver.RemainingFreebies(draft);
+                                                                        var cost = VampireFinishingResolver.CostOf(target);
+
+                                                                        if (target == VampireFinishingResolver.FreebieTarget.Humanity
+                                                                            || target == VampireFinishingResolver.FreebieTarget.Willpower)
+                                                                        {
+                                                                            var cur = target == VampireFinishingResolver.FreebieTarget.Humanity
+                                                                                ? Math.Max(0, draft.HumanityBonus)
+                                                                                : Math.Max(0, draft.WillpowerBonus);
+                                                                            var (hardCap, _) = VampireFinishingResolver.GetCaps(target, draft);
+                                                                            int n = 0;
+                                                                            if (remaining >= cost && cur + 1 <= hardCap) n++;
+                                                                            if (cur > 0) n++;
+                                                                            return n;
+                                                                        }
+
+                                                                        var fields = ResolveFinishingFields(draft, target, subgroup);
+                                                                        var hardCapField = TargetHardCap(target);
+                                                                        int count = 0;
+                                                                        foreach (var field in fields)
+                                                                        {
+                                                                            var cur = ReadFinishingFieldValue(draft, target, field);
+                                                                            var curFreebie = VampireFinishingResolver.ReadFieldValue(draft, target, field);
+                                                                            if (remaining >= cost && cur + 1 <= hardCapField) count++;
+                                                                            if (curFreebie > 0) count++;
+                                                                        }
+                                                                        if (target == VampireFinishingResolver.FreebieTarget.Background
+                                                                            && (draft.Backgrounds == null
+                                                                                || draft.Backgrounds.Count < VampireAdvantagesCatalog.MaxBackgroundsPerCharacter))
+                                                                        {
+                                                                            count++; // "+ Новый факт"
+                                                                        }
+                                                                        return count;
                                                                     }
 
                                                                     private static void AppendHumanityWillpowerOptions(
@@ -1836,6 +1899,7 @@ public static class VampireWizardComponents
         VampireWizardAction.ClearDemeanor => "clear_demeanor",
         VampireWizardAction.SetSire      => "set_sire",
         VampireWizardAction.ClearSire    => "clear_sire",
+        VampireWizardAction.SetChronicle => "set_chronicle",
         VampireWizardAction.SetGeneration => "set_generation",
         VampireWizardAction.ResetGeneration => "reset_generation",
         VampireWizardAction.Next        => "next",
@@ -1926,7 +1990,8 @@ public static class VampireWizardComponents
             case "clear_demeanor": action = VampireWizardAction.ClearDemeanor; return true;
             case "set_sire":       action = VampireWizardAction.SetSire;      return true;
             case "clear_sire":     action = VampireWizardAction.ClearSire;    return true;
-            case "set_generation": action = VampireWizardAction.SetGeneration; return true;
+                        case "set_chronicle":  action = VampireWizardAction.SetChronicle; return true;
+                        case "set_generation": action = VampireWizardAction.SetGeneration; return true;
             case "reset_generation": action = VampireWizardAction.ResetGeneration; return true;
             case "next":           action = VampireWizardAction.Next;         return true;
             case "cancel":         action = VampireWizardAction.Cancel;       return true;

@@ -89,17 +89,20 @@ public static class VampireShowResolver
                     return new Decision(byUser, Failure.None, "");
                 }
 
-        // Есть имя → ищем.
-        VampireCharacter? byName;
-        try
-        {
-            byName = storage.FindByCharacterName(name!);
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Несколько совпадений — превращаем в понятную ошибку.
-            return new Decision(null, Failure.CharacterNotFound, ex.Message);
-        }
+        // Есть имя → ищем. /vampire_show ищет по части имени (substring), как и сказано
+                // в описании команды: «драку» найдёт «Дракула». Для точности сначала пробуем
+                // exact-match (case-insensitive), потом — substring с приоритетом по префиксу.
+                // При >1 кандидате — кидаем исключение, оно превратится в понятную ошибку.
+                VampireCharacter? byName;
+                try
+                {
+                    byName = storage.FindByCharacterNameSubstring(name!);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // Несколько совпадений — превращаем в понятную ошибку.
+                    return new Decision(null, Failure.CharacterNotFound, ex.Message);
+                }
 
         if (byName == null)
         {

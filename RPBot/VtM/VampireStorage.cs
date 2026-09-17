@@ -324,6 +324,77 @@ namespace RPBot.VtM
                     return list;
                 }
 
+                                /// <summary>
+                                /// Найти персонажа по части имени (substring, case-insensitive).
+                                /// Используется командой <c>/vampire_show</c> — описание параметра <c>name</c>
+                                /// обещает «часть имени», а <see cref="FindByCharacterName"/> требует
+                                /// точное совпадение и используется в bind/unbind, где точность критична.
+                                /// </summary>
+                                /// <returns>
+                                /// 0 персонажей — не нашли;
+                                /// 1 — нашли, возвращаем;
+                                /// &gt;1 — кидаем <see cref="InvalidOperationException"/> с диагностическим сообщением,
+                                /// содержащим список кандидатов (короткие имена). Это лучше, чем «silent first match»,
+                                /// который бы показал не того.
+                                /// Приоритет: сначала exact-match (case-insensitive), затем substring сортируется
+                                /// по совпадению в начале имени, потом по имени.
+                                /// </returns>
+                                public VampireCharacter? FindByCharacterNameSubstring(string characterName)
+                                {
+                                    if (string.IsNullOrWhiteSpace(characterName)) return null;
+                                    var needle = characterName.Trim();
+
+                                    // Сначала exact-match — чтобы «Дракула» находился именно по «Дракула»,
+                                    // даже если в хранилище ещё есть «Дракула Младший» / «Влад Дракула».
+                                    var exact = new List<VampireCharacter>();
+                                    foreach (var c in _characters.Values)
+                                    {
+                                        if (string.Equals(c.CharacterName, needle, StringComparison.OrdinalIgnoreCase))
+                                            exact.Add(c);
+                                    }
+                                    if (exact.Count == 1) return exact[0];
+                                    if (exact.Count > 1)
+                                        throw new InvalidOperationException(BuildAmbiguousMessage(needle, exact));
+
+                                    // Иначе substring — сортируем кандидатов:
+                                    // 1) те, что начинаются с needle (лучше),
+                                    // 2) потом те, что содержат needle в середине,
+                                    // внутри группы — по имени.
+                                    var partials = new List<VampireCharacter>();
+                                    foreach (var c in _characters.Values)
+                                    {
+                                        if (c.CharacterName != null
+                                            && c.CharacterName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            partials.Add(c);
+                                        }
+                                    }
+                                    if (partials.Count == 0) return null;
+                                    if (partials.Count == 1) return partials[0];
+                                    partials.Sort((a, b) =>
+                                    {
+                                        var aStart = a.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                                        var bStart = b.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                                        if (aStart != bStart) return aStart - bStart;
+                                        return string.Compare(a.CharacterName, b.CharacterName, StringComparison.OrdinalIgnoreCase);
+                                    });
+                                    // Если самый «лучший» кандидат начинается с needle, а все остальные — нет,
+                                    // отдаём его одного (без исключения). Иначе — неоднозначность.
+                                    if (partials[0].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
+                                        && !partials[1].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        return partials[0];
+                                    }
+                                    throw new InvalidOperationException(BuildAmbiguousMessage(needle, partials));
+                                }
+
+                                private static string BuildAmbiguousMessage(string needle, IReadOnlyList<VampireCharacter> candidates)
+                                {
+                                    var names = candidates.Select(c => c.CharacterName ?? "<без имени>").ToArray();
+                                    return $"По запросу «{needle}» найдено несколько персонажей: "
+                                        + string.Join(", ", names) + ". Уточните имя.";
+                                }
+
                 /// <summary>
                 /// Результат <see cref="BindAsync"/> и <see cref="UnbindAsync"/> —
                 /// дискриминированный исход, потому что при отказе нужна причина

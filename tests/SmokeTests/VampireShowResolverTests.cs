@@ -209,4 +209,101 @@ public class VampireShowResolverTests
         Assert.Equal(VampireShowResolver.Failure.CharacterNotFound, d.FailureCode);
         Assert.Contains("Виктор", d.Message);
     }
-}
+
+        // ─── Substring-поиск (по части имени) ──────────────────────────────
+
+        [Fact]
+        public void Resolve_Substring_PrefixMatch_ReturnsExactMatch_NotSubstring()
+        {
+            // «Дракула» должно находиться точно по «драку», а не по «аку».
+            var s = NewStorage();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Дракула",
+                PlayerName = "Дракула",
+                PlayerId = 42,
+            }).GetAwaiter().GetResult();
+
+            var d = VampireShowResolver.Resolve(s, VampireShowResolver.Mode.Dm, "драку", null);
+            Assert.Equal(VampireShowResolver.Failure.None, d.FailureCode);
+            Assert.Equal("Дракула", d.Character!.CharacterName);
+        }
+
+        [Fact]
+        public void Resolve_Substring_ContainsMatch_ReturnsCharacter()
+        {
+            var s = NewStorage();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Влад Дракула",
+                PlayerName = "Влад Дракула",
+                PlayerId = 42,
+            }).GetAwaiter().GetResult();
+
+            var d = VampireShowResolver.Resolve(s, VampireShowResolver.Mode.Dm, "драку", null);
+            Assert.Equal(VampireShowResolver.Failure.None, d.FailureCode);
+            Assert.Equal("Влад Дракула", d.Character!.CharacterName);
+        }
+
+        [Fact]
+        public void Resolve_Substring_PrefixBeatsContains_ReturnsUnique()
+        {
+            // «Дракула» (начинается с «драку») должен выигрывать у «Влад Дракула» (содержит).
+            var s = NewStorage();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Влад Дракула",
+                PlayerName = "Влад Дракула",
+                PlayerId = 42,
+            }).GetAwaiter().GetResult();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Дракула",
+                PlayerName = "Дракула",
+                PlayerId = 43,
+            }).GetAwaiter().GetResult();
+
+            var d = VampireShowResolver.Resolve(s, VampireShowResolver.Mode.Dm, "драку", null);
+            Assert.Equal(VampireShowResolver.Failure.None, d.FailureCode);
+            Assert.Equal("Дракула", d.Character!.CharacterName);
+        }
+
+        [Fact]
+        public void Resolve_Substring_AmbiguousContains_Fails_WithList()
+        {
+            // Два кандидата, оба содержат «драку» в середине — неоднозначность.
+            var s = NewStorage();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Влад Дракула",
+                PlayerName = "Влад Дракула",
+                PlayerId = 0,
+            }).GetAwaiter().GetResult();
+            s.UpsertAsync(new VampireCharacter
+            {
+                CharacterId = Guid.NewGuid(),
+                CharacterName = "Дочь Дракулы",
+                PlayerName = "Дочь Дракулы",
+                PlayerId = 0,
+            }).GetAwaiter().GetResult();
+
+            var d = VampireShowResolver.Resolve(s, VampireShowResolver.Mode.Dm, "драку", null);
+            Assert.Equal(VampireShowResolver.Failure.CharacterNotFound, d.FailureCode);
+            Assert.Contains("Влад Дракула", d.Message);
+            Assert.Contains("Дочь Дракулы", d.Message);
+        }
+
+        [Fact]
+        public void Resolve_Substring_NoMatch_Fails_CharacterNotFound()
+        {
+            var s = StorageWithOne(playerId: 42UL, name: "Виктор");
+            var d = VampireShowResolver.Resolve(s, VampireShowResolver.Mode.Dm, "Зак", null);
+            Assert.Equal(VampireShowResolver.Failure.CharacterNotFound, d.FailureCode);
+            Assert.Contains("Зак", d.Message);
+        }
+    }

@@ -27,8 +27,12 @@ namespace RPBot.SlashModules;
 /// </remarks>
 public sealed class VampireTopLevelSlashModule : ISlashCommandModule
 {
-    private static readonly GuildPermission? StPermission =
-        GuildPermission.ManageRoles | GuildPermission.Administrator;
+    // Доступ к /vampire_* не ограничен админскими правами Discord на уровне
+    // пре-регистрации команд: ботом могут пользоваться обычные игроки без
+    // Administrator/ManageRoles. Сами проверки прав (master role из ServerConfig)
+    // делаются рантайм в VampireCommandHelpers — так роль рассказчика задаётся
+    // через настройки сервера, а не через стандартные дискорд-права.
+    private static readonly GuildPermission? StPermission = null;
 
     private readonly VampireCommands _commands;
 
@@ -46,8 +50,9 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
         "vampire_unbind",
         "vampire_send",
         "vampire_show",
-        "vampire_diablerie",
-    };
+            "vampire_list",
+            "vampire_diablerie",
+        };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
     {
@@ -67,7 +72,8 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                     .WithName("name")
                     .WithDescription("Имя персонажа (или часть имени для поиска).")
                     .WithType(ApplicationCommandOptionType.String)
-                    .WithRequired(true))
+                                .WithAutocomplete(true)
+                                .WithRequired(true))
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("user")
                     .WithDescription("Игрок, к которому привязывается персонаж. По умолчанию — вы.")
@@ -83,7 +89,8 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                     .WithName("name")
                     .WithDescription("Имя персонажа (или часть имени для поиска).")
                     .WithType(ApplicationCommandOptionType.String)
-                    .WithRequired(true)),
+                                .WithAutocomplete(true)
+                                .WithRequired(true)),
 
             // /vampire_send <name> [user] — отправить лист с кнопками в ЛС игроку (ST only).
             new SlashCommandBuilder()
@@ -94,7 +101,8 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                     .WithName("name")
                     .WithDescription("Имя персонажа (или часть имени для поиска).")
                     .WithType(ApplicationCommandOptionType.String)
-                    .WithRequired(true))
+                                .WithAutocomplete(true)
+                                .WithRequired(true))
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("user")
                     .WithDescription("Кому отправить. По умолчанию — владельцу персонажа.")
@@ -107,9 +115,22 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                 .WithDescription("Показать лист персонажа в канале (без кнопок).")
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("name")
-                    .WithDescription("Имя персонажа (или часть имени для поиска).")
+                                .WithDescription("Имя или часть имени (поиск по подстроке). Полный список — /vampire_list.")
                     .WithType(ApplicationCommandOptionType.String)
-                    .WithRequired(true)),
+                                .WithAutocomplete(true)
+                                .WithRequired(true)),
+
+                        // /vampire_list [prefix] — список всех персонажей (или по префиксу).
+                        // Альтернатива autocomplete для /vampire_show name: работает мгновенно
+                        // и показывает полный список (autocomplete обрезается Discord'ом до 25).
+                        new SlashCommandBuilder()
+                            .WithName("vampire_list")
+                            .WithDescription("Список персонажей VtM на этом сервере. С префиксом — фильтр по началу имени.")
+                            .AddOption(new SlashCommandOptionBuilder()
+                                .WithName("prefix")
+                                .WithDescription("Начало имени (например, «драк» найдёт всех, чьи имена начинаются с «драк»).")
+                                .WithType(ApplicationCommandOptionType.String)
+                                .WithRequired(false)),
 
             // /vampire_diablerie @attacker @victim gen:N hum:M [success:true|false]
             // Справочный расчёт итогов диаблери (V20, стр. 310-311).
@@ -165,7 +186,10 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
             case "vampire_show":
                 await _commands.HandleShowPublicAsync(command);
                 return true;
-            case "vampire_diablerie":
+                        case "vampire_list":
+                            await _commands.HandleListAsync(command);
+                            return true;
+                        case "vampire_diablerie":
                 await _commands.HandleDiablerieAsync(command);
                 return true;
             default:

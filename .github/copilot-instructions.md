@@ -17,6 +17,7 @@
 ## Известные проблемы окружения
 - `github-mcp-server` в CLI получает `HTTP 403 forbidden: access denied` от `api.individual.githubcopilot.com/agents` — это серверная проблема аккаунта `elmer-grey`, не ошибка сеанса. На работу с git/кодом не влияет. Игнорировать.
 - `Program.Memory is not enabled: Copilot token is required` — кросс-сессионная память отключена. Перезапустить CLI с включённым токеном, либо полагаться на `AGENTS.md`/`copilot-instructions.md`.
+- Подмодуль `yt-cipher` — НЕ ИСПОЛЬЗУЕТСЯ. Не трогать, не коммитить, не апдейтить. Все данные бота лежат в `C:\Users\Elmer\AppData\Local\RPBot`.
 
 ## Соглашения по конфигурации
 - Единственный источник `ServerConfig` — `Program._serverConfigs` (instance) + `ServerConfigResolver` (Func<ulong, ServerConfig?>). Статический `Program.ServerConfigs` мёртв и **не должен** возвращаться. Все обращения через `Program.ServerConfigResolver?.Invoke(guildId) is { } cfg`.

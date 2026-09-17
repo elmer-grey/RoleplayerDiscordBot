@@ -305,6 +305,15 @@ public sealed class VampireCharacter
         public HashSet<string> CaitiffHiddenCatalogSlots { get; set; } = new(StringComparer.Ordinal);
 
         /// <summary>
+        /// Маппинг переименований каталожных слотов Каитифа: oldName → newName.
+        /// Нужен, чтобы в статусе Шага 4.1 под «Дисциплина 1» понимать её новое имя
+        /// и показывать «`Воздействие       ` ●○○○○» вместо «`Дисциплина 1` ○○○○○».
+        /// Без этого маппинга непонятно, какой именно слот был переименован и в что.
+        /// </summary>
+        [JsonPropertyName("caitiffDisciplineRenames")]
+        public Dictionary<string, string> CaitiffDisciplineRenames { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>
         /// Дисциплины, добавленные через freebie (Шаг 5).
         /// Хранится отдельно, чтобы <see cref="VampireAdvantagesResolver.IsDisciplinesComplete"/>
         /// считал только Шаг 4.1 пул (3/3), а не сумму с freebie.
@@ -496,4 +505,13 @@ public sealed class VampireCharacter
             if (WillpowerPoints > Willpower) WillpowerPoints = Willpower;
         }
 #pragma warning restore CS0618
-}
+
+                /// <summary>
+                /// Подсказки справки, привязанные к значениям персонажа.
+                /// Ключ — slug раздела (см. <see cref="VampireHelpCatalog"/>),
+                /// значение — текст подсказки для этого персонажа.
+                /// Заполняется <see cref="VampireHelpBundleBuilder"/> при финализации листа.
+                /// </summary>
+                [JsonPropertyName("helpNotes")]
+                public Dictionary<string, string> HelpNotes { get; set; } = new();
+        }

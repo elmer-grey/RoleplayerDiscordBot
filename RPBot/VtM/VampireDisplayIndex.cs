@@ -20,7 +20,9 @@ namespace RPBot.VtM
         DmSheetWithButtons,
         /// <summary>Лист в общем канале, без кнопок (для просмотра).</summary>
         PublicSheet,
-    }
+            /// <summary>Embed справки (HelpBundle) в DM игроку под листом.</summary>
+            DmHelpMessage,
+        }
 
     /// <summary>
     /// Запись об одном видимом сообщении листа.

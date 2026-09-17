@@ -90,7 +90,14 @@ public sealed class VampireCommands
     /// </summary>
     public Task HandleShowPublicAsync(SocketSlashCommand command) => _characters.HandleShowPublicAsync(command);
 
-    public Task HandleDiablerieAsync(SocketSlashCommand command) => _diablerie.HandleDiablerieAsync(command);
+        /// <summary>
+        /// <c>/vampire_list [prefix]</c>. Список всех персонажей на сервере (или фильтр по префиксу).
+        /// Альтернатива substring-поиску в <c>/vampire_show name</c>: мгновенно, детерминированно,
+        /// без таймаутов Discord autocomplete.
+        /// </summary>
+        public Task HandleListAsync(SocketSlashCommand command) => _characters.HandleListAsync(command);
+
+        public Task HandleDiablerieAsync(SocketSlashCommand command) => _diablerie.HandleDiablerieAsync(command);
 
     // ── Кнопки под листом (vtm_btn:*) ─────────────────────────────────
 
@@ -208,7 +215,13 @@ public sealed class VampireCommands
                             await component.FollowupEphemeralAsync("✓ Сир очищен.", delaySeconds: 2);
                             return;
 
-                        case VampireWizardAction.SetGeneration:
+                                                case VampireWizardAction.SetChronicle:
+                                                    await AskAndStoreAsync(component, session, "chronicle",
+                                                        "Введите название **хроники** — сюжета, в котором участвует персонаж. " +
+                                                        "Например: «Тени Петербурга», «Мирные переговоры». Можно пропустить, написав «нет» или «-».");
+                                                    return;
+
+                                                case VampireWizardAction.SetGeneration:
                             await AskAndStoreAsync(component, session, "generation",
                                 "Введите **поколение** персонажа (число от 3 до 15). По умолчанию 13 — к нему принадлежит большинство современных Сородичей.");
                             return;
@@ -1604,13 +1617,11 @@ public sealed class VampireCommands
                                         return;
                                     }
                                     // ВАЖНО: проверяем пул ДО открытия текстового ввода.
-                                    // Если очков не осталось, переименование пустого слота
-                                    // потратит очко (создаст запись со значением 1) и залипнет —
-                                    // игрок увидит «Введите новое имя», введёт, получит ошибку,
-                                    // а Pending-состояние сохранится. Кнопки ± при этом
-                                    // заблокированы подсказкой ожидания, и из переименования
-                                    // невозможно выйти, пока не сбросишь весь шаг. Поэтому
-                                    // если слот пустой и пул исчерпан — сразу отказываем.
+                                    // Rename пустого слота Каитифа тратит 1 очко из пула
+                                    // (резолвер создаёт запись со значением 1 — это контракт UX).
+                                    // Если пул уже исчерпан — открывать ввод нельзя: юзер введёт
+                                    // имя, получит ошибку, а PendingDisciplineRename останется
+                                    // заполненным и Шаг 4.1 залипнет до полного сброса.
                                     bool slotExists = session.Draft.Disciplines != null
                                         && session.Draft.Disciplines.ContainsKey(disciplineName);
                                     if (!slotExists
@@ -2315,23 +2326,100 @@ public static class VampireWizardCommands
         try
         {
             var dm = await user.CreateDMChannelAsync();
-            await dm.SendMessageAsync(
-                $"✅ **Готово!** Лист персонажа «{session.Draft.CharacterName}» сохранён.",
-                embed: VampireSheetEmbed.Build(session.Draft));
-            await dm.SendMessageAsync(
-                "📜 Чтобы посмотреть лист позже — используйте `/vampire_show`.\n" +
-                "✏ Чтобы отредактировать черновик — `/vampire_create` начнёт визард заново.");
+                // При финальной публикации лист сразу идёт с кнопками (как при
+                // /vampire_send): «Описание / Воля / Здоровье / Клан / Мораль»
+                // и второй ряд «Опыт» + «Ярость». Так игрок сможет сразу
+                // взаимодействовать с листом — крутить волю, начислять опыт,
+                // открывать описание.
+                var msg = await dm.SendMessageAsync(
+                    embed: VampireSheetEmbed.Build(session.Draft),
+                    components: VampireSheetComponents.Build(
+                        session.Draft, showExperienceButton: true, showFrenzyButton: true));
+
+                // Регистрируем лист в displayIndex — чтобы при будущих нажатиях
+                // кнопок handler мог найти сообщение и обновить его.
+                var displayIndex = new VampireDisplayIndex(session.GuildId);
+                await displayIndex.LoadAsync();
+                await displayIndex.RegisterAsync(
+                    session.Draft.CharacterId.ToString("N"),
+                    msg.Channel.Id,
+                    msg.Id,
+                    SheetMessageKind.DmSheetWithButtons);
+                await displayIndex.SaveAsync();
+
+                                // Собрать HelpBundle и положить в HelpNotes draft'а
+                                // (это сработает для кнопки ℹ️ Справка и для /vampire_help).
+                                session.Draft.HelpNotes = VampireHelpBundleBuilder.Build(session.Draft);
+                                var helpStorage = await VampireStorageCache.GetAsync(session.GuildId);
+                                if (helpStorage != null)
+                                    await helpStorage.UpsertDraftAsync(session.Draft);
+
+                                // Опубликовать embed справки отдельным сообщением под листом —
+                                // пользователь может «листать» разделы через SelectMenu.
+                                var firstSection = VampireHelpCatalog.AllSections()[0];
+                                try
+                                {
+                                    var cb = new ComponentBuilder()
+                                        .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(firstSection.Key))
+                                        .WithButton("◀ Назад",
+                                            VampireHelpComponents.BuildNavId(firstSection.Key),
+                                            ButtonStyle.Secondary, disabled: true)
+                                        .WithButton("Вперёд ▶",
+                                            VampireHelpComponents.BuildNavId(firstSection.Key),
+                                            ButtonStyle.Secondary, disabled: false)
+                                        .WithButton("Закрыть",
+                                            $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
+                                            ButtonStyle.Danger);
+                                    var helpMsg = await dm.SendMessageAsync(
+                                        embed: VampireHelpEmbed.Build(firstSection.Key, session.Draft),
+                                        components: cb.Build());
+                                    // Регистрируем сообщение справки в displayIndex,
+                                    // чтобы handler мог отыскать автора/персонажа.
+                                    await displayIndex.LoadAsync();
+                                    await displayIndex.RegisterAsync(
+                                        $"help:{session.Draft.CharacterId:N}",
+                                        helpMsg.Channel.Id,
+                                        helpMsg.Id,
+                                        SheetMessageKind.DmHelpMessage);
+                                    await displayIndex.SaveAsync();
+                                }
+                                catch (Exception hex)
+                                {
+                                    BotLogger.Warn(LogCategory.Discord,
+                                        $"Не удалось опубликовать HelpBundle-сообщение: {hex.Message}");
+                                }
+
+                // Удаляем превью-лист из DM (тот самый embed с подписью
+                // «Черновой лист персонажа / Это превью — финальная версия
+                // появится после "Сохранить"»), чтобы он не висел рядом
+                // с уже финальным листом. Это сообщение WizardDmHandler
+                // хранит в session.DmMessageId и модифицирует при
+                // ConfirmFinishingAsync.
+                if (session.DmMessageId is ulong previewId && previewId != msg.Id)
+                {
+                    try
+                    {
+                        var prev = await dm.GetMessageAsync(previewId);
+                        if (prev is IUserMessage prevUm) await prevUm.DeleteAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Error(LogCategory.Discord,
+                            $"Не удалось удалить превью-лист (id={previewId}): {ex.Message}");
+                    }
+                    session.DmMessageId = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord, $"Ошибка при публикации листа: {ex.Message}");
+            }
+            finally
+            {
+                // Удаляем сессию из реестра — визард завершён.
+                VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
+            }
         }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"Ошибка при публикации листа: {ex.Message}");
-        }
-        finally
-        {
-            // Удаляем сессию из реестра — визард завершён.
-            VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
-        }
-    }
 
             /// <summary>
             /// Публичная обёртка <c>AskAndStore</c> для вызовов из

@@ -256,6 +256,7 @@ private Task? _dailyRestartTask;
                 _client.ButtonExecuted += HandleButtonExecuted;
                 _client.SelectMenuExecuted += HandleSelectMenuExecuted;
                 _client.AutocompleteExecuted += VampireRollAutocompleteHandler.HandleAsync;
+                _client.AutocompleteExecuted += VampireNameAutocompleteHandler.HandleAsync;
                 _client.GuildScheduledEventCreated += OnGuildScheduledEventCreated;
                 _client.GuildScheduledEventUpdated += OnGuildScheduledEventUpdated;
                 _client.GuildScheduledEventStarted += OnGuildScheduledEventStarted;
@@ -6038,7 +6039,11 @@ await Task.CompletedTask;
                                                                                                                                                                                     var raw = selected.First();
                                                                                                                                                                                     if (raw == "+:new_background")
                                                                                                                                                                                     {
-                                                                                                                                                                                        session.PendingBackgroundOp = "add";
+                                                                                                                                                                                        // ⚠️ На Шаге 5 (Freebie) текстовый ввод должен идти через
+                                                                                                                                                                                        // AllocateFreebie(Background, field), а не через AddBackground
+                                                                                                                                                                                        // (который проверяет обычный пул 4.2). Иначе при вводе имени
+                                                                                                                                                                                        // игрок получал «Пул фактов исчерпан», хотя freebie ещё оставались.
+                                                                                                                                                                                        session.PendingFinishingBackgroundName = true;
                                                                                                                                                                                         session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
                                                                                                                                                                                         session.FinishingTarget = null;
                                                                                                                                                                                         session.FinishingSubgroup = null;
@@ -6299,6 +6304,17 @@ await Task.CompletedTask;
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
+                                        if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal))
+                                        {
+                                            var helpUser = component.User;
+                                            if (helpUser is SocketGuildUser sgu
+                                                && await VampireStorageCache.GetAsync(sgu.Guild.Id) is { } helpStorage)
+                                            {
+                                                await VampireHelpButtonHandler.HandleAsync(component, helpStorage);
+                                            }
+                                            await QueueVampireDebounceForGuildAsync(component);
+                                            return;
+                                        }
                     if (cid.StartsWith("vtm_wiz:", StringComparison.Ordinal))
                     {
                         await Task.Yield();
@@ -6443,6 +6459,65 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         return true;
     }
 
+    // ── Шаг 5 (Freebie): добавление нового факта через свободные очки.
+    // Должно идти через AllocateFreebie(Background, field), а не через
+    // AddBackground — иначе проверяется обычный пул Шага 4.2.
+    if (session.PendingFinishingBackgroundName)
+    {
+        lock (session.Gate) { session.PendingFinishingBackgroundName = false; }
+
+        var trimmedNew = text.Trim();
+        var normalizedNew = VampireParameterCatalog.NormalizeBackground(trimmedNew)
+            ?? trimmedNew;
+
+        VampireFinishingResolver.Decision dec;
+        lock (session.Gate)
+        {
+            dec = VampireFinishingResolver.AllocateFreebie(
+                session.Draft,
+                VampireFinishingResolver.FreebieTarget.Background,
+                normalizedNew,
+                out _);
+        }
+        if (!dec.IsSuccess)
+        {
+            // Сбрасываем каскад обратно в состояние выбора target, чтобы игрок
+            // не залип на ожидании текста. Ask-сообщение удаляем, чтобы оно
+            // не висело в DM.
+            await TryDeleteAskMessageAsync(message.Channel, session);
+            lock (session.Gate)
+            {
+                session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
+                session.FinishingTarget = null;
+                session.FinishingSubgroup = null;
+            }
+            var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
+            WizardMessageCleaner.ScheduleAsync(err, 5);
+            await message.AddReactionAsync(new Emoji("❌"));
+            session.PendingErrorMessageIds.Add(err.Id);
+            return true;
+        }
+
+        // Активируем новый факт в SelectMenu на Шаге 4.2 (если он ещё там),
+        // чтобы игрок мог повышать ранг кнопкой «+».
+        session.BackgroundSelected = normalizedNew;
+
+        await TryDeleteAskMessageAsync(message.Channel, session);
+
+        // ModifyAsync in-place: оставляем DM на Шаге 5.
+        try
+        {
+            var dm = (IDMChannel)message.Channel;
+            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после new freebie background: {ex.Message}");
+        }
+        await message.AddReactionAsync(new Emoji("✅"));
+        return true;
+    }
+
     // ── Шаг 4.2: добавление или переименование факта.
     if (!string.IsNullOrEmpty(session.PendingBackgroundOp))
     {
@@ -6495,6 +6570,27 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             return true;
         }
         await TryDeleteAskMessageAsync(message.Channel, session);
+        string? newBackgroundName = null;
+        lock (session.Gate)
+        {
+            if (op == "add" && dec.IsSuccess)
+            {
+                // Нормализуем имя так же, как AddBackground (он мог подставить
+                // каноническое написание «Союзники» вместо «союзники»), и
+                // выставляем как активный пункт SelectMenu — как в Disciplines
+                // после RenameCaitiffDiscipline.
+                var trimmedNew = text.Trim();
+                var normalizedNew = VampireParameterCatalog.NormalizeBackground(trimmedNew)
+                    ?? trimmedNew;
+                if (!string.IsNullOrEmpty(normalizedNew)
+                    && session.Draft.Backgrounds != null
+                    && session.Draft.Backgrounds.ContainsKey(normalizedNew))
+                {
+                    newBackgroundName = normalizedNew;
+                    session.BackgroundSelected = normalizedNew;
+                }
+            }
+        }
         try
         {
             var dm = (IDMChannel)message.Channel;
@@ -6553,6 +6649,21 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
                         session.Draft.CharacterName = name;
                     }
                     await TryDeleteAskMessageAsync(message.Channel, session);
+
+                    // Пункт 27 + багфикс: имя обновили в draft, но до PublishFinalSheetAsync
+                    // нужно записать драфт в storage. Иначе имя теряется при первом сохранении
+                    // (SaveSheet → AskAndStoreAsync → character_name), а PublishFinalSheetAsync
+                    // только шлёт embed и закрывает сессию, не вызывая UpsertDraftAsync.
+                    try
+                    {
+                        var storage = await VampireStorageCache.GetAsync(session.GuildId);
+                        await storage.UpsertDraftAsync(session.Draft);
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Error(LogCategory.Discord, $"Не удалось сохранить драфт после ввода имени: {ex.Message}");
+                    }
+
                     await message.AddReactionAsync(new Emoji("✅"));
 
                     // Пункт 27: имя вводится из SaveSheet на Шаге 5, поэтому
@@ -6591,7 +6702,9 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             try
             {
                 var dm = (IDMChannel)message.Channel;
-                await VampireWizardDmHandler.RenderFinishingStepAsync(dm, session);
+                // ModifyAsync in-place: специализация — это локальная правка Шага 5,
+                // DM не должен «прыгать» (delete+send старого и нового сообщения).
+                await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
             }
             catch (Exception ex)
             {
@@ -6736,6 +6849,7 @@ private static bool TryHandleWizardJumpCommand(
         session.PendingField = null;
         session.PendingDisciplineRename = null;
         session.PendingBackgroundOp = null;
+        session.PendingFinishingBackgroundName = false;
     }
 
     try

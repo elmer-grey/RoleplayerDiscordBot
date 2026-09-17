@@ -193,6 +193,14 @@ public sealed class VampireWizardSession
     /// </summary>
     public string? PendingBackgroundOp { get; set; }
 
+    /// <summary>
+    /// Шаг 5 (Freebie): true — бот ждёт имя нового факта биографии, который
+    /// будет добавлен через <c>AllocateFreebie(Background, field)</c>, а не
+    /// через <c>AddBackground</c>. Иначе игрок получал «Пул фактов исчерпан»,
+    /// потому что AddBackground проверяет обычный пул Шага 4.2, а не freebie-пул.
+    /// </summary>
+    public bool PendingFinishingBackgroundName { get; set; }
+
     /// <summary>Ключ сессии (GuildId, PlayerId).</summary>
     public (ulong Guild, ulong Player) Key => (GuildId, PlayerId);
 

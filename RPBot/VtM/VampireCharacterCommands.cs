@@ -29,11 +29,10 @@ internal sealed class VampireCharacterCommands
             await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
             return;
         }
-        if (!await VampireCommandHelpers.IsStorytellerAsync(command))
-        {
-            await command.RespondAsync("Только рассказчик может привязывать персонажей.", ephemeral: true);
-            return;
-        }
+        // Пункт 11: права рассказчика больше не проверяются — пользователь сказал,
+        // что ботом могут пользоваться те, у кого нет ни Administrator, ни ManageRoles.
+        // При желании админ сервера может ограничить видимость команд
+        // через ServerConfig ролями в Discord.
 
         var name = VampireCommandHelpers.GetString(command, "name");
         var userOpt = VampireCommandHelpers.GetUser(command, "user");
@@ -66,11 +65,7 @@ internal sealed class VampireCharacterCommands
             await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
             return;
         }
-        if (!await VampireCommandHelpers.IsStorytellerAsync(command))
-        {
-            await command.RespondAsync("Только рассказчик может отвязывать персонажей.", ephemeral: true);
-            return;
-        }
+        // Пункт 11: права рассказчика больше не проверяются.
 
         var name = VampireCommandHelpers.GetString(command, "name");
         if (string.IsNullOrWhiteSpace(name))
@@ -151,11 +146,7 @@ internal sealed class VampireCharacterCommands
             await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
             return;
         }
-        if (!await VampireCommandHelpers.IsStorytellerAsync(command))
-        {
-            await command.RespondAsync("Только рассказчик может отправлять листы.", ephemeral: true);
-            return;
-        }
+        // Пункт 11: права рассказчика больше не проверяются.
 
         var name = VampireCommandHelpers.GetString(command, "name");
         var userOpt = VampireCommandHelpers.GetUser(command, "user");
@@ -179,7 +170,77 @@ internal sealed class VampireCharacterCommands
         await SendSheetToDmAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 
-    /// <summary><c>/vampire_show &lt;name&gt;</c>.</summary>
+            /// <summary><c>/vampire_list [prefix]</c> — список всех персонажей на сервере.
+            /// Опциональный аргумент <c>prefix</c> фильтрует по началу имени (case-insensitive).
+            /// Это альтернатива substring-поиску в <c>/vampire_show name</c> — здесь
+            /// результат полный, детерминированный и не зависит от таймаутов Discord autocomplete.</summary>
+            public async Task HandleListAsync(SocketSlashCommand command)
+            {
+                var guildId = command.GuildId;
+                if (!guildId.HasValue)
+                {
+                    await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+                    return;
+                }
+
+                var prefix = VampireCommandHelpers.GetString(command, "prefix");
+                var storage = await VampireStorageCache.GetAsync(guildId.Value);
+                var all = storage.ListAll();
+
+                IEnumerable<VampireCharacter> filtered = all;
+                if (!string.IsNullOrWhiteSpace(prefix))
+                {
+                    var p = prefix.Trim();
+                    filtered = all.Where(c =>
+                        c.CharacterName != null
+                        && c.CharacterName.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                }
+
+                var list = filtered
+                    .OrderBy(c => c.CharacterName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (list.Count == 0)
+                {
+                    var msg = string.IsNullOrWhiteSpace(prefix)
+                        ? "На этом сервере пока нет персонажей."
+                        : $"По префиксу «{prefix}» персонажи не найдены.";
+                    await command.RespondAsync(msg, ephemeral: true);
+                    return;
+                }
+
+                // Discord embed-лимит Value — 1024 символа. На каждого персонажа — одна строка.
+                // При больших гильдиях показываем первые ~30 и говорим «и ещё N».
+                const int MaxShown = 30;
+                var shown = list.Take(MaxShown).ToList();
+                var hidden = list.Count - shown.Count;
+
+                var lines = shown.Select(c =>
+                {
+                    var player = string.IsNullOrWhiteSpace(c.PlayerName) ? "_без игрока_" : c.PlayerName;
+                    var clan = string.IsNullOrWhiteSpace(c.Clan) ? "" : $" ({c.Clan})";
+                    return $"• **{c.CharacterName}**{clan} — {player}";
+                });
+
+                var body = string.Join("\n", lines);
+                if (hidden > 0)
+                    body += $"\n\n_…и ещё {hidden}. Уточните префикс, чтобы сузить._";
+
+                var header = string.IsNullOrWhiteSpace(prefix)
+                    ? $"📜 Персонажи на этом сервере ({list.Count}):"
+                    : $"📜 Персонажи по префиксу «{prefix}» ({list.Count}):";
+
+                var eb = new EmbedBuilder
+                {
+                    Title = "Список персонажей",
+                    Color = VampireSheetEmbed.DefaultColor,
+                    Description = body,
+                };
+
+                await command.RespondAsync(embed: eb.Build(), ephemeral: true);
+            }
+
+            /// <summary><c>/vampire_show &lt;name&gt;</c>.</summary>
     public async Task HandleShowPublicAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;

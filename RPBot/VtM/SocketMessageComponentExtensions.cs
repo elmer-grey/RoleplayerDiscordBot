@@ -81,6 +81,63 @@ public static class SocketMessageComponentExtensions
     }
 
     /// <summary>
+    /// FollowupAsync с MessageComponent (кнопки) — с автоудалением через <paramref name="delaySeconds"/>.
+    /// Используется для диалогов подтверждения в визарде («Сбросить всё», «Отмена визарда»),
+    /// где после Defer нужен Followup (а не Respond — Respond после Defer бросает
+    /// InvalidOperationException «Cannot respond, update, or defer twice»).
+    /// </summary>
+    public static async Task FollowupEphemeralAsync(
+        this SocketMessageComponent component,
+        string text,
+        MessageComponent components,
+        int delaySeconds = DefaultEphemeralDelaySeconds)
+    {
+        var sent = await component.FollowupAsync(text, components: components, ephemeral: true);
+        if (sent != null)
+        {
+            BotLogger.Info(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} with_components=True delay={delaySeconds}s.");
+            WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
+        }
+        else
+        {
+            BotLogger.Warn(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync(text, components): FollowupAsync вернул null, fallback на ScheduleEphemeralAsync.");
+            WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+        }
+    }
+
+    /// <summary>
+    /// FollowupAsync с Embed + MessageComponent (кнопки) — с автоудалением через <paramref name="delaySeconds"/>.
+    /// Используется для диалога отмены визарда (Cancel), где игрок видит embed
+    /// с уже введёнными полями + кнопки «Продолжить» / «Подтвердить отмену».
+    /// </summary>
+    public static async Task FollowupEphemeralAsync(
+        this SocketMessageComponent component,
+        Embed embed,
+        MessageComponent components,
+        int delaySeconds = DefaultEphemeralDelaySeconds)
+    {
+        var sent = await component.FollowupAsync(embed: embed, components: components, ephemeral: true);
+        if (sent != null)
+        {
+            BotLogger.Info(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} embed_with_components=True delay={delaySeconds}s.");
+            WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
+        }
+        else
+        {
+            BotLogger.Warn(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync(embed, components): FollowupAsync вернул null, fallback на ScheduleEphemeralAsync.");
+            WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+        }
+    }
+
+    /// <summary>
     /// RespondAsync с MessageComponent (кнопки) — с автоудалением через <paramref name="delaySeconds"/>.
     /// </summary>
     public static async Task RespondEphemeralAsync(

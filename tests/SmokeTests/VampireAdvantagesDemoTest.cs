@@ -316,8 +316,10 @@ public class VampireAdvantagesDemoTest : IDisposable
         var ren = VampireAdvantagesResolver.RenameCaitiffDiscipline(draft, "Дисциплина 1", "Анимализм");
         Say($"  Переименование пустого слота «Дисциплина 1» → «Анимализм»: {ren.Message}");
         Assert.True(ren.IsSuccess, $"Ожидался успех, а получили: {ren.Message}");
-        Assert.Equal(0, VampireAdvantagesResolver.GetDisciplineValue(draft, "Анимализм"));
-        Say($"  Значение «Анимализм» после переименования: {VampireAdvantagesResolver.GetDisciplineValue(draft, "Анимализм")} (создано с 0)");
+        // ✅ Контракт Caitiff: rename пустого слота = авто-+1.
+        // Источник: VampireAdvantagesResolver.RenameCaitiffDiscipline.
+        Assert.Equal(1, VampireAdvantagesResolver.GetDisciplineValue(draft, "Анимализм"));
+        Say($"  Значение «Анимализм» после переименования: {VampireAdvantagesResolver.GetDisciplineValue(draft, "Анимализм")} (создано с 1)");
         Say("");
 
         BumpDisc(draft, "Анимализм", 2);

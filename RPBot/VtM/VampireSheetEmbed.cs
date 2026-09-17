@@ -74,16 +74,22 @@ public static class VampireSheetEmbed
                 : character.PlayerName
         };
 
-        var headerLines = BuildHeaderLines(character);
-        if (headerLines.Count > 0)
-        {
-            eb.AddField(new EmbedFieldBuilder
-            {
-                Name = "**Идентификация**",
-                Value = string.Join("\n", headerLines),
-                IsInline = false,
-            });
-        }
+        // Шапка листа — три inline-колонки (V20 стр. 92, блок «Идентификация»).
+                // Колонка 1: имя персонажа + игрок + хроника.
+                // Колонка 2: натура, маска, амплуа.
+                // Колонка 3: клан, поколение, сир.
+                // Если все поля в колонке пустые — колонку не добавляем, чтобы не
+                // оставлять пустые inline-блоки. Но Discord требует минимум 1 символ
+                // в Value, поэтому добавляем ZWSP при необходимости.
+                var col1 = BuildHeaderColumn1(character);
+                var col2 = BuildHeaderColumn2(character);
+                var col3 = BuildHeaderColumn3(character);
+                if (col1 != null)
+                    eb.AddField(col1);
+                if (col2 != null)
+                    eb.AddField(col2);
+                if (col3 != null)
+                    eb.AddField(col3);
 
         // Характеристики — full-width заголовок секции, затем три inline-колонки
         // (Физ / Соц / Мент). Заголовки групп живут внутри Name колонок
@@ -182,7 +188,6 @@ public static class VampireSheetEmbed
         // Нижний ряд: четыре inline-колонки. Объединяем их общим full-width
         // заголовком «Дополнительно», чтобы шапки колонок не «слипались»
         // с шапками секции «Преимущества» выше.
-        AddSectionBreak(eb);
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Дополнительно**",
@@ -210,24 +215,16 @@ public static class VampireSheetEmbed
                 eb.AddField(new EmbedFieldBuilder
                 {
                     Name = "**Здоровье**",
-                    Value = character.Health != null
+                    Value = (character.Health != null
                         ? BuildHealthTableV20(character.Health)
-                        : BuildHealthTableV20(new HealthState(VampireFinishingResolver.HealthTrackSize)),
+                        : BuildHealthTableV20(new HealthState(VampireFinishingResolver.HealthTrackSize)))
+                        + (string.IsNullOrWhiteSpace(character.Weakness)
+                            ? ""
+                            : "\n\n**Изъян:** " + character.Weakness),
                     IsInline = true,
                 });
 
-        // Изъян (он же слабость) — отдельный full-width блок под здоровьем.
-        if (!string.IsNullOrWhiteSpace(character.Weakness))
-        {
-            eb.AddField(new EmbedFieldBuilder
-            {
-                Name = "**Изъян**",
-                Value = character.Weakness,
-                IsInline = false,
-            });
-        }
-
-        // Опыт — отдельный full-width блок под изъяном.
+        // Опыт — отдельный full-width блок под здоровьем.
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Опыт**",
@@ -262,33 +259,79 @@ public static class VampireSheetEmbed
         });
     }
 
-    private static List<string> BuildHeaderLines(VampireCharacter c)
-    {
-        var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(c.Chronicle))
-            lines.Add($"**Хроника:** {c.Chronicle}");
-        if (!string.IsNullOrWhiteSpace(c.Nature))
-            lines.Add($"**Натура:** {c.Nature}");
-        if (!string.IsNullOrWhiteSpace(c.Demeanor))
-            lines.Add($"**Маска:** {c.Demeanor}");
-        if (!string.IsNullOrWhiteSpace(c.Concept))
-            lines.Add($"**Амплуа:** {c.Concept}");
-        // Клан/поколение выводим, только если задан клан (поколение — опциональный атрибут клана).
-        if (!string.IsNullOrWhiteSpace(c.Clan))
+    // ─── Шапка листа: три inline-колонки (V20 стр. 92, «Идентификация») ──
+        //
+        // Колонка 1: имя + игрок + хроника
+        // Колонка 2: натура + маска + амплуа
+        // Колонка 3: клан + поколение + сир
+        //
+        // Возвращаем null, если в колонке нет ни одного непустого значения — Discord
+        // сам разнесёт оставшиеся колонки, без пустых inline-блоков.
+
+        private static EmbedFieldBuilder? BuildHeaderColumn1(VampireCharacter c)
         {
-            var clanLine = new StringBuilder("**Клан:** ").Append(c.Clan);
-            if (c.Generation > 0 && c.Generation != 13) // 13 = default новообращённого, не показываем без клана
-                clanLine.Append($" ({c.Generation}-е поколение)");
-            lines.Add(clanLine.ToString());
+            var lines = new List<string>();
+            // Имя персонажа как заголовок (жирный), чтобы сразу видно.
+            var name = string.IsNullOrWhiteSpace(c.CharacterName) ? "Безымянный вампир" : c.CharacterName;
+            lines.Add($"**{name}**");
+            // Игрок: всегда показываем, даже если PlayerName пустой —
+            // тогда будет «(не указан)», потому что имя игрока критично для листа.
+            lines.Add(string.IsNullOrWhiteSpace(c.PlayerName)
+                ? "Игрок: _(не указан)_"
+                : $"Игрок: {c.PlayerName}");
+            if (!string.IsNullOrWhiteSpace(c.Chronicle))
+                lines.Add($"Хроника: {c.Chronicle}");
+            return MakeInlineField(string.IsNullOrWhiteSpace(c.CharacterName) ? "\u200B" : null, lines);
         }
-        else if (c.Generation > 0 && c.Generation != 13)
+
+        private static EmbedFieldBuilder? BuildHeaderColumn2(VampireCharacter c)
         {
-            lines.Add($"**Поколение:** {c.Generation}-е");
+            var lines = new List<string>();
+            if (!string.IsNullOrWhiteSpace(c.Nature))
+                lines.Add($"**Натура:** {c.Nature}");
+            if (!string.IsNullOrWhiteSpace(c.Demeanor))
+                lines.Add($"**Маска:** {c.Demeanor}");
+            if (!string.IsNullOrWhiteSpace(c.Concept))
+                lines.Add($"**Амплуа:** {c.Concept}");
+            if (lines.Count == 0) return null;
+            return MakeInlineField(null, lines);
         }
-        if (!string.IsNullOrWhiteSpace(c.Sire))
-            lines.Add($"**Сир:** {c.Sire}");
-        return lines;
-    }
+
+        private static EmbedFieldBuilder? BuildHeaderColumn3(VampireCharacter c)
+        {
+            var lines = new List<string>();
+            if (!string.IsNullOrWhiteSpace(c.Clan))
+            {
+                var clanLine = new StringBuilder("**Клан:** ").Append(c.Clan);
+                if (c.Generation > 0 && c.Generation != 13) // 13 = default новообращённого, не показываем без клана
+                    clanLine.Append($" ({c.Generation}-е поколение)");
+                lines.Add(clanLine.ToString());
+            }
+            else if (c.Generation > 0 && c.Generation != 13)
+            {
+                // Клан не задан, но поколение задано — показываем только поколение.
+                lines.Add($"**Поколение:** {c.Generation}-е");
+            }
+            if (!string.IsNullOrWhiteSpace(c.Sire))
+                lines.Add($"**Сир:** {c.Sire}");
+            if (lines.Count == 0) return null;
+            return MakeInlineField(null, lines);
+        }
+
+        private static EmbedFieldBuilder MakeInlineField(string? name, List<string> bodyLines)
+        {
+            var field = new EmbedFieldBuilder
+            {
+                Value = string.Join("\n", bodyLines),
+                IsInline = true,
+            };
+            // Если name не задан — ставим ZWSP (U+200B), потому что
+            // Discord.NET кидает NullReferenceException в EmbedBuilder.Length,
+            // когда хотя бы у одного поля Name == null. ZWSP визуально
+            // невидим, но Name.Length > 0, и валидация Discord проходит.
+            field.Name = name ?? "\u200B";
+            return field;
+        }
 
     /// <summary>Тело колонки «Характеристики» для одной группы (Физ / Соц / Мент) — без заголовка группы. Используется в листе тремя inline-колонками; заголовок группы вынесен в Name поля.</summary>
     public static string BuildCharacteristicColumnBody(VampireCharacter c, IReadOnlyList<string> names)

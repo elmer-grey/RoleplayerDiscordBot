@@ -180,16 +180,19 @@ public class VampireSheetEmbedTests
     [Fact]
     public void Build_Header_ContainsAllV20Fields()
     {
+        // Шапка разнесена на 3 inline-колонки (Имя/Игрок/Хроника, Натура/Маска/Амплуа,
+        // Клан/Поколение/Сир). Общего поля «Идентификация» нет — все V20-поля
+        // живут в Value одной из inline-колонок.
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        var header = embed.Fields.First(f => f.Name.Contains("Идентификация"));
-        var body = header.Value.ToString()!;
-        Assert.Contains("Хроника", body);
-        Assert.Contains("Натура", body);
-        Assert.Contains("Маска", body);
-        Assert.Contains("Амплуа", body);
-        Assert.Contains("Клан", body);
-        Assert.Contains("поколение", body);
-        Assert.Contains("Сир", body);
+        var allText = string.Join("\n",
+            embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
+        Assert.Contains("Хроника", allText);
+        Assert.Contains("Натура", allText);
+        Assert.Contains("Маска", allText);
+        Assert.Contains("Амплуа", allText);
+        Assert.Contains("Клан", allText);
+        Assert.Contains("поколение", allText);
+        Assert.Contains("Сир", allText);
     }
 
     [Fact]
@@ -328,7 +331,8 @@ public class VampireSheetEmbedTests
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
         // В нижнем ряду 4 inline-колонки: Достоинства/Суть/Мораль/Здоровье.
-        // Изъян и Опыт вынесены в отдельные full-width блоки.
+        // Изъян приклеен к value поля «Здоровье» (чтобы вписаться в Discord-лимит 25 полей).
+        // Опыт — отдельный full-width блок под здоровьем.
         var bottom = embed.Fields
             .Where(f => f.Name.Contains("Достоинства")
                      || f.Name.Contains("Суть")
@@ -398,14 +402,17 @@ public class VampireSheetEmbedTests
     public void Build_HealthExperience_HasAllParts()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        // Здоровье, Изъян, Опыт теперь — три отдельных блока.
+        // Здоровье (с Изъяном внутри value) и Опыт — два блока.
+        // Изъян приклеен к value поля «Здоровье», чтобы вписаться в Discord-лимит 25 полей.
         var health = embed.Fields.First(f => f.Name == "**Здоровье**");
-        Assert.Contains("Помят", health.Value.ToString());
-        Assert.Contains("Совсем плох", health.Value.ToString());
-        Assert.Contains("Небоеспособен", health.Value.ToString());
+        var healthBody = health.Value.ToString()!;
+        Assert.Contains("Помят", healthBody);
+        Assert.Contains("Совсем плох", healthBody);
+        Assert.Contains("Небоеспособен", healthBody);
+        Assert.Contains("**Изъян:** Приступы ярости", healthBody);
 
-        var isyan = embed.Fields.First(f => f.Name == "**Изъян**");
-        Assert.Contains("Приступы ярости", isyan.Value.ToString());
+        // Отдельного поля «**Изъян**» больше нет — оно внутри Здоровья.
+        Assert.DoesNotContain(embed.Fields, f => f.Name == "**Изъян**");
 
         var xp = embed.Fields.First(f => f.Name == "**Опыт**");
         Assert.Contains("12 / 40", xp.Value.ToString());

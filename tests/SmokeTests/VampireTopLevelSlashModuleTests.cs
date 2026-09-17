@@ -6,9 +6,10 @@ using Xunit;
 namespace RPBot.Tests;
 
 /// <summary>
-/// Тесты для <see cref="VampireTopLevelSlashModule"/> — 6 top-level команд:
+/// Тесты для <see cref="VampireTopLevelSlashModule"/> — top-level команд:
 /// <c>/vampire_create</c>, <c>/vampire_bind</c>, <c>/vampire_unbind</c>,
-/// <c>/vampire_send</c>, <c>/vampire_show</c>, <c>/vampire_diablerie</c>.
+/// <c>/vampire_send</c>, <c>/vampire_show</c>, <c>/vampire_list</c>,
+/// <c>/vampire_diablerie</c>.
 /// </summary>
 public class VampireTopLevelSlashModuleTests
 {
@@ -20,7 +21,7 @@ public class VampireTopLevelSlashModuleTests
     }
 
     [Fact]
-    public void CommandNames_ContainAllSix()
+    public void CommandNames_ContainAllExpected()
     {
         var module = new VampireTopLevelSlashModule(new VampireCommands());
         Assert.Contains("vampire_create",    module.CommandNames);
@@ -28,6 +29,7 @@ public class VampireTopLevelSlashModuleTests
         Assert.Contains("vampire_unbind",    module.CommandNames);
         Assert.Contains("vampire_send",      module.CommandNames);
         Assert.Contains("vampire_show",      module.CommandNames);
+        Assert.Contains("vampire_list",      module.CommandNames);
         Assert.Contains("vampire_diablerie", module.CommandNames);
     }
 
@@ -38,17 +40,18 @@ public class VampireTopLevelSlashModuleTests
     }
 
     [Fact]
-    public void Register_ReturnsSixBuilders()
+    public void Register_ReturnsSevenBuilders()
     {
         var module = new VampireTopLevelSlashModule(new VampireCommands());
         var builders = module.Register();
-        Assert.Equal(6, builders.Count);
+        Assert.Equal(7, builders.Count);
         var names = builders.Select(b => b.Name).ToHashSet();
         Assert.Contains("vampire_create",    names);
         Assert.Contains("vampire_bind",      names);
         Assert.Contains("vampire_unbind",    names);
         Assert.Contains("vampire_send",      names);
         Assert.Contains("vampire_show",      names);
+        Assert.Contains("vampire_list",      names);
         Assert.Contains("vampire_diablerie", names);
     }
 
@@ -161,8 +164,11 @@ public class VampireTopLevelSlashModuleTests
     }
 
     [Fact]
-    public void Register_BindUnbindAndSend_RequireStPermissions()
+    public void Register_BindUnbindAndSend_DoNotRequireStPermissions()
     {
+        // Пункт 11: VtM-команды больше НЕ ограничены админскими правами Discord
+        // на уровне пре-регистрации. Рассказчик определяется ролью из ServerConfig
+        // рантайм (см. VampireCommandHelpers), а не стандартными дискорд-правами.
         var module = new VampireTopLevelSlashModule(new VampireCommands());
         var built = module.Register().ToDictionary(b => b.Name, b => b.Build());
 
@@ -172,10 +178,9 @@ public class VampireTopLevelSlashModuleTests
         var createPerms = built["vampire_create"].DefaultMemberPermissions.GetValueOrDefault();
         var showPerms   = built["vampire_show"].DefaultMemberPermissions.GetValueOrDefault();
 
-        Assert.True((bindPerms   & GuildPermission.ManageRoles) != 0, "bind должен требовать ManageRoles");
-        Assert.True((unbindPerms & GuildPermission.ManageRoles) != 0, "unbind должен требовать ManageRoles");
-        Assert.True((sendPerms   & GuildPermission.ManageRoles) != 0, "send должен требовать ManageRoles");
-
+        Assert.Equal(default(GuildPermission), bindPerms);
+        Assert.Equal(default(GuildPermission), unbindPerms);
+        Assert.Equal(default(GuildPermission), sendPerms);
         Assert.Equal(default(GuildPermission), createPerms);
         Assert.Equal(default(GuildPermission), showPerms);
     }

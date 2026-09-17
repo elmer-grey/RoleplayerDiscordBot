@@ -118,13 +118,12 @@ public class VtMFullCreationTests
 
         // 4.1 — У Каитифа нет клановых дисциплин, выбираем свободно:
         //   Бдительность 1, Стойкость 1, Прорицание 1.
-        // Сначала именуем 3 пустых слота «Дисциплина N», затем инкрементируем.
+        // Контракт UX-выбора Каитифа: rename пустого слота = авто-+1.
+        // Поэтому 3 rename уже дают 3/3 (Бдительность 1, Стойкость 1, Прорицание 1)
+        // и дополнительный IncrementDiscipline не нужен — он бы превысил пул.
         Assert.True(VampireAdvantagesResolver.RenameCaitiffDiscipline(draft, "Дисциплина 1", "Бдительность").IsSuccess);
         Assert.True(VampireAdvantagesResolver.RenameCaitiffDiscipline(draft, "Дисциплина 2", "Стойкость").IsSuccess);
         Assert.True(VampireAdvantagesResolver.RenameCaitiffDiscipline(draft, "Дисциплина 3", "Прорицание").IsSuccess);
-        Assert.True(VampireAdvantagesResolver.IncrementDiscipline(draft, "Бдительность").IsSuccess);
-        Assert.True(VampireAdvantagesResolver.IncrementDiscipline(draft, "Стойкость").IsSuccess);
-        Assert.True(VampireAdvantagesResolver.IncrementDiscipline(draft, "Прорицание").IsSuccess);
         Step("Шаг 4.1", $"spent={VampireAdvantagesResolver.TotalDisciplineSpent(draft)}/3");
         Assert.True(VampireAdvantagesResolver.IsDisciplinesComplete(draft));
 

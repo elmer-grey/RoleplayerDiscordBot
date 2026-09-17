@@ -184,11 +184,10 @@ public class VampireAdvantagesTests
     [Fact]
     public void Discipline_Caitiff_RenameEmptySlot_CreatatesWithOne()
     {
-        // Каитиф переименовывает слот ДО траты очка — резолвер должен создать
-        // ключ со значением 1 (как в Backgrounds при добавлении факта). Это
-        // требование UX: иначе «Дисциплина N» исчезала из SelectMenu и
-        // приходилось сначала нажимать +1, а потом уже можно было продолжить.
-        // Переименование = автоматический 1 пункт.
+        // Контракт UX-выбора для Каитифа: rename пустого слота = авто-+1.
+        // Так «Дисциплина 2/3» не пропадают из SelectMenu, и игрок может сразу
+        // продолжать распределение остатка пула. Источник:
+        // VampireAdvantagesResolver.RenameCaitiffDiscipline.
         var d = NewDraft("Каитиф");
         var r = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 1", "Анимализм");
         Assert.True(r.IsSuccess, r.Message);
@@ -208,6 +207,29 @@ public class VampireAdvantagesTests
         Assert.Equal(2, VampireAdvantagesResolver.GetDisciplineValue(d, "Анимализм"));
         // Пул: 3 − 1 (rename) − 1 (increment) = 1.
         Assert.Equal(1, VampireAdvantagesResolver.RemainingDisciplinePool(d));
+    }
+
+    [Fact]
+    public void Discipline_Caitiff_RenameWhenPoolEmpty_Rejected()
+    {
+        // Регрессионный тест: если все 3 очка потрачены, переименование ещё
+        // одного пустого слота Каитифа должно быть отклонено — иначе резолвер
+        // списывает «невидимое» очко и создаёт залипший Pending. До фикса это
+        // позволяло открыть текстовый ввод, юзер вводил имя — получал «❌ Пул
+        // исчерпан», а PendingDisciplineRename оставался заполненным, и Шаг 4.1
+        // блокировался до полного сброса.
+        var d = NewDraft("Каитиф");
+        // Тратим 3 очка: 2 на Дисциплину 1, 1 на Дисциплину 2.
+        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 1");
+        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 1");
+        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 2");
+        Assert.Equal(0, VampireAdvantagesResolver.RemainingDisciplinePool(d));
+        // Слот «Дисциплина 3» пуст (значение 0) — попытка переименовать
+        // его должна провалиться с PoolExhausted.
+        var r = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 3", "Стойкость");
+        Assert.False(r.IsSuccess);
+        Assert.Equal(VampireAdvantagesResolver.Failure.PoolExhausted, r.Failure);
+        Assert.False(d.Disciplines.ContainsKey("Стойкость"));
     }
 
     [Fact]
@@ -298,29 +320,6 @@ public class VampireAdvantagesTests
         var rej = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Доминирование", "X");
         Assert.False(rej.IsSuccess);
         Assert.Equal(VampireAdvantagesResolver.Failure.CannotRename, rej.Failure);
-    }
-
-    [Fact]
-    public void Discipline_Caitiff_RenameWhenPoolEmpty_Rejected()
-    {
-        // Регрессионный тест: если все 3 очка потрачены, переименование
-        // ещё одного пустого слота Каитифа должно быть отклонено — иначе
-        // резолвер списывает «невидимое» очко и создаёт залипший Pending.
-        // До фикса это позволяло открыть текстовый ввод, юзер вводил имя —
-        // получал «❌ Пул исчерпан», а PendingDisciplineRename оставался
-        // заполненным, и Шаг 4.1 блокировался до полного сброса.
-        var d = NewDraft("Каитиф");
-        // Тратим 3 очка: 2 на Дисциплину 1, 1 на Дисциплину 2.
-        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 1");
-        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 1");
-        VampireAdvantagesResolver.IncrementDiscipline(d, "Дисциплина 2");
-        Assert.Equal(0, VampireAdvantagesResolver.RemainingDisciplinePool(d));
-        // Слот «Дисциплина 3» пуст (значение 0) — попытка переименовать
-        // его должна провалиться с PoolExhausted.
-        var r = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 3", "Стойкость");
-        Assert.False(r.IsSuccess);
-        Assert.Equal(VampireAdvantagesResolver.Failure.PoolExhausted, r.Failure);
-        Assert.False(d.Disciplines.ContainsKey("Стойкость"));
     }
 
     // ── Факты биографии: add/remove/increment/decrement ──────────────────
