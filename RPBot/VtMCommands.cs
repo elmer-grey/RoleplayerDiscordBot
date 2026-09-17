@@ -945,6 +945,40 @@ public sealed class VampireCommands
                                                         return;
                                                     }
 
+                                                                                                case VampireWizardAction.FinishingApplyFinalize:
+                                                                                                    {
+                                                                                                        // Шаг 5.2: второе нажатие — реальная заморозка после диалога.
+                                                                                                        if (session.Step != VampireWizardStep.FinishingTouches)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Заморозка Шага 5 доступна только из Шага 5.", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("🔒 Шаг 5 уже заморожен.", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        lock (session.Gate)
+                                                                                                        {
+                                                                                                            VampireFinishingResolver.ConfirmStep5(session.Draft);
+                                                                                                        }
+                                                                                                        await CommitDraftAsync(component, session);
+                                                                                                        try
+                                                                                                        {
+                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                                            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
+                                                                                                        }
+                                                                                                        catch (Exception ex)
+                                                                                                        {
+                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при заморозке Шага 5: {ex.Message}");
+                                                                                                        }
+                                                                                                        await component.FollowupEphemeralAsync(
+                                                                                                            "🔒 Шаг 5 заморожен. Свободные пункты больше недоступны; выбор ДиН на Шаге 5.1 заблокирован.",
+                                                                                                            delaySeconds: 3);
+                                                                                                        return;
+                                                                                                    }
+
                                                 case VampireWizardAction.ConfirmResetFinishing:
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
@@ -998,6 +1032,65 @@ public sealed class VampireCommands
                                                         }
                                                         return;
                                                     }
+
+                                                                                                case VampireWizardAction.FinishingRemoveMf:
+                                                                                                    {
+                                                                                                        if (session.Step != VampireWizardStep.MeritsFlaws)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Удаление ДиН доступно только на Шаге 5.1.", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("🔒 Шаг 5 заморожен — удаление ДиН недоступно.", delaySeconds: 5);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        var key = session.MfSelectedForRemoval;
+                                                                                                        if (string.IsNullOrEmpty(key))
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync(
+                                                                                                                "⚠️ Сначала выберите пункт для удаления в SelectMenu «Мои ДиН».",
+                                                                                                                delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        // Не defer'им заранее — текст выше уходит мгновенно.
+                                                                                                        // defer позже, если будет удаление.
+                                                                                                        var parts = key.Split(':', 2);
+                                                                                                        if (parts.Length != 2)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync($"⚠️ Некорректный ключ: {key}", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                        var kind = parts[0];
+                                                                                                        var name = parts[1];
+                                                                                                        VampireMeritsFlawsResolver.Decision dec;
+                                                                                                        lock (session.Gate)
+                                                                                                        {
+                                                                                                            dec = kind == "merit"
+                                                                                                                ? VampireMeritsFlawsResolver.RemoveMerit(session.Draft, name)
+                                                                                                                : VampireMeritsFlawsResolver.RemoveFlaw(session.Draft, name);
+                                                                                                            session.MfSelectedForRemoval = null;
+                                                                                                        }
+                                                                                                        if (!dec.IsSuccess)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("❌ " + dec.Message, delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        await CommitDraftAsync(component, session);
+                                                                                                        try
+                                                                                                        {
+                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                                            await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
+                                                                                                        }
+                                                                                                        catch (Exception ex)
+                                                                                                        {
+                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после удаления: {ex.Message}");
+                                                                                                        }
+                                                                                                        await component.FollowupEphemeralAsync(
+                                                                                                            $"🗑 Удалено: {dec.Message}", delaySeconds: 3);
+                                                                                                        return;
+                                                                                                    }
 
                                                                                                 case VampireWizardAction.FinishingOpenMeritsCatalog:
                                                                                                 case VampireWizardAction.FinishingOpenFlawsCatalog:
@@ -1297,68 +1390,72 @@ public sealed class VampireCommands
                                                     }
 
                                                 case VampireWizardAction.FinishingFinalize:
-                                                    {
-                                                        if (session.Step != VampireWizardStep.FinishingTouches)
-                                                        {
-                                                            await component.FollowupEphemeralAsync("⚠️ Подтверждение Шага 5 доступно только из Шага 5.");
-                                                            return;
-                                                        }
-                                                        // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
-
-                                                        // Подтверждаем, что игрок добровольно завершает Шаг 5 с непустым пулом.
-                                                        // После этого специализации разрешены, но снять отметку можно только повторным
-                                                        // переходом на эту страницу — поэтому явно делать reset-флажка быть не должно.
-                                                        lock (session.Gate)
-                                                        {
-                                                            VampireFinishingResolver.ConfirmStep5(session.Draft);
-                                                        }
-                                                        await CommitDraftAsync(component, session);
-
-                                                        try
-                                                        {
-                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при подтверждении Шага 5: {ex.Message}");
-                                                        }
-                                                        await component.FollowupAsync(
-                                                            "⚠ Шаг 5 заморожен. Свободные пункты больше нельзя тратить; специализации теперь доступны.",
-                                                            ephemeral: true);
-                                                        return;
-                                                    }
+                                                                                                    {
+                                                                                                        if (session.Step != VampireWizardStep.FinishingTouches)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Подтверждение Шага 5 доступно только из Шага 5.");
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("🔒 Шаг 5 уже заморожен.", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        // Диалог подтверждения. ВАЖНО: после заморозки Шага 5
+                                                                                                        // ВЫБОР ДиН на Шаге 5.1 будет заблокирован — этот пункт
+                                                                                                        // был добавлен в ответ на сообщение игрока, который
+                                                                                                        // случайно мог потерять свои уже выбранные ДиН.
+                                                                                                        var confirmApply = new ComponentBuilder()
+                                                                                                            .WithButton("✅ Заморозить",
+                                                                                                                VampireWizardComponents.BuildCustomId(VampireWizardAction.FinishingApplyFinalize, session.Draft.CharacterId),
+                                                                                                                ButtonStyle.Danger)
+                                                                                                            .WithButton("Отмена",
+                                                                                                                VampireWizardComponents.BuildCustomId(VampireWizardAction.CancelResetFinishing, session.Draft.CharacterId),
+                                                                                                                ButtonStyle.Secondary)
+                                                                                                            .Build();
+                                                                                                        await component.FollowupAsync(
+                                                                                                            "⚠ Вы уверены? Тогда нераспределённые очки будут утеряны, " +
+                                                                                                            "а выбор Достоинств и Недостатков на Шаге 5.1 будет заблокирован.",
+                                                                                                            components: confirmApply,
+                                                                                                            ephemeral: true);
+                                                                                                        return;
+                                                                                                    }
 
                                                 case VampireWizardAction.BackToAdvantages:
                                                     {
-                                                        if (session.Step != VampireWizardStep.FinishingTouches)
-                                                        {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.");
-                                                            return;
+                                                                                                        if (session.Step != VampireWizardStep.FinishingTouches
+                                                                                                            && session.Step != VampireWizardStep.MeritsFlaws)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.");
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        // DeferAsync первым — см. фикс ConfirmResetFinishing.
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                        await CommitDraftAsync(component, session);
+                                                                                                        // Шаг 5.1 → 4.3: выбросить текущий экран Шага 5.1
+                                                                                                        // не нужен — бот снова отрисует Шаг 4.3 на том же
+                                                                                                        // DM-сообщении (ModifyVirtuesStepAsync кеширует
+                                                                                                        // DmMessageId, см. точку входа на 4.3).
+                                                                                                        lock (session.Gate)
+                                                                                                        {
+                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
+                                                                                                            session.FinishingTarget = null;
+                                                                                                            session.FinishingSubgroup = null;
+                                                                                                            session.MfSelectedForRemoval = null;
                                                         }
-                                                        // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
-                                                        lock (session.Gate)
-                                                        {
-                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                            session.FinishingTarget = null;
-                                                            session.FinishingSubgroup = null;
-                                                        }
-                                                        await CommitDraftAsync(component, session);
 
-                                                        try
-                                                        {
-                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                            await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3: {ex.Message}");
-                                                        }
-                                                        await component.FollowupAsync("↩️ Возврат к Шагу 4.3 (добродетели).", ephemeral: true);
-                                                        return;
-                                                    }
+                                                                                                        try
+                                                                                                        {
+                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                                            await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
+                                                                                                        }
+                                                                                                        catch (Exception ex)
+                                                                                                        {
+                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3: {ex.Message}");
+                                                                                                        }
+                                                                                                        await component.FollowupAsync("↩️ Возврат к Шагу 4.3 (добродетели).", ephemeral: true);
+                                                                                                        return;
+                                                                                                    }
 
                                                 case VampireWizardAction.FinishingBackFromSubgroup:
                                                     {
