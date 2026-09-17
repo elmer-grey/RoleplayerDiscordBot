@@ -224,6 +224,22 @@ public static class VampireMeritsFlawsResolver
         return Decision.Ok($"«{canonical}» убрано.");
     }
 
+        /// <summary>Полностью очистить Достоинства персонажа (для «Сбросить этот шаг»).</summary>
+        public static void RemoveAllMerits(VampireCharacter draft)
+        {
+            if (draft == null) throw new ArgumentNullException(nameof(draft));
+            if (draft.Merits == null || draft.Merits.Count == 0) return;
+            draft.Merits = new System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        /// <summary>Полностью очистить Недостатки персонажа (для «Сбросить этот шаг»).</summary>
+        public static void RemoveAllFlaws(VampireCharacter draft)
+        {
+            if (draft == null) throw new ArgumentNullException(nameof(draft));
+            if (draft.Flaws == null || draft.Flaws.Count == 0) return;
+            draft.Flaws = new System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
     // ─── Helpers ───────────────────────────────────────────────────
 
     /// <summary>

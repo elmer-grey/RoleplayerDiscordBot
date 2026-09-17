@@ -68,6 +68,19 @@ public enum VampireWizardAdvantagesSubStep
 ///   <item><see cref="Field"/> — выбор конкретного поля и знака (+/−).</item>
 /// </list>
 /// </remarks>
+/// <summary>
+/// Шаг 5.1 (Merits/Flaws): какой раздел сейчас открыт в каскадном select.
+/// Используется для фильтрации второго selectmenu: показываются либо
+/// только Достоинства, либо только Недостатки.
+/// </summary>
+public enum VampireMfKind
+{
+    /// <summary>Игрок открыл каталог Достоинств.</summary>
+    Merit = 1,
+    /// <summary>Игрок открыл каталог Недостатков.</summary>
+    Flaw = 2,
+}
+
 public enum VampireFreebieCascadeStep
 {
     /// <summary>Не в каскаде: показываем Step 1 (выбор категории). Начальное состояние.</summary>
@@ -264,7 +277,12 @@ public sealed class VampireWizardSession
 
     /// <summary>Шаг 5.1: ключ выбранного для удаления Достоинства/Недостатка (формат: "merit:Имя" или "flaw:Имя"). null = ничего не выбрано.</summary>
     public string? MfSelectedForRemoval { get; set; }
-}
+
+        /// <summary>Шаг 5.1: какой раздел сейчас открыт (Merit / Flaw / None).
+        /// Управляет содержимым каскадного selectmenu каталога. Nullable —
+        /// null означает, что игрок ещё не открыл ни один каталог.</summary>
+        public VampireMfKind? MfSelectedKind { get; set; }
+    }
 
 /// <summary>
 /// Потокобезопасный реестр активных визардов по (GuildId, PlayerId).

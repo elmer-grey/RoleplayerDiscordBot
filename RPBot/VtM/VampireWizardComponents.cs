@@ -209,6 +209,8 @@ public enum VampireWizardAction
                 FinishingRemoveMf,
                 /// <summary>Шаг 5.1: «Сбросить этот шаг» — очистить Merits и Flaws.</summary>
                 FinishingResetMfStep,
+                                /// <summary>Шаг 5.1: подтверждение сброса (вторая стадия диалога).</summary>
+                                ConfirmResetMfStep,
                 /// <summary>Шаг 5.1 → 5.2: перейти к распределению свободных пунктов.</summary>
                 FinishingGoToFinishingStep,
                 /// <summary>Шаг 5.2 → 5.1: вернуться на Шаг 5.1 (только если Шаг 5.2 ещё не заморожен).</summary>
@@ -1877,30 +1879,39 @@ public static class VampireWizardComponents
     /// </remarks>
     public static MessageComponent BuildForMeritsFlawsStep(
         VampireCharacter draft,
-        string? selectedMfKey = null)
-    {
-        if (draft == null) throw new ArgumentNullException(nameof(draft));
-        if (draft.CharacterId == Guid.Empty)
-            throw new ArgumentException("CharacterId обязателен", nameof(draft));
+            string? selectedMfKey = null,
+            VampireMfKind? selectedKind = null)
+        {
+            if (draft == null) throw new ArgumentNullException(nameof(draft));
+            if (draft.CharacterId == Guid.Empty)
+                throw new ArgumentException("CharacterId обязателен", nameof(draft));
 
-        bool frozen = VampireFinishingResolver.IsStep5Finalized(draft);
+            bool frozen = VampireFinishingResolver.IsStep5Finalized(draft);
 
-        var cb = new ComponentBuilder();
+            var cb = new ComponentBuilder();
 
-        // Ряд 1: SelectMenu выбора раздела.
-        var sectionMenu = new SelectMenuBuilder()
-            .WithCustomId(BuildCustomId(VampireWizardAction.FinishingOpenMeritsCatalog, draft.CharacterId))
-            .WithPlaceholder(frozen
-                ? "🔒 Свободные очки были заморожены"
-                : "📋 Выберите раздел")
-            .AddOption("✅ Достоинства (Merits)", "merits")
-            .AddOption("⚠ Недостатки (Flaws)",   "flaws")
-            .WithDisabled(frozen);
-        cb.WithSelectMenu(sectionMenu, row: 0);
+            // Ряд 1: SelectMenu выбора раздела.
+            var sectionMenu = new SelectMenuBuilder()
+                .WithCustomId(BuildCustomId(VampireWizardAction.FinishingOpenMeritsCatalog, draft.CharacterId))
+                .WithPlaceholder(frozen
+                    ? "🔒 Свободные очки были заморожены"
+                    : "📋 Выберите раздел")
+                .AddOption("✅ Достоинства (Merits)", "merits")
+                .AddOption("⚠ Недостатки (Flaws)",   "flaws")
+                .WithDisabled(frozen);
+            cb.WithSelectMenu(sectionMenu, row: 0);
 
-        // Ряд 2: SelectMenu с пунктами выбранного раздела.
-        // По умолчанию — Достоинства (открывается первым для удобства).
-        bool meritSection = selectedMfKey == null || selectedMfKey == "merits" || selectedMfKey.StartsWith("merit:");
+            // Ряд 2: SelectMenu с пунктами выбранного раздела.
+            // По умолчанию — Достоинства (открывается первым для удобства).
+            // При выбранном для удаления пункте — раздел определяется по префиксу.
+            bool meritSection = selectedKind switch
+            {
+                VampireMfKind.Merit => true,
+                VampireMfKind.Flaw => false,
+                _ => selectedMfKey == null
+                     || selectedMfKey == "merits"
+                     || selectedMfKey.StartsWith("merit:")
+            };
         var itemsMenu = new SelectMenuBuilder()
             .WithCustomId(BuildCustomIdWithArg(
                 meritSection ? VampireWizardAction.FinishingAddMerit : VampireWizardAction.FinishingAddFlaw,
@@ -2191,6 +2202,7 @@ public static class VampireWizardComponents
             VampireWizardAction.FinishingPickMfToRemove => "finishing_pick_mf_to_remove",
             VampireWizardAction.FinishingRemoveMf     => "finishing_remove_mf",
             VampireWizardAction.FinishingResetMfStep  => "finishing_reset_mf",
+            VampireWizardAction.ConfirmResetMfStep  => "confirm_reset_mf",
             VampireWizardAction.FinishingGoToFinishingStep => "finishing_go_to_finishing",
             VampireWizardAction.FinishingBackToMfStep => "finishing_back_to_mf",
             VampireWizardAction.FinishingConfirmFinalize => "finishing_confirm_finalize",
@@ -2293,6 +2305,7 @@ public static class VampireWizardComponents
             case "finishing_pick_mf_to_remove": action = VampireWizardAction.FinishingPickMfToRemove; return true;
             case "finishing_remove_mf":    action = VampireWizardAction.FinishingRemoveMf;    return true;
             case "finishing_reset_mf":     action = VampireWizardAction.FinishingResetMfStep; return true;
+            case "confirm_reset_mf":       action = VampireWizardAction.ConfirmResetMfStep; return true;
             case "finishing_go_to_finishing": action = VampireWizardAction.FinishingGoToFinishingStep; return true;
             case "finishing_back_to_mf":   action = VampireWizardAction.FinishingBackToMfStep; return true;
             case "finishing_confirm_finalize": action = VampireWizardAction.FinishingConfirmFinalize; return true;

@@ -776,10 +776,11 @@ public static class VampireWizardDmHandler
             var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(
                 session.Draft,
-                session.MfSelectedForRemoval);
+                            session.MfSelectedForRemoval,
+                            session.MfSelectedKind);
 
-            await ReplaceAsync(dmChannel, session, "", components, embed);
-        }
+                        await ReplaceAsync(dmChannel, session, "", components, embed);
+                    }
 
         /// <summary>
         /// Локальная правка Шага 5.1 на месте (без delete+send).
@@ -794,8 +795,9 @@ public static class VampireWizardDmHandler
             var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(
                 session.Draft,
-                session.MfSelectedForRemoval);
+                            session.MfSelectedForRemoval,
+                            session.MfSelectedKind);
 
-            await ModifyAsync(dmChannel, session, "", components, embed);
-        }
+                        await ModifyAsync(dmChannel, session, "", components, embed);
+                    }
 }
