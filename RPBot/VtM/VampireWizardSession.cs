@@ -28,9 +28,15 @@ public enum VampireWizardStep
     Abilities = 3,
     /// <summary>Шаг 4: преимущества (дисциплины, факты био, добродетели).</summary>
     Advantages = 4,
-    /// <summary>Шаг 5: последние штрихи (человечность, воля, свободные пункты, достоинства/недостатки).</summary>
-    FinishingTouches = 5,
-
+    /// <summary>
+    /// Шаг 5.1 — выбор Достоинств и Недостатков (Merits/Flaws).
+    /// По V20 стр. 86 сумма цен Flaws ≤ 7; Merits — без ограничений.
+    /// Сделан отдельным шагом, чтобы итоговый пул Шага 5.2 уже учитывал
+    /// +Flaws/−Merits. Идёт ПЕРЕД <see cref="FinishingTouches"/>.
+    /// </summary>
+    MeritsFlaws = 5,
+    /// <summary>Шаг 5.2: последние штрихи (человечность, воля, распределение свободных пунктов, специализации).</summary>
+    FinishingTouches = 6,
     /// <summary>Все шаги пройдены, черновик сохранён.</summary>
     Completed = 99,
 }
@@ -255,6 +261,9 @@ public sealed class VampireWizardSession
 
     /// <summary>Шаг 5: выбранная подгруппа (например, "Physical" для Attribute, "Talents" для Ability). null = не выбрана.</summary>
     public string? FinishingSubgroup { get; set; }
+
+    /// <summary>Шаг 5.1: ключ выбранного для удаления Достоинства/Недостатка (формат: "merit:Имя" или "flaw:Имя"). null = ничего не выбрано.</summary>
+    public string? MfSelectedForRemoval { get; set; }
 }
 
 /// <summary>

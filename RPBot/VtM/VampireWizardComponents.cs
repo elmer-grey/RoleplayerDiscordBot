@@ -193,6 +193,31 @@ public enum VampireWizardAction
                 /// <summary>Вернуться на Шаг 4.3 (Добродетели).</summary>
                 BackToAdvantages,
 
+                // ── Шаг 5.1 «Достоинства и Недостатки» (Merits/Flaws) ─────
+
+                /// <summary>Шаг 5.1: открыть каталог Достоинств для выбора. Action-arg = пусто.</summary>
+                FinishingOpenMeritsCatalog,
+                /// <summary>Шаг 5.1: открыть каталог Недостатков для выбора. Action-arg = пусто.</summary>
+                FinishingOpenFlawsCatalog,
+                /// <summary>Шаг 5.1: добавить выбранное Достоинство из каталога. Action-arg = canonical name.</summary>
+                FinishingAddMerit,
+                /// <summary>Шаг 5.1: добавить выбранный Недостаток из каталога. Action-arg = canonical name.</summary>
+                FinishingAddFlaw,
+                /// <summary>Шаг 5.1: SelectMenu выбора ДиН для удаления. Action-arg = пусто.</summary>
+                FinishingPickMfToRemove,
+                /// <summary>Шаг 5.1: удалить ранее выбранный ДиН. Action-arg = пусто (берётся из MfSelectedForRemoval).</summary>
+                FinishingRemoveMf,
+                /// <summary>Шаг 5.1: «Сбросить этот шаг» — очистить Merits и Flaws.</summary>
+                FinishingResetMfStep,
+                /// <summary>Шаг 5.1 → 5.2: перейти к распределению свободных пунктов.</summary>
+                FinishingGoToFinishingStep,
+                /// <summary>Шаг 5.2 → 5.1: вернуться на Шаг 5.1 (только если Шаг 5.2 ещё не заморожен).</summary>
+                FinishingBackToMfStep,
+                /// <summary>Шаг 5.2: первое нажатие «Заморозить» — открыть диалог подтверждения.</summary>
+                FinishingConfirmFinalize,
+                /// <summary>Шаг 5.2: второе нажатие — применить заморозку (Step5Finalized = true).</summary>
+                FinishingApplyFinalize,
+
                 // ── «Черновой лист» после Шага 5 ─────────────────────────────────
 
                 /// <summary>Сохранить черновой лист персонажа (финализирует черновик).
@@ -1834,6 +1859,197 @@ public static class VampireWizardComponents
             .Build();
     }
 
+    /// <summary>
+    /// UI Шага 5.1 — выбор Достоинств и Недостатков (Merits/Flaws) по каталогу V20.
+    /// </summary>
+    /// <remarks>
+    /// <para>Структура рядов (по согласованию с игроком):</para>
+    /// <list type="number">
+    /// <item>Ряд 1 — SelectMenu «Раздел: Достоинства / Недостатки» (открывает каталог).</item>
+    /// <item>Ряд 2 — SelectMenu с пунктами выбранного раздела (для добавления).</item>
+    /// <item>Ряд 3 — SelectMenu «Мои ДиН» (список уже выбранных — для последующего удаления).</item>
+    /// <item>Ряд 4 — кнопка «❌ Удалить выбранный».</item>
+    /// <item>Ряд 5 — навигация: «⬅ Назад (4.3)», «Сбросить этот шаг», «Далее → (5.2)».</item>
+    /// </list>
+    /// <para>Если Шаг 5 уже заморожен (<c>Step5Finalized == true</c>), ряды 1–4
+    /// блокируются (<c>IsDisabled = true</c>) с placeholder «🔒 Свободные очки были
+    /// заморожены». Доступна только навигация (ряд 5).</para>
+    /// </remarks>
+    public static MessageComponent BuildForMeritsFlawsStep(
+        VampireCharacter draft,
+        string? selectedMfKey = null)
+    {
+        if (draft == null) throw new ArgumentNullException(nameof(draft));
+        if (draft.CharacterId == Guid.Empty)
+            throw new ArgumentException("CharacterId обязателен", nameof(draft));
+
+        bool frozen = VampireFinishingResolver.IsStep5Finalized(draft);
+
+        var cb = new ComponentBuilder();
+
+        // Ряд 1: SelectMenu выбора раздела.
+        var sectionMenu = new SelectMenuBuilder()
+            .WithCustomId(BuildCustomId(VampireWizardAction.FinishingOpenMeritsCatalog, draft.CharacterId))
+            .WithPlaceholder(frozen
+                ? "🔒 Свободные очки были заморожены"
+                : "📋 Выберите раздел")
+            .AddOption("✅ Достоинства (Merits)", "merits")
+            .AddOption("⚠ Недостатки (Flaws)",   "flaws")
+            .WithDisabled(frozen);
+        cb.WithSelectMenu(sectionMenu, row: 0);
+
+        // Ряд 2: SelectMenu с пунктами выбранного раздела.
+        // По умолчанию — Достоинства (открывается первым для удобства).
+        bool meritSection = selectedMfKey == null || selectedMfKey == "merits" || selectedMfKey.StartsWith("merit:");
+        var itemsMenu = new SelectMenuBuilder()
+            .WithCustomId(BuildCustomIdWithArg(
+                meritSection ? VampireWizardAction.FinishingAddMerit : VampireWizardAction.FinishingAddFlaw,
+                draft.CharacterId, ""))
+            .WithPlaceholder(frozen
+                ? "🔒 Выбор заблокирован"
+                : (meritSection ? "Выберите достоинство:" : "Выберите недостаток:"))
+            .WithDisabled(frozen);
+        if (meritSection)
+        {
+            foreach (var m in VampireMeritsFlawsCatalog.Merits)
+            {
+                var label = $"{m.Name} — {m.Cost}";
+                if (label.Length > 100) label = label.Substring(0, 99) + "…";
+                itemsMenu.AddOption(label, m.Name);
+            }
+        }
+        else
+        {
+            foreach (var f in VampireMeritsFlawsCatalog.Flaws)
+            {
+                var label = $"{f.Name} — {f.Cost}";
+                if (label.Length > 100) label = label.Substring(0, 99) + "…";
+                itemsMenu.AddOption(label, f.Name);
+            }
+        }
+        cb.WithSelectMenu(itemsMenu, row: 1);
+
+        // Ряд 3: SelectMenu «Мои ДиН» (для последующего удаления).
+        var myMenu = new SelectMenuBuilder()
+            .WithCustomId(BuildCustomId(VampireWizardAction.FinishingPickMfToRemove, draft.CharacterId))
+            .WithPlaceholder(CountSelectedMf(draft) == 0
+                ? "Нет выбранных"
+                : "Выберите для удаления")
+            .WithDisabled(frozen || CountSelectedMf(draft) == 0);
+        int added = 0;
+        if (draft.Merits != null)
+            foreach (var kv in draft.Merits)
+            {
+                var label = $"Достоинство: {kv.Key} ({kv.Value})";
+                if (label.Length > 100) label = label.Substring(0, 99) + "…";
+                myMenu.AddOption(label, "merit:" + kv.Key);
+                added++;
+            }
+        if (draft.Flaws != null)
+            foreach (var kv in draft.Flaws)
+            {
+                var label = $"Недостаток: {kv.Key} ({kv.Value})";
+                if (label.Length > 100) label = label.Substring(0, 99) + "…";
+                myMenu.AddOption(label, "flaw:" + kv.Key);
+                added++;
+            }
+        // При выбранном для удаления пункте — он подсвечен в placeholder.
+        if (selectedMfKey != null)
+        {
+            myMenu.WithPlaceholder($"Выбрано для удаления: {selectedMfKey}");
+        }
+        if (added > 0) cb.WithSelectMenu(myMenu, row: 2);
+
+        // Ряд 4: кнопка удаления (рядом с меню — не помещаются, поэтому отдельный ряд).
+        bool canRemove = !frozen && !string.IsNullOrEmpty(selectedMfKey);
+        cb.WithButton("❌ Удалить выбранный",
+            BuildCustomId(VampireWizardAction.FinishingRemoveMf, draft.CharacterId),
+            ButtonStyle.Danger,
+            disabled: !canRemove,
+            row: 3);
+
+        // Ряд 5: навигация.
+        cb.WithButton("⬅ Назад (4.3)",
+            BuildCustomId(VampireWizardAction.BackToAdvantages, draft.CharacterId),
+            ButtonStyle.Secondary,
+            row: 4)
+          .WithButton("Сбросить этот шаг",
+            BuildCustomId(VampireWizardAction.FinishingResetMfStep, draft.CharacterId),
+            ButtonStyle.Danger,
+              disabled: frozen || (CountSelectedMf(draft) == 0),
+              row: 4)
+          .WithButton("Далее → (5.2)",
+              BuildCustomId(VampireWizardAction.FinishingGoToFinishingStep, draft.CharacterId),
+              ButtonStyle.Success,
+              row: 4);
+
+        return cb.Build();
+    }
+
+    /// <summary>
+    /// Embed Шага 5.1: статус, выбор, остаток свободных пунктов с учётом ДиН.
+    /// </summary>
+    public static Embed BuildMeritsFlawsEmbed(VampireCharacter draft)
+    {
+        if (draft == null) throw new ArgumentNullException(nameof(draft));
+
+        bool frozen = VampireFinishingResolver.IsStep5Finalized(draft);
+        int meritsSum = VampireMeritsFlawsResolver.MeritsCost(draft);
+        int flawsSum = VampireMeritsFlawsResolver.FlawsCost(draft);
+        int basePool = VampireFinishingResolver.BaseFreebiePool;
+        int effective = VampireFinishingResolver.EffectiveFreebiePool(draft);
+        bool overflow = VampireMeritsFlawsResolver.MeritsCost(draft) >
+                        basePool + VampireMeritsFlawsResolver.FlawsCost(draft);
+
+        var eb = new EmbedBuilder()
+            .WithTitle("Шаг 5.1 — Достоинства и Недостатки")
+            .WithColor(Discord.Color.DarkPurple)
+            .WithDescription(
+                "По правилам V20 стр. 86:\n" +
+                "• Достоинства — без ограничений.\n" +
+                "• Недостатки — сумма цен не более 7 пунктов.\n" +
+                "Merits уменьшают свободные пункты Шага 5.2, Flaws их увеличивают.");
+
+        // Блок «Что выбрано».
+        var sb = new System.Text.StringBuilder();
+        int mCount = draft.Merits?.Count ?? 0;
+        int fCount = draft.Flaws?.Count ?? 0;
+        if (mCount > 0)
+        {
+            sb.AppendLine($"**Достоинства** ({mCount} шт., сумма −{meritsSum}):");
+            foreach (var kv in draft.Merits!)
+                sb.AppendLine($"  • {kv.Key} ({kv.Value})");
+        }
+        if (fCount > 0)
+        {
+            sb.AppendLine($"**Недостатки** ({fCount} шт., сумма +{flawsSum}):");
+            foreach (var kv in draft.Flaws!)
+                sb.AppendLine($"  • {kv.Key} ({kv.Value})");
+        }
+        if (mCount == 0 && fCount == 0)
+            sb.AppendLine("Пока ничего не выбрано.");
+        eb.AddField("Что выбрано", sb.ToString(), inline: false);
+
+        // Блок остатка.
+        string remainingLine = frozen
+            ? "🔒 Свободные очки были заморожены"
+            : $"Базовый пул: **{basePool}**" +
+              (flawsSum > 0 ? $"  +  Flaws: **+{flawsSum}**" : "") +
+              (meritsSum > 0 ? $"  −  Merits: **−{meritsSum}**" : "") +
+              $"\n**Свободных пунктов для Шага 5.2: {effective}**";
+        if (overflow && !frozen)
+            remainingLine += "\n⚠ Сумма Merits превышает базовый пул — сначала добавьте Flaws.";
+        eb.AddField("Свободные пункты", remainingLine, inline: false);
+
+        if (frozen)
+            eb.WithFooter("🔒 Шаг 5.2 заморожен. Выбор Достоинств и Недостатков заблокирован.");
+
+        return eb.Build();
+    }
+
+    private static int CountSelectedMf(VampireCharacter c)
+        => (c.Merits?.Count ?? 0) + (c.Flaws?.Count ?? 0);
+
     public static string BuildCustomId(VampireWizardAction action, Guid characterId)
         => $"{Prefix}:{ActionToString(action)}:{characterId:N}";
 
@@ -1968,7 +2184,18 @@ public static class VampireWizardComponents
             VampireWizardAction.FinishingBackFromSubgroup => "finishing_back_from_subgroup",
             VampireWizardAction.FinishingBackFromField   => "finishing_back_from_field",
             VampireWizardAction.BackToAdvantages     => "back_to_advantages",
-            VampireWizardAction.SaveSheet            => "save_sheet",
+            VampireWizardAction.FinishingOpenMeritsCatalog => "finishing_open_merits",
+            VampireWizardAction.FinishingOpenFlawsCatalog  => "finishing_open_flaws",
+            VampireWizardAction.FinishingAddMerit     => "finishing_add_merit",
+            VampireWizardAction.FinishingAddFlaw      => "finishing_add_flaw",
+            VampireWizardAction.FinishingPickMfToRemove => "finishing_pick_mf_to_remove",
+            VampireWizardAction.FinishingRemoveMf     => "finishing_remove_mf",
+            VampireWizardAction.FinishingResetMfStep  => "finishing_reset_mf",
+            VampireWizardAction.FinishingGoToFinishingStep => "finishing_go_to_finishing",
+            VampireWizardAction.FinishingBackToMfStep => "finishing_back_to_mf",
+            VampireWizardAction.FinishingConfirmFinalize => "finishing_confirm_finalize",
+            VampireWizardAction.FinishingApplyFinalize   => "finishing_apply_finalize",
+            VampireWizardAction.SaveSheet             => "save_sheet",
             VampireWizardAction.EditSheet            => "edit_sheet",
             _ => throw new InvalidEnumArgumentException(nameof(action), (int)action, typeof(VampireWizardAction)),
     };
@@ -2059,6 +2286,17 @@ public static class VampireWizardComponents
             case "finishing_back_from_subgroup": action = VampireWizardAction.FinishingBackFromSubgroup; return true;
             case "finishing_back_from_field":   action = VampireWizardAction.FinishingBackFromField;   return true;
             case "back_to_advantages":     action = VampireWizardAction.BackToAdvantages;     return true;
+            case "finishing_open_merits":  action = VampireWizardAction.FinishingOpenMeritsCatalog; return true;
+            case "finishing_open_flaws":   action = VampireWizardAction.FinishingOpenFlawsCatalog;  return true;
+            case "finishing_add_merit":    action = VampireWizardAction.FinishingAddMerit;    return true;
+            case "finishing_add_flaw":     action = VampireWizardAction.FinishingAddFlaw;     return true;
+            case "finishing_pick_mf_to_remove": action = VampireWizardAction.FinishingPickMfToRemove; return true;
+            case "finishing_remove_mf":    action = VampireWizardAction.FinishingRemoveMf;    return true;
+            case "finishing_reset_mf":     action = VampireWizardAction.FinishingResetMfStep; return true;
+            case "finishing_go_to_finishing": action = VampireWizardAction.FinishingGoToFinishingStep; return true;
+            case "finishing_back_to_mf":   action = VampireWizardAction.FinishingBackToMfStep; return true;
+            case "finishing_confirm_finalize": action = VampireWizardAction.FinishingConfirmFinalize; return true;
+            case "finishing_apply_finalize":   action = VampireWizardAction.FinishingApplyFinalize;   return true;
             case "save_sheet":             action = VampireWizardAction.SaveSheet;            return true;
             case "edit_sheet":             action = VampireWizardAction.EditSheet;            return true;
             default:               action = default;                         return false;
