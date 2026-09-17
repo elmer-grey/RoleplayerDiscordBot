@@ -287,6 +287,13 @@ namespace RPBot.VtM
                         // чтобы лист был виден в /vampire_show. На Этапе 3 будет отдельное поле.
                         draft.CharacterName = draft.PlayerName;
                     }
+
+                    // Автообновление HelpNotes: справка привязана к реальным значениям
+                    // персонажа, поэтому собираем её при каждом сохранении черновика.
+                    // Пустой bundle (персонаж ещё не заполнен) тоже допустим —
+                    // кнопка «Справка» тогда покажет только Lead + Items каталога.
+                    draft.HelpNotes = VampireHelpBundleBuilder.Build(draft);
+
                     return UpsertAsync(draft, ct);
                 }
 
