@@ -19,12 +19,14 @@ namespace RPBot.VtM
         Clan,
         /// <summary>Открыть/скрыть блок «Мораль» (Путь, расстройства, проверка совести).</summary>
         Morality,
-        /// <summary>Открыть/скрыть блок «Опыт» (начисление/трата).</summary>
+        /// <summary>Открыть блок «Опыт» (начисление/трата).</summary>
         Experience,
         /// <summary>Открыть блок «Ярость» (проверка сопротивления ярости V20 стр. 322-325, #42).</summary>
         Frenzy,
         /// <summary>Переключить «активность» персонажа для бросков (только если у игрока несколько чарников).</summary>
         ToggleActive,
+        /// <summary>Открыть справку по этому персонажу (HelpBundle) в личке.</summary>
+        Help,
     }
 
     /// <summary>
@@ -51,6 +53,7 @@ namespace RPBot.VtM
         private const string ButtonLabelFrenzy      = "🔥 Ярость";
         private const string ButtonLabelActive      = "✅ Активный";
         private const string ButtonLabelInactive    = "❌ Неактивный";
+        private const string ButtonLabelHelp        = "ℹ️ Справка";
 
             /// <summary>
             /// Собрать кнопки под листом в одном ActionRow.
@@ -118,6 +121,11 @@ namespace RPBot.VtM
                     }
                 }
 
+                // Кнопка «ℹ️ Справка» — третий ряд. Открывает HelpBundle по этому чарнику.
+                cb.WithButton(ButtonLabelHelp,
+                    BuildCustomId(VampireSheetAction.Help, character.CharacterId),
+                    ButtonStyle.Secondary, row: 2);
+
                 return cb.Build();
             }
 
@@ -178,6 +186,7 @@ namespace RPBot.VtM
             VampireSheetAction.Experience   => "xp",
             VampireSheetAction.Frenzy       => "frenzy",
             VampireSheetAction.ToggleActive => "active",
+            VampireSheetAction.Help         => "help",
             _ => throw new InvalidEnumArgumentException(nameof(action), (int)action, typeof(VampireSheetAction)),
         };
 
@@ -193,6 +202,7 @@ namespace RPBot.VtM
                 case "xp":     action = VampireSheetAction.Experience;   return true;
                 case "frenzy": action = VampireSheetAction.Frenzy;       return true;
                 case "active": action = VampireSheetAction.ToggleActive; return true;
+                case "help":   action = VampireSheetAction.Help;         return true;
                 default:       action = default;                          return false;
             }
         }

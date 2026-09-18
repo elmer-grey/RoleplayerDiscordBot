@@ -97,6 +97,56 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.ToggleActive:
                 await ToggleActiveAsync(component, storage, character, charId);
                 return;
+            case VampireSheetAction.Help:
+            {
+                // Кнопка «ℹ️ Справка» — открывает HelpBundle (SelectMenu + первая секция)
+                // в личке игрока. Тоггл: если сообщение уже есть — закрываем,
+                // иначе публикуем.
+                if (character.PlayerId != component.User.Id)
+                {
+                    await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    return;
+                }
+
+                var index = new VampireDmBlockIndex(component.User.Id);
+                await index.LoadAsync();
+                var helpKey = $"help:{charId:N}";
+                var existing = index.Get(helpKey, DmBlockKind.Help);
+                if (existing != null)
+                {
+                    try
+                    {
+                        var ch = await component.User.CreateDMChannelAsync();
+                        var msg = await ch.GetMessageAsync(existing.MessageId);
+                        if (msg is IUserMessage um)
+                            await um.DeleteAsync();
+                    }
+                    catch { /* игнор */ }
+                    await index.ClearAsync(helpKey, DmBlockKind.Help);
+                    await component.RespondAsync("Скрыл справку.", ephemeral: true);
+                    return;
+                }
+
+                var firstSection = VampireHelpCatalog.AllSections()[0];
+                var cb2 = new ComponentBuilder()
+                    .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(firstSection.Key))
+                    .WithButton("◀ Назад",
+                        VampireHelpComponents.BuildNavId(firstSection.Key),
+                        ButtonStyle.Secondary, disabled: true)
+                    .WithButton("Вперёд ▶",
+                        VampireHelpComponents.BuildNavId(firstSection.Key),
+                        ButtonStyle.Secondary, disabled: false)
+                    .WithButton("Закрыть",
+                        $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
+                        ButtonStyle.Danger);
+                var dm = await component.User.CreateDMChannelAsync();
+                var helpMsg = await dm.SendMessageAsync(
+                    embed: VampireHelpEmbed.Build(firstSection.Key, character),
+                    components: cb2.Build());
+                await index.SetAsync(helpKey, DmBlockKind.Help, dm.Id, helpMsg.Id);
+                await component.RespondAsync("Открыл справку в личке.", ephemeral: true);
+                return;
+            }
             default:
                 await component.RespondAsync("⚠️ Неизвестное действие кнопки.", ephemeral: true);
                 return;

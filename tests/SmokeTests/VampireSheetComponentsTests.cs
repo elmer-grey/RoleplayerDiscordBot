@@ -29,8 +29,10 @@ public class VampireSheetComponentsTests
     {
         var c = NewCharacter();
         var mc = VampireSheetComponents.Build(c);
-        var (_, buttons) = Unwrap(mc);
-        Assert.Equal(5, buttons.Length);
+        var rows = mc.Components.OfType<ActionRowComponent>().ToList();
+        Assert.Equal(2, rows.Count);
+        var firstRowButtons = rows[0].Components.OfType<ButtonComponent>().ToArray();
+        Assert.Equal(5, firstRowButtons.Length);
     }
 
     [Fact]
@@ -38,8 +40,9 @@ public class VampireSheetComponentsTests
     {
         var c = NewCharacter();
         var mc = VampireSheetComponents.Build(c);
-        var (_, buttons) = Unwrap(mc);
-        Assert.All(buttons, b =>
+        var rows = mc.Components.OfType<ActionRowComponent>().ToList();
+        var firstRowButtons = rows[0].Components.OfType<ButtonComponent>().ToArray();
+        Assert.All(firstRowButtons, b =>
         {
             if (b.Label == "Клан" || b.Label == "Мораль")
                 Assert.Equal(ButtonStyle.Secondary, b.Style);
@@ -67,8 +70,11 @@ public class VampireSheetComponentsTests
     {
         var c = NewCharacter();
         var mc = VampireSheetComponents.Build(c);
-        var (_, buttons) = Unwrap(mc);
-        foreach (var b in buttons)
+        var rows = mc.Components.OfType<ActionRowComponent>().ToList();
+        // Теперь лист имеет 2 ряда: основные кнопки + «Справка».
+        var allButtons = rows.SelectMany(r => r.Components.OfType<ButtonComponent>()).ToArray();
+        Assert.Contains(allButtons, b => b.Label == "ℹ️ Справка");
+        foreach (var b in allButtons)
         {
             Assert.True(VampireSheetComponents.TryParse(b.CustomId!, out var action, out var id));
             Assert.Equal(c.CharacterId, id);
@@ -77,7 +83,8 @@ public class VampireSheetComponentsTests
                               or VampireSheetAction.Health
                               or VampireSheetAction.Clan
                               or VampireSheetAction.Morality
-                              or VampireSheetAction.Experience);
+                              or VampireSheetAction.Experience
+                              or VampireSheetAction.Help);
         }
     }
 
@@ -113,19 +120,27 @@ public class VampireSheetComponentsTests
         var c = NewCharacter();
         var mc = VampireSheetComponents.Build(c, showExperienceButton: true);
         var rows = mc.Components.OfType<ActionRowComponent>().ToList();
-        Assert.Equal(2, rows.Count);
+        // 1-й ряд: 5 основных кнопок.
+        // 2-й ряд: Опыт (+ опционально Frenzy).
+        // 3-й ряд: «ℹ️ Справка».
+        Assert.Equal(3, rows.Count);
         Assert.Equal(5, rows[0].Components.OfType<ButtonComponent>().Count());
         var xpButton = Assert.Single(rows[1].Components.OfType<ButtonComponent>());
         Assert.Equal("Опыт", xpButton.Label);
         Assert.Equal(ButtonStyle.Success, xpButton.Style);
+        // 3-й ряд — кнопка Справка.
+        var helpButton = Assert.Single(rows[2].Components.OfType<ButtonComponent>());
+        Assert.Equal("ℹ️ Справка", helpButton.Label);
     }
 
     [Fact]
-    public void Build_WithoutExperienceButton_HasOneRow()
+    public void Build_WithoutExperienceButton_HasTwoRows()
     {
         var c = NewCharacter();
         var mc = VampireSheetComponents.Build(c);
-        Assert.Single(mc.Components);
+        // 1 ряд — 5 основных кнопок, 2 ряд — кнопка Справка.
+        var rows = mc.Components.OfType<ActionRowComponent>().ToList();
+        Assert.Equal(2, rows.Count);
     }
 
     [Fact]

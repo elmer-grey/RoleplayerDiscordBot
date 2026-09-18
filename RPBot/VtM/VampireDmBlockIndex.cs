@@ -24,6 +24,8 @@ namespace RPBot.VtM
         Frenzy,
         /// <summary>Блок «Клан» (дисциплины + изъян).</summary>
         Clan,
+        /// <summary>Сообщение-справка (HelpBundle) под листом.</summary>
+        Help,
     }
 
     /// <summary>
