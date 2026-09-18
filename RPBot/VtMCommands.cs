@@ -1354,7 +1354,7 @@ public sealed class VampireCommands
                                                     {
                                                         // Сохранение черновика: фиксируем черновик, если
                                                         // имя не задано — открываем ввод имени, иначе
-                                                        // публикуем лист в DM и закрываем сессию.
+                                                        // спрашиваем аватарку (если пусто), иначе публикуем.
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
                                                             await component.FollowupEphemeralAsync("⚠️ Сохранение доступно только из Шага 5.");
@@ -1372,7 +1372,14 @@ public sealed class VampireCommands
                                                             return;
                                                         }
 
-                                                        // Имя уже задано — публикуем лист и закрываем сессию.
+                                                        // Если аватарка ещё не задана — спросим через кнопки.
+                                                        if (string.IsNullOrWhiteSpace(session.Draft.AvatarUrl))
+                                                        {
+                                                            await PromptForAvatarAsync(component, session);
+                                                            return;
+                                                        }
+
+                                                        // Всё есть — публикуем лист и закрываем сессию.
                                                         await component.FollowupEphemeralAsync(
                                                             "💾 Сохраняю лист…", delaySeconds: 2);
                                                         await VampireWizardCommands.PublishFinalSheetAsync(component.User, session);
@@ -2180,6 +2187,49 @@ public sealed class VampireCommands
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Шлёт в DM сообщение с тремя кнопками для опциональной аватарки.
+    /// Вызывается из SaveSheet, если AvatarUrl ещё пуст. После выбора
+    /// «Картинкой» / «Ссылкой» — следующее DM-сообщение игрока обрабатывается
+    /// в Program.cs (TryHandleWizardAvatarDirectMessageAsync).
+    /// После выбора «Пропустить» или таймаута — лист публикуется без аватарки.
+    /// </summary>
+    private static async Task PromptForAvatarAsync(
+        SocketMessageComponent component,
+        VampireWizardSession session)
+    {
+        var channel = await session.GetOrCreateDmChannelAsync(component.User);
+
+        // Чистим старые ask/error-сообщения.
+        await TryDeletePendingWizardMessagesAsync(channel, session);
+
+        // Удаляем превью-лист (как это делает PublishFinalSheetAsync).
+        if (session.DmMessageId is ulong previewId)
+        {
+            try
+            {
+                var prev = await channel.GetMessageAsync(previewId);
+                if (prev is IUserMessage prevUm) await prevUm.DeleteAsync();
+            }
+            catch { /* игнор */ }
+            session.DmMessageId = null;
+        }
+
+        var prompt = await channel.SendMessageAsync(
+            "🖼 **Хотите добавить аватарку для листа?**\n" +
+            "• **📷 Картинкой** — пришлите файл-вложение в следующем сообщении.\n" +
+            "• **🔗 Ссылкой** — пришлите https-ссылку на jpg/png/webp (imgur, Discord, pinterest, tenor).\n" +
+            "• **⏭ Пропустить** — лист опубликуется без аватарки.\n\n" +
+            "_Если не ответите за 2 минуты — пропущу автоматически._",
+            components: VampireWizardAvatarComponents.BuildButtons(session.Draft.CharacterId));
+
+        session.PendingAskMessageId = prompt.Id;
+        session.PendingField = null; // не текстовое поле, а кнопочный выбор
+
+        await component.FollowupEphemeralAsync(
+            "📨 Запросил аватарку в личке. Сделайте выбор или пропустите.", delaySeconds: 2);
     }
 
     /// <summary>

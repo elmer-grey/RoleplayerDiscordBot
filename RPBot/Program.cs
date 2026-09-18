@@ -6618,6 +6618,11 @@ await Task.CompletedTask;
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
+                    if (cid.StartsWith(VampireWizardAvatarComponents.Prefix + ":", StringComparison.Ordinal))
+                    {
+                        await HandleWizardAvatarButtonAsync(component);
+                        return;
+                    }
                     if (cid.StartsWith(VampireExperienceComponents.Prefix, StringComparison.Ordinal))
                     {
                         await vampire.HandleExperienceButtonAsync(component);
@@ -6685,6 +6690,62 @@ await Task.CompletedTask;
                     }
     break;
     }
+}
+
+/// <summary>
+/// Обработка кнопок vtm_wizav:* из шага SaveSheet:
+/// «📷 Картинкой» / «🔗 Ссылкой» / «⏭ Пропустить».
+/// </summary>
+private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent component)
+{
+    var cid = component.Data.CustomId;
+    if (!VampireWizardAvatarComponents.TryParse(cid, out var action, out var characterId))
+    {
+        await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: true);
+        return;
+    }
+
+    var userId = component.User.Id;
+
+    if (action == VampireWizardAvatarComponents.Action.Skip)
+    {
+        VampireWizardAvatarRegistry.Instance.Cancel(userId);
+        // Сообщение-подсказку можно удалить/отредактировать; лист публикуем.
+        await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+        // Публикация листа.
+        var skipSession = VampireWizardRegistry.Instance.GetByUser(userId);
+        if (skipSession != null && skipSession.GuildId == component.GuildId.GetValueOrDefault())
+        {
+            try
+            {
+                await VampireWizardCommands.PublishFinalSheetAsync(component.User, skipSession);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord,
+                    $"Ошибка публикации листа после Skip аватарки: {ex.Message}");
+            }
+        }
+        return;
+    }
+
+    // Для attach/link — переводим реестр в режим ожидания сообщения.
+    var input = action == VampireWizardAvatarComponents.Action.AwaitingAttach
+        ? VampireWizardAvatarRegistry.WizardAvatarInput.AwaitingAttach
+        : VampireWizardAvatarRegistry.WizardAvatarInput.AwaitingLink;
+
+    // Ищем сессию визарда, чтобы знать guildId/characterId.
+    var session = VampireWizardRegistry.Instance.GetByUser(userId);
+    ulong guildId = session?.GuildId ?? component.GuildId.GetValueOrDefault();
+
+    VampireWizardAvatarRegistry.Instance.Begin(
+        userId, guildId, characterId, input, 0);
+
+    string msg = action == VampireWizardAvatarComponents.Action.AwaitingAttach
+        ? "📷 Пришлите изображение-вложением в следующем сообщении."
+        : "🔗 Пришлите https-ссылку (jpg/png/webp, discord/imgur/pinterest/tenor).";
+
+    await component.RespondAsync(msg + "\n_Таймаут 2 минуты._", ephemeral: true);
 }
 
 private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage message)
@@ -7241,6 +7302,90 @@ private static async Task<bool> HandleBioEditAvatarAsync(
     return true;
 }
 
+/// <summary>
+/// Обработка DM-сообщения игрока, когда он только что выбрал «📷 Картинкой»
+/// или «🔗 Ссылкой» в шаге SaveSheet. Возвращает true, если сообщение было
+/// обработано (и значит дальше wizard DM-handler его не трогает).
+/// </summary>
+private async Task<bool> TryHandleWizardAvatarDirectMessageAsync(SocketUserMessage message)
+{
+    if (!(message.Channel is IDMChannel)) return false;
+    if (message.Author.IsBot) return false;
+
+    var userId = message.Author.Id;
+    var state = VampireWizardAvatarRegistry.Instance.Get(userId);
+    if (state == null) return false; // никто не ждёт аватарку
+
+    // Таймаут 2 минуты — отменяем и публикуем без аватарки.
+    if ((DateTimeOffset.UtcNow - state.StartedAtUtc).TotalMinutes > 2)
+    {
+        VampireWizardAvatarRegistry.Instance.Cancel(userId);
+        var dm = (IDMChannel)message.Channel;
+        var note = await dm.SendMessageAsync("⏱ Время вышло. Публикую лист без аватарки.");
+        WizardMessageCleaner.ScheduleAsync(note, 10);
+        await PublishAfterAvatarAsync(message.Author, state.CharacterId, dm);
+        return true;
+    }
+
+    var dmChannel = (IDMChannel)message.Channel;
+    var validation = await VampireAvatarValidator.TryValidateAsync(message);
+    if (!validation.IsValid)
+    {
+        var ask = await dmChannel.SendMessageAsync(
+            $"⚠️ {validation.Error}\nПопробуйте ещё раз или нажмите ⏭ Пропустить.");
+        WizardMessageCleaner.ScheduleAsync(ask, 30);
+        return true;
+    }
+
+    // Сохраняем URL и публикуем лист.
+    var sessionForDraft = VampireWizardRegistry.Instance.GetByUser(userId);
+    if (sessionForDraft == null || sessionForDraft.Draft.CharacterId != state.CharacterId)
+    {
+        VampireWizardAvatarRegistry.Instance.Cancel(userId);
+        var err = await dmChannel.SendMessageAsync("❌ Сессия визарда не найдена.");
+        WizardMessageCleaner.ScheduleAsync(err, 10);
+        return true;
+    }
+    var draft = sessionForDraft.Draft;
+    if (draft.PlayerId != userId)
+    {
+        VampireWizardAvatarRegistry.Instance.Cancel(userId);
+        var err = await dmChannel.SendMessageAsync("⛔ Это не твой персонаж.");
+        WizardMessageCleaner.ScheduleAsync(err, 10);
+        return true;
+    }
+
+    draft.AvatarUrl = validation.Url!;
+    var storage2 = await VampireStorageCache.GetAsync(state.GuildId);
+    await storage2.UpsertDraftAsync(draft);
+
+    var ok = await dmChannel.SendMessageAsync("✅ Аватарка сохранена. Публикую лист.");
+    WizardMessageCleaner.ScheduleAsync(ok, 10);
+
+    VampireWizardAvatarRegistry.Instance.Cancel(userId);
+    await PublishAfterAvatarAsync(message.Author, state.CharacterId, dmChannel);
+    return true;
+}
+
+/// <summary>
+/// Публикация финального листа после выбора аватарки (или Skip/Timeout).
+/// </summary>
+private static async Task PublishAfterAvatarAsync(
+    SocketUser user, Guid characterId, IDMChannel dm)
+{
+    var session = VampireWizardRegistry.Instance.GetByUser(user.Id);
+    if (session == null || session.Draft.CharacterId != characterId) return;
+    try
+    {
+        await VampireWizardCommands.PublishFinalSheetAsync(user, session);
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Error(LogCategory.Discord,
+            $"Ошибка публикации листа после выбора аватарки: {ex.Message}");
+    }
+}
+
 private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessage message)
 {
     var text = (message.Content ?? string.Empty).Trim();
@@ -7349,6 +7494,8 @@ private static async Task TryDeleteAskMessageAsync(
     if (message.Channel is IDMChannel)
     {
     if (await TryHandleBioEditDirectMessageAsync(message))
+    return;
+    if (await TryHandleWizardAvatarDirectMessageAsync(message))
     return;
     if (await TryHandleWizardDirectMessageAsync(message))
     return;
