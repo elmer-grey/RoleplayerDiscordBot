@@ -90,23 +90,9 @@ public sealed class VampireDescriptionCommands
         switch (action)
         {
             case VampireDescriptionComponents.DescriptionAction.Edit:
+                // TODO: Батч Б — заменить на текстовый ввод в DM
+                // через VampireAskAndStore (не модалка, лимит 4000).
                 await component.RespondWithModalAsync(BuildBioModal(charId, character.Bio ?? ""));
-                return;
-
-            case VampireDescriptionComponents.DescriptionAction.Close:
-                // Скрываем интерактив: убираем кнопки, оставляя embed.
-                try
-                {
-                    await component.UpdateAsync(m =>
-                    {
-                        m.Components = new ComponentBuilder().Build();
-                    });
-                }
-                catch
-                {
-                    // Если нельзя отредактировать — фолбэк эфемерным сообщением.
-                    await component.RespondAsync("Скрыто.", ephemeral: true);
-                }
                 return;
 
             default:

@@ -22,20 +22,19 @@ public class VampireDescriptionComponentsTests
     }
 
     [Fact]
-    public void Build_TwoButtonsInOneRow()
+    public void Build_HasSingleEditButton()
     {
         var c = NewCharacter();
         var (_, buttons) = Unwrap(VampireDescriptionComponents.Build(c));
-        Assert.Equal(2, buttons.Length);
+        Assert.Single(buttons);
     }
 
     [Fact]
-    public void Build_EditIsPrimary_CloseIsSecondary()
+    public void Build_EditIsPrimary()
     {
         var c = NewCharacter();
         var (_, buttons) = Unwrap(VampireDescriptionComponents.Build(c));
         Assert.Equal(ButtonStyle.Primary, buttons[0].Style);
-        Assert.Equal(ButtonStyle.Secondary, buttons[1].Style);
     }
 
     [Fact]
