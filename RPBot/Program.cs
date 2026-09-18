@@ -7204,36 +7204,15 @@ private static async Task<bool> HandleBioEditAvatarAsync(
         return true;
     }
 
-    // Ищем первый image-attach.
-    string? imageUrl = null;
-    foreach (var att in message.Attachments)
-    {
-        if (att == null) continue;
-        var ct = att.ContentType?.ToLowerInvariant() ?? "";
-        if (ct.StartsWith("image/") || att.Width > 0 || att.Height > 0)
-        {
-            // Discord CDN ссылки надёжны и валидируются Uri.TryCreate.
-            imageUrl = att.Url;
-            break;
-        }
-    }
-    if (imageUrl == null)
+    var validation = await VampireAvatarValidator.TryValidateAsync(message);
+    if (!validation.IsValid)
     {
         var ask = await dm.SendMessageAsync(
-            "Не вижу изображения. Пришлите картинку (jpg/png/webp), либо `нет`.");
+            $"⚠️ {validation.Error}\nПришлите изображение или ссылку (jpg/png/webp), либо `нет`.");
         WizardMessageCleaner.ScheduleAsync(ask, 30);
         return true;
     }
-
-    // Доп. валидация URL: только http/https, абсолютный.
-    if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri)
-        || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-    {
-        var ask = await dm.SendMessageAsync(
-            "⚠️ Ссылка на аватарку не похожа на валидный URL. Попробуйте снова или `нет`.");
-        WizardMessageCleaner.ScheduleAsync(ask, 30);
-        return true;
-    }
+    var imageUrl = validation.Url!;
 
     var storage = await VampireStorageCache.GetAsync(state.GuildId);
     var character = storage.GetByCharacterId(state.CharacterId);
