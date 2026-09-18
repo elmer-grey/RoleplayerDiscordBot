@@ -525,6 +525,15 @@ namespace RPBot.VtM
                         {
                             _byPlayerId.Remove(old);
                         }
+                        // Снимаем активного в VampireActiveRegistry, чтобы лист
+                        // не указывал на отвязанного персонажа. Если реестра
+                        // ещё нет — тихо ничего не делаем (старт до инициализации).
+                        try { VampireActiveRegistry.Instance.ClearByCharacterId(GuildId, ch.CharacterId); }
+                        catch (Exception ex)
+                        {
+                            try { BotLogger.Warn(LogCategory.Discord,
+                                $"[vtm-unbind] ClearByCharacterId failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+                        }
 
                         var json = JsonSerializer.Serialize(_characters, _json);
                         await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
