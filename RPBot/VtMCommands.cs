@@ -2547,6 +2547,8 @@ public sealed class VampireCommands
                 }
                 character.WillpowerPoints = current - 1;
                 await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestDebounceAsync(
+                    component.GuildId!.Value, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
                     $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.",
                     components: VampireWillpowerComponents.Build(charId));
@@ -2561,6 +2563,8 @@ public sealed class VampireCommands
                 }
                 character.WillpowerPoints = current + 1;
                 await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestDebounceAsync(
+                    component.GuildId!.Value, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
                     $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.",
                     components: VampireWillpowerComponents.Build(charId));
@@ -2641,6 +2645,8 @@ public sealed class VampireCommands
         }
 
         await storage.UpsertAsync(character);
+        await VampireSyncHelper.RequestDebounceAsync(
+            component.GuildId!.Value, charId, component.User.Id);
         var status = h.IsDead ? "☠️ Персонаж мёртв." : h.IsDestroyed ? "💀 Небоеспособен." : "✅ Состояние обновлено.";
         await component.RespondEphemeralAsync(
             $"{status}\n{VampireHealthEmbed.Build(character).Description}",

@@ -52,7 +52,8 @@ namespace RPBot
                     await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, 6).ConfigureAwait(false);
                     break;
                 case VampireFrenzyAction.ClearAtavism:
-                    await HandleClearAtavism(component, character).ConfigureAwait(false);
+                    var guildIdForClear = component.GuildId ?? 0UL;
+                    await HandleClearAtavism(component, character, guildIdForClear).ConfigureAwait(false);
                     break;
                 default:
                     await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
@@ -60,7 +61,7 @@ namespace RPBot
             }
         }
 
-        private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character)
+        private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character, ulong guildId)
         {
             if ((character.ActiveAtavismEntries == null || character.ActiveAtavismEntries.Count == 0)
                 && (character.ActiveAtavisms == null || character.ActiveAtavisms.Count == 0))
@@ -70,6 +71,7 @@ namespace RPBot
             }
             var removed = VampireFrenzyResolver.ClearLastAtavism(character);
             await _storage.UpsertAsync(character).ConfigureAwait(false);
+            await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
             await component.RespondAsync(
                 removed != null
                     ? $"✅ Атавизм «{removed}» снят."
@@ -100,8 +102,11 @@ namespace RPBot
                 rng: _rng,
                 rollAtavism: true);
 
-            // Если что-то поменялось на персонаже (атавизм) — сохранить.
+            // Если что-то поменялось на персонаже (атавизм) — сохранить и
+            // синхронизировать открытые DM-блоки (атавизм виден в листе/блоках).
+            var guildId = component.GuildId ?? 0UL;
             await _storage.UpsertAsync(character).ConfigureAwait(false);
+            await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
 
             var dicePreview = FormatDiceRoll(result);
             var status = result.Outcome switch

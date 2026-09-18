@@ -1013,6 +1013,7 @@ private void SaveServerConfigs()
             _client = CreateDiscordClient();
             VampireRollChannelPublisher.Configure(_client);
             _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
+            VampireSyncHelper.Bind(_vampireMessageAccessor);
             _commandService = new CommandService();
 
     // Load persisted DM event-notification subscriptions BEFORE EventAnnouncer,
@@ -2390,6 +2391,7 @@ private static BotUI? _ui;
                         _client = CreateDiscordClient();
                         VampireRollChannelPublisher.Configure(_client);
                         _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
+                        VampireSyncHelper.Bind(_vampireMessageAccessor);
 
                         CleanupServices();
 

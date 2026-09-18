@@ -49,6 +49,8 @@ internal sealed class VampireMoralityCommands
                 var removed = character.Derangements[^1];
                 character.Derangements.RemoveAt(character.Derangements.Count - 1);
                 await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestDebounceAsync(
+                    component.GuildId!.Value, charId, component.User.Id);
                 await component.RespondAsync($"✅ Удалено расстройство «{removed}».",
                     components: VampireMoralityComponents.Build(charId), ephemeral: true);
                 return;
@@ -61,7 +63,7 @@ internal sealed class VampireMoralityCommands
                 return;
 
             case MoralityAction.ConscienceCheck:
-                await HandleConscienceCheckAsync(component, storage, character);
+                await HandleConscienceCheckAsync(component, storage, character, charId);
                 return;
         }
     }
@@ -73,7 +75,8 @@ internal sealed class VampireMoralityCommands
     private static async Task HandleConscienceCheckAsync(
         SocketMessageComponent component,
         VampireStorage storage,
-        VampireCharacter character)
+        VampireCharacter character,
+        Guid charId)
     {
         var currentHumanity = VampireFinishingResolver.ComputeHumanity(character);
         var poolSize = VampireConscienceResolver.ConscienceDicePool(character, currentHumanity);
@@ -94,6 +97,8 @@ internal sealed class VampireMoralityCommands
 
         var applied = VampireMoralityResolver.ApplyConscience(character, apply);
         await storage.UpsertAsync(character);
+        await VampireSyncHelper.RequestDebounceAsync(
+            component.GuildId!.Value, charId, component.User.Id);
 
         var embed = VampireEmbeds.BuildConscienceCheckEmbed(character, poolSize, roll, conscienceResult, apply, applied);
 
@@ -148,6 +153,8 @@ internal sealed class VampireMoralityCommands
         }
         character.Derangements.Add(picked);
         await storage.UpsertAsync(character);
+        await VampireSyncHelper.RequestDebounceAsync(
+            component.GuildId!.Value, charId.Value, component.User.Id);
         await component.RespondAsync($"✅ Добавлено расстройство «{picked}».",
             components: VampireMoralityComponents.Build(charId.Value), ephemeral: true);
     }
