@@ -124,4 +124,33 @@ internal static class VampireEmbeds
         };
         return eb.Build();
     }
+
+    /// <summary>
+    /// Жёсткий лимит Discord на значение одного embed-поля (символов).
+    /// </summary>
+    public const int MaxEmbedFieldValue = 1024;
+
+    /// <summary>
+    /// Обрезать строку до <see cref="MaxEmbedFieldValue"/> символов с многоточием
+    /// в конце. Безопасен для null/пустой строки.
+    /// <para>Используется во всех VtM-embed'ах перед <c>AddField(...)</c> чтобы
+    /// избежать <c>Discord.Net.HttpException: Field value too long</c> при
+    /// больших текстах (Disciplines, Backgrounds, Merits, Frenzy, Morality и т. п.).</para>
+    /// </summary>
+    public static string TruncateField(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        if (value.Length <= MaxEmbedFieldValue) return value;
+        return value.Substring(0, MaxEmbedFieldValue - 1) + "…";
+    }
+
+    /// <summary>
+    /// Удобный wrapper: обрезать и подставить в <c>AddField(name, value, inline)</c>.
+    /// </summary>
+    public static void AddFieldTruncated(
+        this EmbedBuilder builder, string name, string? value, bool inline = false)
+    {
+        if (builder == null) throw new ArgumentNullException(nameof(builder));
+        builder.AddField(name, TruncateField(value), inline);
+    }
 }

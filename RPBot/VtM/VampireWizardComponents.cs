@@ -2039,7 +2039,7 @@ public static class VampireWizardComponents
         }
         if (mCount == 0 && fCount == 0)
             sb.AppendLine("Пока ничего не выбрано.");
-        eb.AddField("Что выбрано", sb.ToString(), inline: false);
+        eb.AddField("Что выбрано", VampireEmbeds.TruncateField(sb.ToString()), inline: false);
 
         // Блок остатка.
         string remainingLine = frozen
@@ -2050,7 +2050,7 @@ public static class VampireWizardComponents
               $"\n**Свободных пунктов для Шага 5.2: {effective}**";
         if (overflow && !frozen)
             remainingLine += "\n⚠ Сумма Merits превышает базовый пул — сначала добавьте Flaws.";
-        eb.AddField("Свободные пункты", remainingLine, inline: false);
+        eb.AddField("Свободные пункты", VampireEmbeds.TruncateField(remainingLine), inline: false);
 
         if (frozen)
             eb.WithFooter("🔒 Шаг 5.2 заморожен. Выбор Достоинств и Недостатков заблокирован.");

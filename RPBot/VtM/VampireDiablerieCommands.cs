@@ -119,7 +119,7 @@ internal sealed class VampireDiablerieCommands
         }
 
         var noteText = string.Join("\n• ", new[] { string.Empty }.Concat(result.Notes));
-        eb.AddField("Заметки", noteText, inline: false);
+        eb.AddField("Заметки", VampireEmbeds.TruncateField(noteText), inline: false);
         eb.Footer = new EmbedFooterBuilder
         {
             Text = "Vampire: the Masquerade V20, стр. 310-311. Применить изменения — в листах вручную.",

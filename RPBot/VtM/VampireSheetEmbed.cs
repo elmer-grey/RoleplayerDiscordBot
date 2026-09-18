@@ -141,19 +141,19 @@ public static class VampireSheetEmbed
         eb.AddField(new EmbedFieldBuilder
         {
             Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Talents)}:**",
-            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Talents),
+            Value = VampireEmbeds.TruncateField(BuildAbilityColumnBody(character, VampireParameterCatalog.Talents)),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
             Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Skills)}:**",
-            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Skills),
+            Value = VampireEmbeds.TruncateField(BuildAbilityColumnBody(character, VampireParameterCatalog.Skills)),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
             Name = $"**{GroupNameForAbilities(VampireParameterCatalog.Knowledges)}:**",
-            Value = BuildAbilityColumnBody(character, VampireParameterCatalog.Knowledges),
+            Value = VampireEmbeds.TruncateField(BuildAbilityColumnBody(character, VampireParameterCatalog.Knowledges)),
             IsInline = true,
         });
 
@@ -169,19 +169,19 @@ public static class VampireSheetEmbed
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Дисциплины:**",
-            Value = BuildAdvantagesColumnBody(character),
+            Value = VampireEmbeds.TruncateField(BuildAdvantagesColumnBody(character)),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Факты биографии:**",
-            Value = BuildBackgroundsColumnBody(character),
+            Value = VampireEmbeds.TruncateField(BuildBackgroundsColumnBody(character)),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Добродетели:**",
-            Value = BuildVirtuesColumnBody(character),
+            Value = VampireEmbeds.TruncateField(BuildVirtuesColumnBody(character)),
             IsInline = true,
         });
 
@@ -197,7 +197,7 @@ public static class VampireSheetEmbed
         eb.AddField(new EmbedFieldBuilder
         {
             Name = "**Достоинства и недостатки**",
-            Value = BuildMeritsFlawsBlock(character),
+            Value = VampireEmbeds.TruncateField(BuildMeritsFlawsBlock(character)),
             IsInline = true,
         });
         eb.AddField(new EmbedFieldBuilder
@@ -209,7 +209,7 @@ public static class VampireSheetEmbed
         eb.AddField(new EmbedFieldBuilder
         {
                     Name = "**Мораль**",
-                    Value = VampireMoralityEmbed.BuildBlock(character),
+                    Value = VampireEmbeds.TruncateField(VampireMoralityEmbed.BuildBlock(character)),
             IsInline = true,
         });
                 eb.AddField(new EmbedFieldBuilder

@@ -48,7 +48,7 @@ namespace RPBot.VtM
                 inline: false);
 
             if (!string.IsNullOrWhiteSpace(statusLine))
-                eb.AddField(name: "📜 Последний бросок", value: statusLine, inline: false);
+                eb.AddField(name: "📜 Последний бросок", value: VampireEmbeds.TruncateField(statusLine), inline: false);
 
             eb.WithFooter("V20 стр. 322-325 • #42 «Зверь в ярости»");
             return eb.Build();

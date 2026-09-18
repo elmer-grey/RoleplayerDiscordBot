@@ -33,7 +33,7 @@ namespace RPBot.VtM
                 // Режим «свои значения»: только персональная подборка + короткая
                 // подсказка, где взять полный список. Полный каталог Items
                 // не дублируем — он доступен через /vampire_help.
-                eb.AddField("Твои значения", note!, inline: false);
+                eb.AddField("Твои значения", VampireEmbeds.TruncateField(note), inline: false);
                 if (section.Items != null && section.Items.Count > 0)
                 {
                     eb.AddField("📚 Полный список",
