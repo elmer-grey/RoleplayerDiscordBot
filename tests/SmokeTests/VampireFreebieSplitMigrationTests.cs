@@ -20,7 +20,7 @@ public class VampireFreebieSplitMigrationTests
     [Fact]
     public void Empty_NoOp()
     {
-        var chars = new Dictionary<string, VampireCharacter>();
+        var chars = new Dictionary<System.Guid, VampireCharacter>();
         int changed = VampireFreebieSplitMigration.Migrate(chars);
         Assert.Equal(0, changed);
     }
@@ -157,16 +157,16 @@ public class VampireFreebieSplitMigrationTests
     [Fact]
     public void Migrate_Dictionary_AllCharacters()
     {
-        var chars = new Dictionary<string, VampireCharacter>();
-        var a = new VampireCharacter { PlayerName = "a" };
+        var chars = new Dictionary<System.Guid, VampireCharacter>();
+        var a = new VampireCharacter { PlayerName = "a", CharacterId = System.Guid.NewGuid() };
         a.Disciplines["Стремительность"] = 2;
         a.Disciplines["Мощь"] = 1;
         a.Disciplines["Величие"] = 1; // overflow
-        chars["a"] = a;
+        chars[a.CharacterId] = a;
 
-        var b = new VampireCharacter { PlayerName = "b" };
+        var b = new VampireCharacter { PlayerName = "b", CharacterId = System.Guid.NewGuid() };
         b.Disciplines["Пусто"] = 0; // не должно учитываться
-        chars["b"] = b;
+        chars[b.CharacterId] = b;
 
         int changed = VampireFreebieSplitMigration.Migrate(chars);
         Assert.Equal(1, changed);

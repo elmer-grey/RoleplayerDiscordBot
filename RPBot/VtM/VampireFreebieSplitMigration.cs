@@ -31,7 +31,7 @@ public static class VampireFreebieSplitMigration
     /// Применить миграцию ко всем персонажам. Возвращает количество
     /// персонажей, у которых реально что-то поменялось.
     /// </summary>
-    public static int Migrate(IDictionary<string, VampireCharacter> characters)
+    public static int Migrate(IDictionary<Guid, VampireCharacter> characters)
     {
         if (characters == null || characters.Count == 0) return 0;
 

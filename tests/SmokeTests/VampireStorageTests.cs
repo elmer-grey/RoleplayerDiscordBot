@@ -32,11 +32,12 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             PlayerName = "alice",
             CharacterName = "Vamp1",
-            Hunger = 2
+            Hunger = 2,
+            CharacterId = Guid.NewGuid()
         });
         Assert.True(isNew);
         Assert.Single(s.ListAll());
-        Assert.Equal("Vamp1", s.GetCharacter("alice")!.CharacterName);
+        Assert.Equal("Vamp1", s.FindByPlayerName("alice")!.CharacterName);
     }
 
         [Fact]
@@ -48,7 +49,8 @@ public class VampireStorageTests : IsolatedDataTestBase
             {
                 PlayerName = "alice",
                 PlayerId = 12345UL,
-                CharacterName = "Vamp1"
+                CharacterName = "Vamp1",
+                CharacterId = Guid.NewGuid()
             });
 
             var byId = s.GetByPlayerId(12345UL);
@@ -70,7 +72,7 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             var s = NewStorage();
             await s.LoadAsync();
-            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", PlayerId = 11, CharacterName = "A" });
+            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", PlayerId = 11, CharacterName = "A", CharacterId = Guid.NewGuid() });
             Assert.Null(s.GetByPlayerId(99));
         }
 
@@ -79,10 +81,11 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             var s = NewStorage();
             await s.LoadAsync();
-            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", PlayerId = 11, CharacterName = "A" });
+            var alice = new VampireCharacter { PlayerName = "alice", PlayerId = 11, CharacterName = "A", CharacterId = Guid.NewGuid() };
+            await s.UpsertAsync(alice);
             Assert.NotNull(s.GetByPlayerId(11));
 
-            await s.RemoveAsync("alice");
+            await s.RemoveAsync(alice.CharacterId);
             Assert.Null(s.GetByPlayerId(11));
         }
 
@@ -95,7 +98,8 @@ public class VampireStorageTests : IsolatedDataTestBase
             {
                 PlayerName = "zoe",
                 PlayerId = 999UL,
-                CharacterName = "Зоя"
+                CharacterName = "Зоя",
+                CharacterId = Guid.NewGuid()
             });
             await s1.SaveAsync();
 
@@ -110,10 +114,11 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "Old" });
-        var isNew = await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "New" });
-        Assert.False(isNew);
-        Assert.Equal("New", s.GetCharacter("alice")!.CharacterName);
+            var id = Guid.NewGuid();
+            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "Old", CharacterId = id });
+            var isNew = await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "New", CharacterId = id });
+            Assert.False(isNew);
+            Assert.Equal("New", s.FindByPlayerName("alice")!.CharacterName);
     }
 
     [Fact]
@@ -121,9 +126,10 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "V" });
-        Assert.True(await s.RemoveAsync("alice"));
-        Assert.Null(s.GetCharacter("alice"));
+        var alice = new VampireCharacter { PlayerName = "alice", CharacterName = "V", CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(alice);
+        Assert.True(await s.RemoveAsync(alice.CharacterId));
+        Assert.Null(s.FindByPlayerName("alice"));
     }
 
     [Fact]
@@ -131,7 +137,7 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        Assert.False(await s.RemoveAsync("nobody"));
+        Assert.False(await s.RemoveAsync(Guid.NewGuid()));
     }
 
     [Fact]
@@ -144,16 +150,27 @@ public class VampireStorageTests : IsolatedDataTestBase
             PlayerName = "bob",
             CharacterName = "Боб",
             Hunger = 3,
-            Attributes = new() { ["Сила"] = 2 }
+            Attributes = new() { ["Сила"] = 2 },
+            CharacterId = Guid.NewGuid()
         });
         await s.SaveAsync();
 
         var path = Path.Combine(BotConfig.GetDataDirectory(), "vtm_characters", "characters_777.json");
-                Assert.True(File.Exists(path));
-                var text = await File.ReadAllTextAsync(path);
-                Assert.Contains("\"bob\"", text);
-                Assert.Contains("\"Сила\"", text);
-                Assert.Contains("\"hunger\": 3", text);
+        Assert.True(File.Exists(path));
+        var text = await File.ReadAllTextAsync(path);
+        Assert.Contains("\"Боб\"", text);
+        Assert.Contains("\"Сила\"", text);
+        Assert.Contains("\"hunger\": 3", text);
+        // Новый формат: ключ — это UUID, не PlayerName. Поэтому поле playerName
+        // может встречаться внутри персонажа, но сам ключ-ник отсутствует.
+        var json = System.Text.Json.JsonDocument.Parse(text);
+        var root = json.RootElement;
+        int guidKeys = 0;
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (System.Guid.TryParse(prop.Name, out _)) guidKeys++;
+        }
+        Assert.Equal(1, guidKeys);
     }
 
     [Fact]
@@ -165,13 +182,14 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             PlayerName = "carol",
             CharacterName = "Каролина",
-            Hunger = 4
+            Hunger = 4,
+            CharacterId = Guid.NewGuid()
         });
         await s1.SaveAsync();
 
         var s2 = NewStorage(guildId: 555);
         await s2.LoadAsync();
-        var ch = s2.GetCharacter("carol");
+        var ch = s2.FindByPlayerName("carol");
         Assert.NotNull(ch);
         Assert.Equal("Каролина", ch!.CharacterName);
         Assert.Equal(4, ch.Hunger);
@@ -182,14 +200,15 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "dave", CharacterName = "Д" });
+        var dave = new VampireCharacter { PlayerName = "dave", CharacterName = "Д", CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(dave);
 
-        Assert.True(await s.SetAttributeAsync("dave", "Сила", 4));
-        Assert.Equal(4, s.GetCharacter("dave")!.Attributes["Сила"]);
+        Assert.True(await s.SetAttributeAsync(dave.CharacterId, "Сила", 4));
+        Assert.Equal(4, s.FindByPlayerName("dave")!.Attributes["Сила"]);
 
         var s2 = NewStorage();
         await s2.LoadAsync();
-        Assert.Equal(4, s2.GetCharacter("dave")!.Attributes["Сила"]);
+        Assert.Equal(4, s2.FindByPlayerName("dave")!.Attributes["Сила"]);
     }
 
     [Fact]
@@ -197,7 +216,7 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        Assert.False(await s.SetAttributeAsync("ghost", "Сила", 2));
+        Assert.False(await s.SetAttributeAsync(Guid.NewGuid(), "Сила", 2));
     }
 
     [Fact]
@@ -205,10 +224,11 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "eve", CharacterName = "Е" });
+        var eve = new VampireCharacter { PlayerName = "eve", CharacterName = "Е", CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(eve);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => s.SetAttributeAsync("eve", "Сила", 6));
+            () => s.SetAttributeAsync(eve.CharacterId, "Сила", 6));
     }
 
     [Fact]
@@ -216,10 +236,11 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "fred", CharacterName = "Ф", Hunger = 1 });
+        var fred = new VampireCharacter { PlayerName = "fred", CharacterName = "Ф", Hunger = 1, CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(fred);
 
-        Assert.True(await s.SetHungerAsync("fred", 5));
-        Assert.Equal(5, s.GetCharacter("fred")!.Hunger);
+        Assert.True(await s.SetHungerAsync(fred.CharacterId, 5));
+        Assert.Equal(5, s.FindByPlayerName("fred")!.Hunger);
     }
 
     [Fact]
@@ -227,10 +248,11 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage();
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "fred", CharacterName = "Ф" });
+        var fred = new VampireCharacter { PlayerName = "fred", CharacterName = "Ф", CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(fred);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => s.SetHungerAsync("fred", 0));
+            () => s.SetHungerAsync(fred.CharacterId, 0));
     }
 
     [Fact]
@@ -238,18 +260,19 @@ public class VampireStorageTests : IsolatedDataTestBase
     {
         var s = NewStorage(guildId: 999);
         await s.LoadAsync();
-        await s.UpsertAsync(new VampireCharacter { PlayerName = "g", CharacterName = "G" });
+        var g = new VampireCharacter { PlayerName = "g", CharacterName = "G", CharacterId = Guid.NewGuid() };
+        await s.UpsertAsync(g);
 
         // 50 параллельных SetAttributeAsync — SemaphoreSlim должен сериализовать.
         var tasks = new Task[50];
         for (int i = 0; i < 50; i++)
         {
             int v = i % 6; // 0..5
-            tasks[i] = s.SetAttributeAsync("g", $"Attr{i}", v);
+            tasks[i] = s.SetAttributeAsync(g.CharacterId, $"Attr{i}", v);
         }
         await Task.WhenAll(tasks);
 
-        var ch = s.GetCharacter("g")!;
+        var ch = s.FindByPlayerName("g")!;
         Assert.Equal(50, ch.Attributes.Count);
         for (int i = 0; i < 50; i++)
             Assert.Equal(i % 6, ch.Attributes[$"Attr{i}"]);
@@ -258,17 +281,29 @@ public class VampireStorageTests : IsolatedDataTestBase
         // ─── UUID (CharacterId) ──────────────────────────────────────────
 
         [Fact]
-        public async Task UpsertAsync_AutoAssignsCharacterId_WhenEmpty()
+        public async Task UpsertAsync_RequiresCharacterId()
+        {
+            var s = NewStorage();
+            await s.LoadAsync();
+            var c = new VampireCharacter { PlayerName = "alice", CharacterName = "A" };
+            // Guid.Empty недопустим — caller обязан задать CharacterId заранее
+            // (визард через UpsertDraftAsync сгенерирует Guid, если забыли).
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => s.UpsertAsync(c));
+        }
+
+        [Fact]
+        public async Task UpsertDraftAsync_AutoAssignsCharacterId_WhenEmpty()
         {
             var s = NewStorage();
             await s.LoadAsync();
             var c = new VampireCharacter { PlayerName = "alice", CharacterName = "A" };
             Assert.Equal(Guid.Empty, c.CharacterId);
 
-            await s.UpsertAsync(c);
+            await s.UpsertDraftAsync(c);
 
             Assert.NotEqual(Guid.Empty, c.CharacterId);
-            Assert.Equal(c.CharacterId, s.GetCharacter("alice")!.CharacterId);
+            Assert.Equal(c.CharacterId, s.FindByPlayerName("alice")!.CharacterId);
         }
 
         [Fact]
@@ -281,7 +316,7 @@ public class VampireStorageTests : IsolatedDataTestBase
             var c = new VampireCharacter { PlayerName = "alice", CharacterName = "A", CharacterId = preset };
             await s.UpsertAsync(c);
 
-            Assert.Equal(preset, s.GetCharacter("alice")!.CharacterId);
+            Assert.Equal(preset, s.FindByPlayerName("alice")!.CharacterId);
         }
 
         [Fact]
@@ -315,7 +350,7 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             var s = NewStorage();
             await s.LoadAsync();
-            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "A" });
+            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterName = "A", CharacterId = Guid.NewGuid() });
             Assert.Null(s.GetByCharacterId(Guid.NewGuid()));
         }
 
@@ -325,10 +360,11 @@ public class VampireStorageTests : IsolatedDataTestBase
             var s = NewStorage();
             await s.LoadAsync();
             var preset = Guid.NewGuid();
-            await s.UpsertAsync(new VampireCharacter { PlayerName = "alice", CharacterId = preset });
+            var alice = new VampireCharacter { PlayerName = "alice", CharacterId = preset };
+            await s.UpsertAsync(alice);
             Assert.NotNull(s.GetByCharacterId(preset));
 
-            await s.RemoveAsync("alice");
+            await s.RemoveAsync(preset);
             Assert.Null(s.GetByCharacterId(preset));
         }
 
@@ -337,12 +373,13 @@ public class VampireStorageTests : IsolatedDataTestBase
         {
             var s1 = NewStorage(guildId: 200);
             await s1.LoadAsync();
-            // Запишем «старый» персонаж без characterId, отредактировав JSON.
-            await File.WriteAllTextAsync(s1.FilePath, "{\"eve\":{\"playerName\":\"eve\",\"characterName\":\"Е\"}}");
+            // Запишем «старый» персонаж без characterId, отредактировав JSON
+            // в формате { "characterId": { ... } } — CharacterId служит ключом.
+            await File.WriteAllTextAsync(s1.FilePath, "{\"00000000-0000-0000-0000-000000000001\":{\"playerName\":\"eve\",\"characterName\":\"Е\"}}");
             s1 = NewStorage(guildId: 200);
             await s1.LoadAsync();
 
-            var ch = s1.GetCharacter("eve");
+            var ch = s1.FindByPlayerName("eve");
             Assert.NotNull(ch);
             Assert.NotEqual(Guid.Empty, ch!.CharacterId);
             // И должен индексироваться.
@@ -370,20 +407,23 @@ public class VampireStorageTests : IsolatedDataTestBase
         }
 
         [Fact]
-        public async Task RebuildCharacterIds_IsIdempotent()
+        public async Task LoadAsync_MigratesFromPlayerNameFormat()
         {
             var s1 = NewStorage(guildId: 400);
             await s1.LoadAsync();
-            var preset = Guid.NewGuid();
-            await s1.UpsertAsync(new VampireCharacter { PlayerName = "ivy", CharacterId = preset });
+            // Эмулируем "старый" формат: ключом был PlayerName.
+            // Подсовываем плоский JSON без поля characterId — миграция должна
+            // сгенерировать CharacterId автоматически.
+            await File.WriteAllTextAsync(s1.FilePath, "{\"jade\":{\"playerName\":\"jade\",\"characterName\":\"Ж\"}}");
+            s1 = NewStorage(guildId: 400);
+            await s1.LoadAsync();
 
-            // Несколько прогонов — id не должен меняться.
-            var first = s1.GetCharacter("ivy")!.CharacterId;
-            Assert.Equal(preset, first);
-            // Грубая проверка: повторные load+rebuild не дублируют.
-            int m = s1.RebuildCharacterIds();
-            Assert.Equal(0, m);
-            Assert.Equal(first, s1.GetCharacter("ivy")!.CharacterId);
+            var ch = s1.FindByPlayerName("jade");
+            Assert.NotNull(ch);
+            Assert.NotEqual(Guid.Empty, ch!.CharacterId);
+            Assert.Equal("Ж", ch.CharacterName);
+            // Файл перезаписан в новом формате — можно сразу читать по CharacterId.
+            Assert.NotNull(s1.GetByCharacterId(ch.CharacterId));
         }
 
         [Fact]
