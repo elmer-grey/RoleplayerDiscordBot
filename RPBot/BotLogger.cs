@@ -32,6 +32,7 @@ namespace RPBot
         Config,
         System,
     Rolls,
+        VtM,
     }
 
     public static class LogCategoryExtensions

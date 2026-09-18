@@ -324,19 +324,8 @@ internal sealed class VampireCharacterCommands
         }
 
         var existing = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
-        if (existing != null)
-        {
-            existing.Step = VampireWizardStep.Concept;
-            existing.Draft = new VampireCharacter
-            {
-                CharacterId = Guid.NewGuid(),
-                PlayerId = user.Id,
-                PlayerName = user.Username,
-                Generation = 13,
-                Hunger = 1,
-            };
-        }
-        else
+        var isFreshStart = existing == null;
+        if (isFreshStart)
         {
             existing = new VampireWizardSession
             {
@@ -352,11 +341,19 @@ internal sealed class VampireCharacterCommands
             };
             VampireWizardRegistry.Instance.Set(guildId.Value, user.Id, existing);
         }
+        else
+        {
+            // Перезапуск поверх существующего визарда: запоминаем старое DmMessageId,
+            // чтобы попытаться удалить его после открытия канала (удаление сообщения
+            // требует уже открытого DM-канала).
+        }
 
         IDMChannel dm;
         try
         {
             dm = await user.CreateDMChannelAsync();
+            existing.DmChannelId = dm.Id;
+            existing.DmChannelCache = dm;
         }
         catch (Exception ex)
         {
@@ -367,20 +364,43 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
+        // Если у сессии сохранился прошлый DmMessageId — пробуем удалить его,
+        // чтобы DM не пух от устаревших экранов визарда после повторного /vampire_create.
+        // Если сообщение уже недоступно (удалено вручную, бот перезапускался с
+        // устаревшим id) — молча обнуляем id и работаем с новым сообщением.
+        if (!isFreshStart && existing.DmMessageId.HasValue)
+        {
+            try
+            {
+                var oldMsg = await dm.GetMessageAsync(existing.DmMessageId.Value);
+                if (oldMsg != null) await oldMsg.DeleteAsync();
+            }
+            catch (Exception)
+            {
+                // Сообщение уже удалено/недоступно — ничего не делаем.
+            }
+            finally
+            {
+                existing.DmMessageId = null;
+                existing.PendingAskMessageId = null;
+                existing.PendingErrorMessageIds.Clear();
+            }
+        }
+
         try
         {
-            await VampireWizardDmHandler.RenderConceptStepAsync(dm, existing);
+            await VampireWizardDmHandler.RenderCurrentStepAsync(dm, existing);
         }
         catch (Exception ex)
         {
             await RespondOrFollowupAsync(command, deferSucceeded,
-                $"Ошибка при отправке первого экрана визарда в ЛС: {ex.Message}",
+                $"Ошибка при отправке экрана визарда в ЛС: {ex.Message}",
                 ephemeral: true);
             return;
         }
 
         await RespondOrFollowupAsync(command, deferSucceeded,
-            "📨 Запрос на создание персонажа получен. Продолжение — в личных сообщениях с ботом.",
+            "📨 Продолжение создания персонажа — в личных сообщениях с ботом.",
             ephemeral: true);
     }
 

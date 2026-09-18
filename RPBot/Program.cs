@@ -103,6 +103,7 @@ private VampireCommands? _vampireCommands;
 private VampireRollButtonHandler? _vampireRollButtonHandler;
 private VampireRollRegistry? _vampireRollRegistry;
 private DiscordSocketMessageAccessor? _vampireMessageAccessor;
+private CancellationTokenSource? _vampireWizardFlushCts;
 
         private readonly ConcurrentDictionary<string, SocketMessageComponent?> _pendingBetUi = new();
 
@@ -3452,7 +3453,58 @@ private async Task SendPredictionMessage(ConnectionPredictor.PredictionResult pr
             // Вне этапа 3 этот вызов был фоновым Task.Run, из-за чего cleanup
             // пропадал из визуализации.
 
+            // bB4: восстанавливаем активные сессии визарда VtM с диска и запускаем
+            // периодический flush (раз в 30 с). Без этого рестарт бота теряет
+            // прогресс игроков посреди визарда.
+            try
+            {
+                var restored = await VampireWizardRegistry.Instance.LoadFromDiskAsync().ConfigureAwait(false);
+                if (restored > 0)
+                {
+                    BotLogger.Info(LogCategory.VtM,
+                        $"Восстановлено {restored} сессий визарда из sessions.json");
+                }
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.VtM,
+                    $"Не удалось восстановить сессии визарда: {ex.Message}");
+            }
+            _vampireWizardFlushCts = new CancellationTokenSource();
+            _ = Task.Run(() => VampireWizardFlushLoopAsync(_vampireWizardFlushCts.Token));
+
 await Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Периодически (раз в 30 с) сохраняет на диск все активные сессии
+        /// визарда VtM, чтобы рестарт бота или дисконнект Discord не теряли
+        /// прогресс игроков. Идемпотентно — если изменений нет, запись
+        /// пропускается внутри <see cref="VampireWizardRegistry.FlushAsync"/>.
+        /// </summary>
+        private async Task VampireWizardFlushLoopAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                        await VampireWizardRegistry.Instance.FlushAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Warn(LogCategory.VtM,
+                            $"Ошибка в flush-цикле сессий визарда: {ex.Message}");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { /* штатная остановка */ }
         }
 
         private void EnsureServerConfigsForConnectedGuilds()
@@ -4182,6 +4234,19 @@ await Task.CompletedTask;
                     // ✅ R6 fix: при отключении от Discord все pending-UI кнопки
                     // «Продолжить» теряют смысл — клиент их не видит. Чистим.
                     try { ClearAllPendingBetUi(); } catch { }
+
+                    // bB4: экстренно сохраняем сессии визарда на диск, чтобы
+                    // даже при внезапном отключении прогресс игроков пережил рестарт.
+                    try
+                    {
+                        _vampireWizardFlushCts?.Cancel();
+                        await VampireWizardRegistry.Instance.FlushAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Warn(LogCategory.VtM,
+                            $"Не удалось сохранить сессии визарда при OnDisconnected: {ex.Message}");
+                    }
 
                     if (_reconnectionService == null)
                     {

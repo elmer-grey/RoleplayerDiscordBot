@@ -288,6 +288,12 @@ public sealed class VampireWizardSession
 /// Потокобезопасный реестр активных визардов по (GuildId, PlayerId).
 /// Хранится в памяти процесса (на время жизни бота).
 /// </summary>
+/// <remarks>
+/// При старте бота реестр восстанавливает все активные сессии с диска
+/// через <see cref="LoadFromDiskAsync"/>. При любых мутациях сессии
+/// (<see cref="MarkDirty"/>) фоновый flush сохраняет реестр на диск —
+/// чтобы рестарт бота или дисконнект Discord не теряли прогресс игрока.
+/// </remarks>
 public sealed class VampireWizardRegistry
 {
     private static readonly VampireWizardRegistry _instance = new();
@@ -296,7 +302,7 @@ public sealed class VampireWizardRegistry
     private readonly Dictionary<(ulong, ulong), VampireWizardSession> _byKey = new();
     private readonly object _gate = new();
 
-    private VampireWizardRegistry() { }
+    internal VampireWizardRegistry() { }
 
     /// <summary>Получить сессию или null, если её нет.</summary>
     public VampireWizardSession? Get(ulong guildId, ulong playerId)
@@ -361,5 +367,54 @@ public sealed class VampireWizardRegistry
         {
             return _byKey.ContainsKey((guildId, playerId));
         }
+    }
+
+    /// <summary>
+    /// Снять копию всех сессий (для персистенса). Возвращаемый список —
+    /// «тонкие» ссылки на те же объекты; мутировать поля сессии под
+    /// внешним lock'ом безопасно.
+    /// </summary>
+    public List<VampireWizardSession> Snapshot()
+    {
+        lock (_gate)
+        {
+            return _byKey.Values.ToList();
+        }
+    }
+
+    /// <summary>
+    /// Загрузить все сессии с диска. Существующие сессии с тем же ключом
+    /// перезаписываются. Возвращает количество восстановленных сессий.
+    /// </summary>
+    public async Task<int> LoadFromDiskAsync(CancellationToken ct = default)
+    {
+        var persistence = new VampireWizardPersistence();
+        var loaded = await persistence.LoadAllAsync(ct).ConfigureAwait(false);
+        if (loaded.Count == 0) return 0;
+        lock (_gate)
+        {
+            foreach (var kv in loaded)
+            {
+                _byKey[kv.Key] = kv.Value;
+            }
+        }
+        return loaded.Count;
+    }
+
+    /// <summary>
+    /// Сохранить все сессии на диск (атомарно). Запись идёт всегда —
+    /// файл маленький (десятки сессий максимум), а атомарная запись через
+    /// <see cref="SafeJsonIO.WriteAtomicAsync"/> не повредит прежний файл
+    /// даже при крэше процесса во время записи.
+    /// </summary>
+    public async Task FlushAsync(CancellationToken ct = default)
+    {
+        List<VampireWizardSession> snapshot;
+        lock (_gate)
+        {
+            snapshot = _byKey.Values.ToList();
+        }
+        var persistence = new VampireWizardPersistence();
+        await persistence.SaveAllAsync(snapshot, ct).ConfigureAwait(false);
     }
 }

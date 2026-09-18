@@ -783,6 +783,86 @@ public static class VampireWizardDmHandler
                     }
 
         /// <summary>
+        /// Диспетчер: отрендерить тот шаг визарда, на котором сейчас находится сессия.
+        /// Используется при повторном вызове <c>/vampire_create</c> после рестарта бота
+        /// или ручного <c>/vampire_create</c> посреди визарда — нужно восстановить
+        /// экран, не сбрасывая прогресс.
+        /// </summary>
+        /// <remarks>
+        /// НЕ меняет <c>session.Step</c> (в отличие от <c>RenderXxxStepAsync</c>):
+        /// диспетчер выбирает уже установленный шаг. Если шаг неизвестен или
+        /// выходит за ожидаемый диапазон — фолбек на Concept (без потери Draft).
+        /// </remarks>
+        public static async Task RenderCurrentStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
+            if (session == null) throw new ArgumentNullException(nameof(session));
+
+            session.DmChannelId = dmChannel.Id;
+            switch (session.Step)
+            {
+                case VampireWizardStep.Concept:
+                    var (conceptText, conceptComponents) = BuildConceptRender(session);
+                    await ReplaceAsync(dmChannel, session, conceptText, conceptComponents);
+                    break;
+                case VampireWizardStep.Attributes:
+                    var attrsText = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
+                    var attrsComponents = VampireWizardComponents.BuildForAttributesStep(session.Draft);
+                    await ReplaceAsync(dmChannel, session, attrsText, attrsComponents);
+                    break;
+                case VampireWizardStep.Abilities:
+                    var abilText = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
+                    var abilComponents = VampireWizardComponents.BuildForAbilitiesStep(session.Draft);
+                    await ReplaceAsync(dmChannel, session, abilText, abilComponents);
+                    break;
+                case VampireWizardStep.Advantages:
+                    await RenderAdvantagesSubStepAsync(dmChannel, session);
+                    break;
+                case VampireWizardStep.MeritsFlaws:
+                    await RenderMeritsFlawsStepAsync(dmChannel, session);
+                    break;
+                case VampireWizardStep.FinishingTouches:
+                    await RenderFinishingStepAsync(dmChannel, session);
+                    break;
+                case VampireWizardStep.Completed:
+                default:
+                    // Сессия в неизвестном состоянии — откатываемся к Concept,
+                    // но НЕ сбрасываем Draft (игрок может продолжить вручную).
+                    session.Step = VampireWizardStep.Concept;
+                    var (fbText, fbComponents) = BuildConceptRender(session);
+                    await ReplaceAsync(dmChannel, session, fbText, fbComponents);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Внутренний диспетчер Шага 4 по текущему под-шагу.
+        /// </summary>
+        private static async Task RenderAdvantagesSubStepAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            switch (session.AdvantagesSubStep)
+            {
+                case VampireWizardAdvantagesSubStep.Disciplines:
+                    await RenderDisciplinesStepAsync(dmChannel, session);
+                    break;
+                case VampireWizardAdvantagesSubStep.Backgrounds:
+                    await RenderBackgroundsStepAsync(dmChannel, session);
+                    break;
+                case VampireWizardAdvantagesSubStep.Virtues:
+                    await RenderVirtuesStepAsync(dmChannel, session);
+                    break;
+                default:
+                    session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Disciplines;
+                    await RenderDisciplinesStepAsync(dmChannel, session);
+                    break;
+            }
+        }
+
+        /// <summary>
         /// Локальная правка Шага 5.1 на месте (без delete+send).
         /// </summary>
         public static async Task ModifyMeritsFlawsStepAsync(
