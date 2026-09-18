@@ -10,56 +10,14 @@ namespace RPBot.VtM;
 /// CustomId: <c>vtm_desc:&lt;action&gt;:&lt;characterId&gt;</c>.
 /// </summary>
 /// <remarks>
-/// <list type="bullet">
-///   <item><b>Изменить</b> — открывает модалку для редактирования поля
-///   <see cref="VampireCharacter.Bio"/>. Текст модалки сохраняется в персонажа.</item>
-///   <item><b>Скрыть</b> — удаляет кнопки под текущим блоком (сообщение остаётся,
-///   но уже без интерактива).</item>
-/// </list>
+/// <item><b>Изменить</b> — текстовый ввод Bio в DM (не модалка).
+/// Сейчас также есть ветка для смены аватарки отдельным сообщением —
+/// план Батча Б, шаг 2.</item>
 /// </remarks>
 public sealed class VampireDescriptionCommands
 {
-    /// <summary>Префикс модалки Bio.</summary>
-    public const string BioModalPrefix = "vtm_desc_bio";
-
-    /// <summary>CustomId модалки редактирования Bio.</summary>
-    public static string BuildBioModalId(Guid characterId)
-        => $"{BioModalPrefix}:{characterId:N}";
-
-    /// <summary>Распарсить customId модалки Bio.</summary>
-    public static bool TryParseBioModal(string customId, out Guid characterId)
-    {
-        characterId = Guid.Empty;
-        if (string.IsNullOrEmpty(customId)) return false;
-        if (!customId.StartsWith(BioModalPrefix + ":")) return false;
-        var parts = customId.Split(':');
-        if (parts.Length != 2) return false;
-        if (!Guid.TryParseExact(parts[1], "N", out characterId)) return false;
-        return characterId != Guid.Empty;
-    }
-
-    /// <summary>Построить модалку редактирования Bio.</summary>
-    public static Modal BuildBioModal(Guid characterId, string currentBio)
-    {
-        var maxLen = Math.Min(currentBio?.Length ?? 0, 1900);
-        var placeholder = currentBio?.Length > 0 ? currentBio : "Свободный текст: предыстория, черты характера, важные события.";
-        return new ModalBuilder()
-            .WithTitle("Описание персонажа")
-            .WithCustomId(BuildBioModalId(characterId))
-            .AddTextInput(
-                label: "Биография",
-                customId: "bio",
-                style: TextInputStyle.Paragraph,
-                value: maxLen > 0 ? currentBio!.Substring(0, maxLen) : null,
-                placeholder: placeholder,
-                minLength: 0,
-                maxLength: 1900,
-                required: false)
-            .Build();
-    }
-
     /// <summary>
-    /// Обработать нажатие кнопки «Изменить» / «Скрыть» под блоком «Описание».
+    /// Обработать нажатие кнопки «Изменить» под блоком «Описание».
     /// </summary>
     public async Task HandleDescriptionButtonAsync(SocketMessageComponent component)
     {
@@ -90,9 +48,7 @@ public sealed class VampireDescriptionCommands
         switch (action)
         {
             case VampireDescriptionComponents.DescriptionAction.Edit:
-                // TODO: Батч Б — заменить на текстовый ввод в DM
-                // через VampireAskAndStore (не модалка, лимит 4000).
-                await component.RespondWithModalAsync(BuildBioModal(charId, character.Bio ?? ""));
+                await BeginBioEditAsync(component, character);
                 return;
 
             default:
@@ -102,44 +58,61 @@ public sealed class VampireDescriptionCommands
     }
 
     /// <summary>
-    /// Обработать сабмит модалки Bio.
+    /// Начать процесс редактирования Bio (и опционально — аватарки) в DM:
+    /// прислать подсказку с текущим значением, зарегистрировать ожидание.
     /// </summary>
-    public async Task HandleBioModalAsync(SocketModal modal)
+    private static async Task BeginBioEditAsync(
+        SocketMessageComponent component, VampireCharacter character)
     {
-        if (!TryParseBioModal(modal.Data.CustomId, out var charId))
+        var guildId = component.GuildId!.Value;
+        var userId = component.User.Id;
+        var user = component.User;
+
+        // Зарегистрировать ожидание ДО отправки подсказки, чтобы игрок не
+        // успел отправить текст раньше, чем мы зашли в TryHandleBioEditMessageAsync.
+        VampireBioEditRegistry.Instance.Begin(userId, guildId, character.CharacterId, character.Bio ?? "");
+
+        IDMChannel? dm = null;
+        try { dm = await user.CreateDMChannelAsync(); }
+        catch (Exception ex)
         {
-            await modal.RespondAsync("⚠️ Не удалось разобрать модалку Bio.", ephemeral: true);
+            VampireBioEditRegistry.Instance.Cancel(userId);
+            try { BotLogger.Warn(LogCategory.Discord, $"[BioEdit] DM open failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            await component.RespondAsync(
+                "❌ Не удалось открыть ЛС. Проверьте, что ЛС у бота разрешены.",
+                ephemeral: true);
             return;
         }
 
-        string raw = string.Empty;
-        foreach (var comp in modal.Data.Components)
+        var preview = (character.Bio ?? "").Trim();
+        var previewBlock = string.IsNullOrEmpty(preview)
+            ? "_(сейчас описание пустое)_"
+            : (preview.Length <= 1800
+                ? preview
+                : preview.Substring(0, 1799) + "…");
+        var prompt =
+            "✏️ **Изменение описания**\n\n" +
+            "Отправьте в это ЛС новый текст для поля «Описание» (до 4000 символов).\n" +
+            "Текущее значение:\n" +
+            "```\n" + previewBlock + "\n```\n" +
+            "_(Если хотите отменить — пришлите `отмена` или подождите 5 минут.)_";
+        try
         {
-            if (string.Equals(comp.CustomId, "bio", StringComparison.OrdinalIgnoreCase))
-                raw = comp.Value ?? string.Empty;
+            await dm.SendMessageAsync(prompt);
+        }
+        catch (Exception ex)
+        {
+            VampireBioEditRegistry.Instance.Cancel(userId);
+            try { BotLogger.Warn(LogCategory.Discord, $"[BioEdit] SendMessage failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            await component.RespondAsync(
+                "❌ Не удалось отправить подсказку в ЛС.",
+                ephemeral: true);
+            return;
         }
 
-        var guildId = modal.GuildId ?? (modal.User as SocketGuildUser)?.Guild.Id;
-        if (!guildId.HasValue)
-        {
-            await modal.RespondAsync("Модалка доступна только на сервере.", ephemeral: true);
-            return;
-        }
-        var storage = await VampireStorageCache.GetAsync(guildId.Value);
-        var character = storage.GetByCharacterId(charId);
-        if (character == null)
-        {
-            await modal.RespondAsync("❌ Чарник не найден.", ephemeral: true);
-            return;
-        }
-        if (character.PlayerId != modal.User.Id)
-        {
-            await modal.RespondAsync("⚠️ Только владелец чарника может менять описание.", ephemeral: true);
-            return;
-        }
-
-        character.Bio = raw.Trim();
-        await storage.UpsertAsync(character);
-        await modal.RespondAsync("✅ Описание сохранено.", ephemeral: true);
+        await component.RespondAsync(
+            "📨 Открыл ЛС. Пришлите туда новый текст для описания.",
+            ephemeral: true);
     }
 }
+

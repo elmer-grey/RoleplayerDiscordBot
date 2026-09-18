@@ -2481,11 +2481,6 @@ public sealed class VampireCommands
     public Task HandleDescriptionButtonAsync(SocketMessageComponent component) => _description.HandleDescriptionButtonAsync(component);
 
     /// <summary>
-    /// Обработка сабмита модалки Bio (vtm_desc_bio:&lt;characterId&gt;).
-    /// </summary>
-    public Task HandleBioModalAsync(SocketModal modal) => _description.HandleBioModalAsync(modal);
-
-    /// <summary>
     /// Обработка нажатий кнопок блока «Мораль» (Roadmap #37):
     /// Add — открывает меню расстройств; Remove — убирает последнее; Close — закрывает.
     /// </summary>

@@ -4362,20 +4362,6 @@ await Task.CompletedTask;
                     return;
                 }
 
-                // VtM: редактирование Bio (vtm_desc_bio:<characterId>)
-                if (parts[0] == VampireDescriptionCommands.BioModalPrefix)
-                {
-                    await _vampireCommands!.HandleBioModalAsync(modal);
-                    if (modal.GuildId.HasValue &&
-                        VampireDescriptionCommands.TryParseBioModal(modal.Data.CustomId, out var bioCharId) &&
-                        bioCharId != Guid.Empty)
-                    {
-                        await QueueVampireDebounceForCharacterAsync(
-                            modal.GuildId.Value, bioCharId, modal.User.Id);
-                    }
-                    return;
-                }
-
                 // Handle bet modal: pred_bet_modal:<guildId>
                 if (parts[0] == "pred_bet_modal")
                 {
@@ -7115,6 +7101,167 @@ private static async Task ModifyConceptStepInPlaceAsync(
     await VampireWizardDmHandler.RenderConceptStepAsync(dm, session);
 }
 
+/// <summary>
+/// Обработать DM-сообщение игрока, который сейчас редактирует Bio или
+/// аватарку через <see cref="VampireBioEditRegistry"/>. Возвращает true,
+/// если сообщение было потреблено (независимо от исхода).
+/// </summary>
+private async Task<bool> TryHandleBioEditDirectMessageAsync(SocketUserMessage message)
+{
+    if (message == null || message.Author.IsBot) return false;
+    if (VampireBioEditRegistry.Instance.Get(message.Author.Id) == null) return false;
+
+    var state = VampireBioEditRegistry.Instance.Get(message.Author.Id)!;
+
+    if (state.Stage == BioEditStage.AwaitingText)
+    {
+        return await HandleBioEditTextAsync(message, state);
+    }
+    if (state.Stage == BioEditStage.AwaitingAvatar)
+    {
+        return await HandleBioEditAvatarAsync(message, state);
+    }
+    return false;
+}
+
+private static async Task<bool> HandleBioEditTextAsync(
+    SocketUserMessage message, BioEditState state)
+{
+    var dm = message.Channel as IDMChannel;
+    if (dm == null)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        return false;
+    }
+
+    var raw = (message.Content ?? "").Trim();
+    if (string.Equals(raw, "отмена", StringComparison.OrdinalIgnoreCase))
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("❌ Изменение описания отменено.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+    if (string.IsNullOrEmpty(raw))
+    {
+        // Пустое сообщение (например, attach без текста) — попросим текст.
+        var ask = await dm.SendMessageAsync(
+            "Пришлите текст описания одним сообщением, или `отмена`.");
+        WizardMessageCleaner.ScheduleAsync(ask, 30);
+        return true;
+    }
+
+    // Сохранить Bio.
+    var storage = await VampireStorageCache.GetAsync(state.GuildId);
+    var character = storage.GetByCharacterId(state.CharacterId);
+    if (character == null)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("❌ Персонаж не найден. Возможно, его удалили.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+    if (character.PlayerId != state.UserId)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("⛔ Это не твой персонаж.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+
+    character.Bio = raw.Length > VampireDescriptionEmbed.MaxBioLength
+        ? raw.Substring(0, VampireDescriptionEmbed.MaxBioLength)
+        : raw;
+    await storage.UpsertAsync(character);
+    await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
+
+    VampireBioEditRegistry.Instance.MoveToAvatar(state.UserId);
+    var follow = await dm.SendMessageAsync(
+        "✅ Описание сохранено.\n\n" +
+        "🖼 **Хотите также обновить аватарку?**\n" +
+        "Пришлите изображение ответным сообщением (jpg/png/webp), " +
+        "либо пришлите `нет` чтобы оставить текущую.");
+    WizardMessageCleaner.ScheduleAsync(follow, 120);
+    return true;
+}
+
+private static async Task<bool> HandleBioEditAvatarAsync(
+    SocketUserMessage message, BioEditState state)
+{
+    var dm = message.Channel as IDMChannel;
+    if (dm == null)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        return false;
+    }
+
+    var raw = (message.Content ?? "").Trim();
+    if (string.Equals(raw, "нет", StringComparison.OrdinalIgnoreCase))
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("✅ Аватарку оставил текущую.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+
+    // Ищем первый image-attach.
+    string? imageUrl = null;
+    foreach (var att in message.Attachments)
+    {
+        if (att == null) continue;
+        var ct = att.ContentType?.ToLowerInvariant() ?? "";
+        if (ct.StartsWith("image/") || att.Width > 0 || att.Height > 0)
+        {
+            // Discord CDN ссылки надёжны и валидируются Uri.TryCreate.
+            imageUrl = att.Url;
+            break;
+        }
+    }
+    if (imageUrl == null)
+    {
+        var ask = await dm.SendMessageAsync(
+            "Не вижу изображения. Пришлите картинку (jpg/png/webp), либо `нет`.");
+        WizardMessageCleaner.ScheduleAsync(ask, 30);
+        return true;
+    }
+
+    // Доп. валидация URL: только http/https, абсолютный.
+    if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri)
+        || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+    {
+        var ask = await dm.SendMessageAsync(
+            "⚠️ Ссылка на аватарку не похожа на валидный URL. Попробуйте снова или `нет`.");
+        WizardMessageCleaner.ScheduleAsync(ask, 30);
+        return true;
+    }
+
+    var storage = await VampireStorageCache.GetAsync(state.GuildId);
+    var character = storage.GetByCharacterId(state.CharacterId);
+    if (character == null)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("❌ Персонаж не найден.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+    if (character.PlayerId != state.UserId)
+    {
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync("⛔ Это не твой персонаж.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+
+    character.AvatarUrl = imageUrl;
+    await storage.UpsertAsync(character);
+    await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
+
+    VampireBioEditRegistry.Instance.Cancel(state.UserId);
+    var done = await dm.SendMessageAsync("✅ Аватарка сохранена.");
+    WizardMessageCleaner.ScheduleAsync(done, 10);
+    return true;
+}
+
 private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessage message)
 {
     var text = (message.Content ?? string.Empty).Trim();
@@ -7222,6 +7369,8 @@ private static async Task TryDeleteAskMessageAsync(
     // DM команды для управления уведомлениями о событиях
     if (message.Channel is IDMChannel)
     {
+    if (await TryHandleBioEditDirectMessageAsync(message))
+    return;
     if (await TryHandleWizardDirectMessageAsync(message))
     return;
     if (await TryHandleEventNotifyDirectMessageAsync(message))
