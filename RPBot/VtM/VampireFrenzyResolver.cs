@@ -60,6 +60,8 @@ public static class VampireFrenzyResolver
     /// <summary>Результат одной попытки проверки.</summary>
     /// <param name="Outcome">Итог проверки.</param>
     /// <param name="PoolSize">Размер пула (сколько кубиков было брошено).</param>
+    /// <param name="Dice">Фактические значения кубиков этого броска (1..10).
+    /// Нужны, чтобы UI мог показать превью без повторного броска.</param>
     /// <param name="Successes">Успехи в этом броске (≥ 0).</param>
     /// <param name="Difficulty">Сложность, против которой проходила проверка.</param>
     /// <param name="AccumulatedSuccesses">Сколько успехов накоплено с учётом прошлых попыток.</param>
@@ -70,6 +72,7 @@ public static class VampireFrenzyResolver
     public sealed record FrenzyRollResult(
         FrenzyRollOutcome Outcome,
         int PoolSize,
+        IReadOnlyList<int> Dice,
         int Successes,
         int Difficulty,
         int AccumulatedSuccesses,
@@ -180,6 +183,7 @@ public static class VampireFrenzyResolver
             return new FrenzyRollResult(
                 Outcome: FrenzyRollOutcome.Unleashed,
                 PoolSize: 0,
+                Dice: Array.Empty<int>(),
                 Successes: 0,
                 Difficulty: difficulty,
                 AccumulatedSuccesses: accumulatedSuccesses,
@@ -214,7 +218,7 @@ public static class VampireFrenzyResolver
             rounds = successes;
         }
 
-        return new FrenzyRollResult(outcome, pool, successes, difficulty, total, rounds, atavism);
+        return new FrenzyRollResult(outcome, pool, dice, successes, difficulty, total, rounds, atavism);
     }
 
     /// <summary>Детерминированный список атавизмов Гангрела (V20 стр. 95, 268).</summary>
@@ -264,6 +268,38 @@ public static class VampireFrenzyResolver
         }
 
         return atavism;
+    }
+
+    /// <summary>
+    /// Удалить последний активный атавизм из обоих списков персонажа
+    /// (<see cref="VampireCharacter.ActiveAtavisms"/> и
+    /// <see cref="VampireCharacter.ActiveAtavismEntries"/>). Возвращает имя
+    /// удалённого атавизма или <c>null</c>, если список пуст.
+    /// </summary>
+    /// <remarks>
+    /// V20 стр. 95: «Звериный признак» Гангрела снимается при долгом отсутствии
+    /// пробуждения Зверя или по сюжетному решению рассказчика.
+    /// </remarks>
+    public static string? ClearLastAtavism(VampireCharacter character)
+    {
+        if (character == null) throw new ArgumentNullException(nameof(character));
+
+        string? removedName = null;
+        if (character.ActiveAtavismEntries != null && character.ActiveAtavismEntries.Count > 0)
+        {
+            var idx = character.ActiveAtavismEntries.Count - 1;
+            removedName = character.ActiveAtavismEntries[idx].Name;
+            character.ActiveAtavismEntries.RemoveAt(idx);
+        }
+        if (character.ActiveAtavisms != null && character.ActiveAtavisms.Count > 0)
+        {
+            var idx = character.ActiveAtavisms.Count - 1;
+            var lastName = character.ActiveAtavisms[idx];
+            character.ActiveAtavisms.RemoveAt(idx);
+            // Если имя разошлось (старые данные), всё равно вернём что-то осмысленное.
+            removedName ??= lastName;
+        }
+        return removedName;
     }
 
     private static bool IsBrujah(string? clan)

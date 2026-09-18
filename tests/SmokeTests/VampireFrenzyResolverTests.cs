@@ -216,16 +216,17 @@ public class VampireFrenzyResolverTests
     [Fact]
     public void FrenzyRollResult_Describe_HasExpectedSubstrings()
     {
+        var noDice = System.Array.Empty<int>();
         var r1 = new VampireFrenzyResolver.FrenzyRollResult(
-            VampireFrenzyResolver.FrenzyRollOutcome.FullySuppressed, 3, 5, 6, 5, 0, null);
+            VampireFrenzyResolver.FrenzyRollOutcome.FullySuppressed, 3, noDice, 5, 6, 5, 0, null);
         Assert.Contains("усмирён", r1.Describe());
 
         var r2 = new VampireFrenzyResolver.FrenzyRollResult(
-            VampireFrenzyResolver.FrenzyRollOutcome.PartiallyContained, 3, 2, 6, 2, 2, null);
+            VampireFrenzyResolver.FrenzyRollOutcome.PartiallyContained, 3, noDice, 2, 6, 2, 2, null);
         Assert.Contains("сдерживается 2", r2.Describe());
 
         var r3 = new VampireFrenzyResolver.FrenzyRollResult(
-            VampireFrenzyResolver.FrenzyRollOutcome.Unleashed, 3, 0, 6, 0, 0, null);
+            VampireFrenzyResolver.FrenzyRollOutcome.Unleashed, 3, noDice, 0, 6, 0, 0, null);
         Assert.Contains("вырвался", r3.Describe());
     }
 

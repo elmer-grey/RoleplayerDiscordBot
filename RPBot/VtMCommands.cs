@@ -31,6 +31,7 @@ public sealed class VampireCommands
     private readonly VampireCharacterCommands _characters = new();
     private readonly VampireDiablerieCommands _diablerie = new();
     private readonly VampireExperienceCommands _experience = new();
+    private readonly VampireDescriptionCommands _description = new();
     private readonly VampireMoralityCommands _morality = new();
     private readonly VampireSheetButtonHandler _sheet = new();
 
@@ -2475,6 +2476,16 @@ public sealed class VampireCommands
     public Task HandleExperienceModalAsync(SocketModal modal) => _experience.HandleExperienceModalAsync(modal);
 
     /// <summary>
+    /// Обработка нажатий кнопок блока «Описание» (vtm_desc:*).
+    /// </summary>
+    public Task HandleDescriptionButtonAsync(SocketMessageComponent component) => _description.HandleDescriptionButtonAsync(component);
+
+    /// <summary>
+    /// Обработка сабмита модалки Bio (vtm_desc_bio:&lt;characterId&gt;).
+    /// </summary>
+    public Task HandleBioModalAsync(SocketModal modal) => _description.HandleBioModalAsync(modal);
+
+    /// <summary>
     /// Обработка нажатий кнопок блока «Мораль» (Roadmap #37):
     /// Add — открывает меню расстройств; Remove — убирает последнее; Close — закрывает.
     /// </summary>
@@ -2678,10 +2689,17 @@ public static class VampireWizardCommands
                 // и второй ряд «Опыт» + «Ярость». Так игрок сможет сразу
                 // взаимодействовать с листом — крутить волю, начислять опыт,
                 // открывать описание.
-                var msg = await dm.SendMessageAsync(
-                    embed: VampireSheetEmbed.Build(session.Draft),
-                    components: VampireSheetComponents.Build(
-                        session.Draft, showExperienceButton: true, showFrenzyButton: true));
+            var storage = await VampireStorageCache.GetAsync(session.GuildId);
+            var (showToggle, isActive) = VampireSheetComponents.ResolveActiveToggle(
+                storage, session.GuildId, session.Draft);
+            var msg = await dm.SendMessageAsync(
+                embed: VampireSheetEmbed.Build(session.Draft),
+                components: VampireSheetComponents.Build(
+                    session.Draft,
+                    showActiveToggle: showToggle,
+                    isActive: isActive,
+                    showExperienceButton: true,
+                    showFrenzyButton: true));
 
                 // Регистрируем лист в displayIndex — чтобы при будущих нажатиях
                 // кнопок handler мог найти сообщение и обновить его.

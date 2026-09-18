@@ -40,13 +40,17 @@ namespace RPBot.VtM
                 // Вторичный индекс CharacterId → PlayerName (для поиска по UUID).
                 private Dictionary<Guid, string> _byCharacterId = new();
 
-                        public VampireStorage(ulong guildId)
+        public VampireStorage(ulong guildId)
         {
+            GuildId = guildId;
             var dataDir = BotConfig.GetDataDirectory();
             var vtmDir = Path.Combine(dataDir, "vtm_characters");
             Directory.CreateDirectory(vtmDir);
             _filePath = Path.Combine(vtmDir, $"characters_{guildId}.json");
         }
+
+        /// <summary>GuildId этого хранилища. Нужен для обращений в <see cref="VampireActiveRegistry"/>.</summary>
+        public ulong GuildId { get; }
 
         /// <summary>Путь к JSON-файлу. Для диагностики и тестов.</summary>
         public string FilePath => _filePath;

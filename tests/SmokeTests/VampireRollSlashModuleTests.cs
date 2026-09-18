@@ -207,15 +207,6 @@ public class VampireRollSlashModuleTests
     }
 
     [Fact]
-    public void BuildPool_CharacteristicMissingFromCharacter_Throws()
-    {
-        var c = MakeCharacter(attributes: new());          // пусто
-        var ex = Assert.Throws<ArgumentException>(
-            () => RollContext.BuildPool(c, "Сила", null, null, 0, 6));
-        Assert.Contains("Сила", ex.Message);
-    }
-
-    [Fact]
     public void BuildPool_UnknownAbility_Throws()
     {
         var c = MakeCharacter(
@@ -234,15 +225,6 @@ public class VampireRollSlashModuleTests
         var ex = Assert.Throws<ArgumentException>(
             () => RollContext.BuildPool(c, "Сила", "Ловкость", null, 0, 6));
         Assert.Contains("Ловкость", ex.Message);
-    }
-
-    [Fact]
-    public void BuildPool_AbilityMissingFromCharacter_Throws()
-    {
-        var c = MakeCharacter(attributes: new() { ["Сила"] = 2 });
-        var ex = Assert.Throws<ArgumentException>(
-            () => RollContext.BuildPool(c, "Сила", "Скрытность", null, 0, 6));
-        Assert.Contains("Скрытность", ex.Message);
     }
 
     [Fact]
@@ -285,13 +267,87 @@ public class VampireRollSlashModuleTests
         Dictionary<string, string>? specializations = null,
         int hunger = 0)
     {
+        // Разделяем входной словарь на характеристики (Шаг 2) и навыки (Шаг 3),
+        // раскладывая по реальным структурам персонажа: AttributesStruct и AbilitiesStruct.
+        // Словарь Attributes хранит ТОЛЬКО freebie-бонусы (Шаг 5), и в фабрике он
+        // остаётся пустым, чтобы тесты моделировали «до freebie».
+        var attrsStruct = new VampireAttributes();
+        var abilitiesStruct = new VampireAbilities();
+        if (attributes != null)
+        {
+            foreach (var kv in attributes)
+            {
+                if (VampireParameterCatalog.IsCharacteristic(kv.Key))
+                    ApplyAttributeValue(attrsStruct, kv.Key, kv.Value);
+                else if (VampireParameterCatalog.IsValid(kv.Key))
+                    ApplyAbilityValue(abilitiesStruct, kv.Key, kv.Value);
+            }
+        }
+
         var c = new VampireCharacter
         {
             Hunger = hunger,
-            Attributes = attributes ?? new(),
+            AttributesStruct = attrsStruct,
+            AbilitiesStruct = abilitiesStruct,
+            Attributes = new(),
             Disciplines = disciplines ?? new(),
             Specializations = specializations ?? new(),
         };
         return c;
+    }
+
+    private static void ApplyAttributeValue(VampireAttributes s, string name, int value)
+    {
+        switch (name)
+        {
+            case "Сила": s.Strength = value; break;
+            case "Ловкость": s.Dexterity = value; break;
+            case "Выносливость": s.Stamina = value; break;
+            case "Обаяние": s.Charisma = value; break;
+            case "Манипулирование": s.Manipulation = value; break;
+            case "Привлекательность": s.Appearance = value; break;
+            case "Восприятие": s.Perception = value; break;
+            case "Интеллект": s.Intelligence = value; break;
+            case "Сообразительность": s.Wits = value; break;
+        }
+    }
+
+    private static void ApplyAbilityValue(VampireAbilities s, string name, int value)
+    {
+        // Имена свойств VampireAbilities совпадают с русскими названиями из
+        // каталога (Атлетика, Драка, ...). Сопоставление через switch ниже.
+        switch (name)
+        {
+            case "Атлетика": s.Атлетика = value; break;
+            case "Бдительность": s.Бдительность = value; break;
+            case "Драка": s.Драка = value; break;
+            case "Запугивание": s.Запугивание = value; break;
+            case "Красноречие": s.Красноречие = value; break;
+            case "Лидерство": s.Лидерство = value; break;
+            case "Уличное чутьё": s.УличноеЧутьё = value; break;
+            case "Хитрость": s.Хитрость = value; break;
+            case "Шестое чувство": s.ШестоеЧувство = value; break;
+            case "Эмпатия": s.Эмпатия = value; break;
+            case "Вождение": s.Вождение = value; break;
+            case "Воровство": s.Воровство = value; break;
+            case "Выживание": s.Выживание = value; break;
+            case "Исполнение": s.Исполнение = value; break;
+            case "Обращение с животными": s.ОбращениеСЖивотными = value; break;
+            case "Ремесло": s.Ремесло = value; break;
+            case "Скрытность": s.Скрытность = value; break;
+            case "Стрельба": s.Стрельба = value; break;
+            case "Фехтование": s.Фехтование = value; break;
+            case "Этикет": s.Этикет = value; break;
+            case "Гуманитарные науки": s.ГуманитарныеНауки = value; break;
+            case "Естественные науки": s.ЕстественныеНауки = value; break;
+            case "Информатика": s.Информатика = value; break;
+            case "Медицина": s.Медицина = value; break;
+            case "Оккультизм": s.Оккультизм = value; break;
+            case "Политика": s.Политика = value; break;
+            case "Расследование": s.Расследование = value; break;
+            case "Финансы": s.Финансы = value; break;
+            case "Электроника": s.Электроника = value; break;
+            case "Юриспруденция": s.Юриспруденция = value; break;
+        }
     }
 }

@@ -116,6 +116,22 @@ public class VampireSyncService
 
     // ─── helpers ─────────────────────────────────────────────────────
 
+    /// <summary>Собрать компоненты для листа в DM с учётом того, есть ли у игрока
+    /// несколько чарников в гильдии (тогда показываем кнопку «Активный»).</summary>
+    private static Discord.MessageComponent BuildDmSheetComponents(
+        VampireStorage storage,
+        VampireCharacter ch)
+    {
+        var (showToggle, isActive) = VampireSheetComponents.ResolveActiveToggle(
+            storage, storage.GuildId, ch);
+        return VampireSheetComponents.Build(
+            ch,
+            showActiveToggle: showToggle,
+            isActive: isActive,
+            showExperienceButton: true,
+            showFrenzyButton: true);
+    }
+
     private async Task<SyncResult> UpdateSheetMessagesAsync(
         VampireCharacter ch,
         System.Collections.Generic.IReadOnlyList<DisplayMessageRef> messages,
@@ -149,7 +165,7 @@ public class VampireSyncService
             {
                 var embed = VampireSheetEmbed.Build(ch);
                 var components = refr.Kind == SheetMessageKind.DmSheetWithButtons
-                    ? VampireSheetComponents.Build(ch, showExperienceButton: true, showFrenzyButton: true)
+                    ? BuildDmSheetComponents(_storage, ch)
                     : null;
                 if (components != null)
                     await _discord.UpdateEmbedAndComponentsAsync(handle.Value, embed, components, ct).ConfigureAwait(false);

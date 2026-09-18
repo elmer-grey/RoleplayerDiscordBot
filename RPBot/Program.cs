@@ -4360,6 +4360,20 @@ await Task.CompletedTask;
                     return;
                 }
 
+                // VtM: редактирование Bio (vtm_desc_bio:<characterId>)
+                if (parts[0] == VampireDescriptionCommands.BioModalPrefix)
+                {
+                    await _vampireCommands!.HandleBioModalAsync(modal);
+                    if (modal.GuildId.HasValue &&
+                        VampireDescriptionCommands.TryParseBioModal(modal.Data.CustomId, out var bioCharId) &&
+                        bioCharId != Guid.Empty)
+                    {
+                        await QueueVampireDebounceForCharacterAsync(
+                            modal.GuildId.Value, bioCharId, modal.User.Id);
+                    }
+                    return;
+                }
+
                 // Handle bet modal: pred_bet_modal:<guildId>
                 if (parts[0] == "pred_bet_modal")
                 {
@@ -6655,6 +6669,12 @@ await Task.CompletedTask;
                             await new VampireFrenzyButtonHandler(storage, rng).HandleAsync(component);
                             await QueueVampireDebounceForGuildAsync(component);
                         }
+                        return;
+                    }
+                    if (cid.StartsWith(VampireDescriptionComponents.Prefix + ":", StringComparison.Ordinal))
+                    {
+                        await vampire.HandleDescriptionButtonAsync(component);
+                        await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
                     if (cid.StartsWith(VampireRollComponents.RerollPrefix, StringComparison.Ordinal) ||

@@ -121,6 +121,29 @@ namespace RPBot.VtM
                 return cb.Build();
             }
 
+        /// <summary>
+        /// Подобрать параметры сборки компонентов листа с учётом того, есть ли у игрока
+        /// несколько чарников в гильдии. Если один — кнопка активности скрывается.
+        /// </summary>
+        /// <remarks>
+        /// Используется во всех 4 точках построения листа (DM-реплэй, sync,
+        /// визард и т. п.), чтобы избежать рассинхронизации кнопок.
+        /// </remarks>
+        public static (bool showActiveToggle, bool isActive) ResolveActiveToggle(
+            VampireStorage storage,
+            ulong guildId,
+            VampireCharacter character)
+        {
+            if (storage == null || character == null) return (false, false);
+            var ownedByPlayer = storage.ListAll()
+                .Count(c => c.PlayerId == character.PlayerId);
+            if (ownedByPlayer <= 1) return (false, false);
+            var activeId = VampireActiveRegistry.Instance
+                .GetActiveCharacterId(guildId, character.PlayerId);
+            var isActive = !activeId.HasValue || activeId.Value == character.CharacterId;
+            return (true, isActive);
+        }
+
         /// <summary>Собрать customId для одной кнопки.</summary>
         public static string BuildCustomId(VampireSheetAction action, Guid characterId)
             => $"{Prefix}:{ActionToString(action)}:{characterId:N}";

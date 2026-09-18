@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using RPBot.SlashModules;
 using RPBot.VtM;
 using Xunit;
@@ -20,12 +21,15 @@ public class VampireRollPoolHealthPenaltyTests
         string ability,
         string attribute)
     {
+        var (attrsStruct, abilitiesStruct) = SplitIntoStructs(attributes);
         var character = new VampireCharacter
         {
             CharacterName = "Test",
             Hunger = hunger,
-            Attributes = attributes,
-            Abilities = new List<string> { ability },
+            AttributesStruct = attrsStruct,
+            AbilitiesStruct = abilitiesStruct,
+            Attributes = new Dictionary<string, int>(),
+            Abilities = new List<string>(),
             Disciplines = new Dictionary<string, int>(),
             Specializations = new Dictionary<string, string>(),
         };
@@ -42,6 +46,42 @@ public class VampireRollPoolHealthPenaltyTests
             bonusDice: bonusDice,
             difficulty: difficulty,
             adHocSpecialization: null);
+    }
+
+    private static (VampireAttributes attrs, VampireAbilities abilities) SplitIntoStructs(
+        Dictionary<string, int> attributes)
+    {
+        var attrs = new VampireAttributes();
+        var abilities = new VampireAbilities();
+        if (attributes == null) return (attrs, abilities);
+        foreach (var kv in attributes)
+        {
+            if (VampireParameterCatalog.IsCharacteristic(kv.Key))
+            {
+                switch (kv.Key)
+                {
+                    case "Сила": attrs.Strength = kv.Value; break;
+                    case "Ловкость": attrs.Dexterity = kv.Value; break;
+                    case "Выносливость": attrs.Stamina = kv.Value; break;
+                    case "Обаяние": attrs.Charisma = kv.Value; break;
+                    case "Манипулирование": attrs.Manipulation = kv.Value; break;
+                    case "Привлекательность": attrs.Appearance = kv.Value; break;
+                    case "Восприятие": attrs.Perception = kv.Value; break;
+                    case "Интеллект": attrs.Intelligence = kv.Value; break;
+                    case "Сообразительность": attrs.Wits = kv.Value; break;
+                }
+            }
+            else
+            {
+                switch (kv.Key)
+                {
+                    case "Атлетика": abilities.Атлетика = kv.Value; break;
+                    case "Драка": abilities.Драка = kv.Value; break;
+                    case "Скрытность": abilities.Скрытность = kv.Value; break;
+                }
+            }
+        }
+        return (attrs, abilities);
     }
 
     [Fact]
@@ -110,11 +150,15 @@ public class VampireRollPoolHealthPenaltyTests
     [Fact]
     public void NullHealth_NoPenalty()
     {
+        var (attrsStruct, abilitiesStruct) = SplitIntoStructs(
+            new Dictionary<string, int> { ["Ловкость"] = 3, ["Драка"] = 4 });
         var character = new VampireCharacter
         {
             CharacterName = "Test",
             Hunger = 1,
-            Attributes = new Dictionary<string, int> { ["Ловкость"] = 3, ["Драка"] = 4 },
+            AttributesStruct = attrsStruct,
+            AbilitiesStruct = abilitiesStruct,
+            Attributes = new Dictionary<string, int>(),
             Abilities = new List<string> { "Драка" },
             Disciplines = new Dictionary<string, int>(),
             Specializations = new Dictionary<string, string>(),
@@ -137,11 +181,15 @@ public class VampireRollPoolHealthPenaltyTests
     {
         // Атрибуты и штраф такие, что пул уходит в минус — должно бросить.
         // При 5 агравированных TablePenalty = -5.
+        var (attrsStruct, abilitiesStruct) = SplitIntoStructs(
+            new Dictionary<string, int> { ["Ловкость"] = 1 });
         var character = new VampireCharacter
         {
             CharacterName = "Test",
             Hunger = 1,
-            Attributes = new Dictionary<string, int> { ["Ловкость"] = 1, ["Драка"] = 0 },
+            AttributesStruct = attrsStruct,
+            AbilitiesStruct = abilitiesStruct,
+            Attributes = new Dictionary<string, int>(),
             Abilities = new List<string>(),
             Disciplines = new Dictionary<string, int>(),
             Specializations = new Dictionary<string, string>(),

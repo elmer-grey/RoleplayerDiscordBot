@@ -451,9 +451,10 @@ public static class RollContext
                 $"«{characteristicNameNorm}» не является характеристикой. " +
                 "Выбери из: " + string.Join(", ", VampireParameterCatalog.Characteristics) + ".");
 
-        if (!character.Attributes.TryGetValue(characteristicNameNorm, out var characteristicValue))
-            throw new ArgumentException(
-                $"Характеристика «{characteristicNameNorm}» не заполнена в листе персонажа.");
+        // Базовое значение характеристики (Шаг 2) + freebie-бонус (Шаг 5).
+        // Атрибуты Attributes и AbilitiesStruct/AttributesStruct живут по-разному;
+        // raw Attributes содержит только freebie-бонусы и не видел значений Шага 2.
+        int characteristicValue = character.GetAttributeValue(characteristicNameNorm);
 
         int abilityValue = 0;
         bool hasAbility = false;
@@ -464,14 +465,13 @@ public static class RollContext
         if (!string.IsNullOrWhiteSpace(abilityName))
         {
             abilityResolvedName = abilityName.Trim();
-            if (!character.Attributes.TryGetValue(abilityResolvedName, out abilityValue))
-                throw new ArgumentException(
-                    $"Навык «{abilityResolvedName}» не заполнен в листе персонажа.");
             if (!VampireParameterCatalog.IsValid(abilityResolvedName)
                 || VampireParameterCatalog.IsCharacteristic(abilityResolvedName))
                 throw new ArgumentException(
                     $"«{abilityResolvedName}» — не навык. " +
                     "Выбери талант, навык или знание (например, Атлетика, Скрытность, Оккультизм).");
+            // Базовое значение навыка (Шаг 3) + freebie-бонус (Шаг 5).
+            abilityValue = character.GetAbilityValue(abilityResolvedName);
             hasAbility = true;
             if (character.Specializations != null
                 && character.Specializations.TryGetValue(abilityResolvedName, out var spec)

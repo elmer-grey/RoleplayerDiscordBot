@@ -440,9 +440,17 @@ internal sealed class VampireCharacterCommands
         try
         {
             var dm = await recipient.CreateDMChannelAsync();
+            var storage = await VampireStorageCache.GetAsync(guildId);
+            var (showToggle, isActive) = VampireSheetComponents.ResolveActiveToggle(
+                storage, guildId, character);
             dmMessage = await dm.SendMessageAsync(
                 embed: VampireSheetEmbed.Build(character),
-                components: VampireSheetComponents.Build(character, showExperienceButton: true, showFrenzyButton: true));
+                components: VampireSheetComponents.Build(
+                    character,
+                    showActiveToggle: showToggle,
+                    isActive: isActive,
+                    showExperienceButton: true,
+                    showFrenzyButton: true));
         }
         catch (Exception ex)
         {

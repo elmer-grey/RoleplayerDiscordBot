@@ -419,9 +419,10 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         if (lookup == null || !command.GuildId.HasValue) return -1;
         var active = await lookup(command.GuildId.Value, command.User.Id);
         if (active == null || active.Character == null) return -1;
-        if (active.Character.Attributes == null) return -1;
-        if (!active.Character.Attributes.TryGetValue("Сила", out var v)) return -1;
-        return v;
+        // Сила = Шаг 2 + freebie-бонус Шага 5. Хранится в AttributesStruct,
+        // а Attributes — это ТОЛЬКО freebie-бонусы, поэтому брать надо итог.
+        var strength = active.Character.GetAttributeValue("Сила");
+        return strength > 0 ? strength : -1;
     }
 
     /// <summary>

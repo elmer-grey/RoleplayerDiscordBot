@@ -51,10 +51,30 @@ namespace RPBot
                 case VampireFrenzyAction.RollRotschreck:
                     await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, 6).ConfigureAwait(false);
                     break;
+                case VampireFrenzyAction.ClearAtavism:
+                    await HandleClearAtavism(component, character).ConfigureAwait(false);
+                    break;
                 default:
                     await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
                     break;
             }
+        }
+
+        private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character)
+        {
+            if ((character.ActiveAtavismEntries == null || character.ActiveAtavismEntries.Count == 0)
+                && (character.ActiveAtavisms == null || character.ActiveAtavisms.Count == 0))
+            {
+                await component.RespondAsync("ℹ️ Нет активных атавизмов, которые можно удалить.", ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+            var removed = VampireFrenzyResolver.ClearLastAtavism(character);
+            await _storage.UpsertAsync(character).ConfigureAwait(false);
+            await component.RespondAsync(
+                removed != null
+                    ? $"✅ Атавизм «{removed}» снят."
+                    : "✅ Последний атавизм снят.",
+                ephemeral: true).ConfigureAwait(false);
         }
 
         private async Task HandleRoll(SocketMessageComponent component, VampireCharacter character,
@@ -83,8 +103,7 @@ namespace RPBot
             // Если что-то поменялось на персонаже (атавизм) — сохранить.
             await _storage.UpsertAsync(character).ConfigureAwait(false);
 
-            var pool = VampireFrenzyResolver.ComputePoolSize(character, kind);
-            var dicePreview = pool > 0 ? FormatDiceRoll(character, kind, _rng) : "(нет пула)";
+            var dicePreview = FormatDiceRoll(result);
             var status = result.Outcome switch
             {
                 VampireFrenzyResolver.FrenzyRollOutcome.FullySuppressed =>
@@ -107,14 +126,12 @@ namespace RPBot
             await component.RespondAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
         }
 
-        /// <summary>Превью значений кубов для embed (бросок НЕ сохраняется на персонаже).</summary>
-        private static string FormatDiceRoll(VampireCharacter character, VampireFrenzyResolver.FrenzyKind kind, IRandom rng)
+        /// <summary>Превью значений кубов для embed из фактического броска (без повторного rng).</summary>
+        private static string FormatDiceRoll(VampireFrenzyResolver.FrenzyRollResult result)
         {
-            var pool = VampireFrenzyResolver.ComputePoolSize(character, kind);
-            if (pool == 0) return "—";
-            var dice = new int[pool];
-            for (var i = 0; i < pool; i++) dice[i] = rng.Next(1, 11);
-            return string.Join(" ", dice);
+            if (result.PoolSize == 0 || result.Dice == null || result.Dice.Count == 0)
+                return "—";
+            return string.Join(" ", result.Dice);
         }
     }
 }
