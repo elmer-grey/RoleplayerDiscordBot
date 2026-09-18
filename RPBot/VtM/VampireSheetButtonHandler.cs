@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Discord;
 using Discord.WebSocket;
 using RPBot.VtM;
 
@@ -35,50 +36,64 @@ internal sealed class VampireSheetButtonHandler
         {
             case VampireSheetAction.Description:
             {
-                var embed = VampireDescriptionEmbed.Build(character);
-                if (embed == null)
-                    await component.RespondAsync(
-                        $"ℹ️ У «{character.CharacterName}» пока нет описания (Bio) и аватара.",
-                        ephemeral: true);
-                else
-                    await component.RespondAsync(embed: embed, ephemeral: true);
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Description,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireDescriptionEmbed.Build(character), null)));
                 return;
             }
             case VampireSheetAction.Willpower:
-                await component.RespondAsync(embed: VampireWillpowerEmbed.Build(character), ephemeral: true);
+            {
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Willpower,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireWillpowerEmbed.Build(character),
+                         VampireWillpowerComponents.Build(charId))));
                 return;
+            }
             case VampireSheetAction.Health:
-                await component.RespondAsync(embed: VampireHealthEmbed.Build(character), ephemeral: true);
+            {
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Health,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireHealthEmbed.Build(character),
+                         VampireHealthComponents.Build(charId))));
                 return;
+            }
             case VampireSheetAction.Clan:
             {
-                var embed = VampireClanEmbed.Build(character);
-                if (embed == null)
-                    await component.RespondAsync(
-                        $"ℹ️ У «{character.CharacterName}» не указан клан — нечего показать.",
-                        ephemeral: true);
-                else
-                    await component.RespondAsync(embed: embed, ephemeral: true);
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Clan,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireClanEmbed.Build(character), null)));
                 return;
             }
             case VampireSheetAction.Morality:
-                await component.RespondAsync(
-                    embed: VampireMoralityEmbed.BuildEmbed(character),
-                    components: VampireMoralityComponents.Build(charId),
-                    ephemeral: true);
+            {
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Morality,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireMoralityEmbed.BuildEmbed(character),
+                         VampireMoralityComponents.Build(charId))));
                 return;
+            }
             case VampireSheetAction.Experience:
+                // Опыт — не блок, а панель кнопок сразу под листом,
+                // поэтому остаётся ephemeral.
                 await component.RespondAsync(
                     "**Опыт** — выберите действие:",
                     components: VampireExperienceComponents.Build(charId),
                     ephemeral: true);
                 return;
             case VampireSheetAction.Frenzy:
-                await component.RespondAsync(
-                    embed: VampireFrenzyEmbed.Build(character),
-                    components: VampireFrenzyComponents.Build(character),
-                    ephemeral: true);
+            {
+                await DmBlockToggle.TryToggleAsync(
+                    component, charId, DmBlockKind.Frenzy,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireFrenzyEmbed.Build(character),
+                         VampireFrenzyComponents.Build(character))));
                 return;
+            }
             case VampireSheetAction.ToggleActive:
                 await ToggleActiveAsync(component, storage, character, charId);
                 return;
