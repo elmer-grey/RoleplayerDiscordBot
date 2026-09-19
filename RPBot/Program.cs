@@ -3536,6 +3536,12 @@ private async Task SendPredictionMessage(ConnectionPredictor.PredictionResult pr
                 BotLogger.Warn(LogCategory.VtM,
                     $"Не удалось восстановить сессии визарда: {ex.Message}");
             }
+
+            // Разослать игрокам prompt'ы «Найдена резервная копия листа» и
+            // удалить черновики, пролежавшие дольше DeclinedTtl (7 дней).
+            // Делается фоном — Discord-клиент уже поднят выше по OnReady.
+            _ = Task.Run(() => VampireWizardCrashRecoveryService.RunStartupAsync());
+
             _vampireWizardFlushCts = new CancellationTokenSource();
             _ = Task.Run(() => VampireWizardFlushLoopAsync(_vampireWizardFlushCts.Token));
 
@@ -7084,6 +7090,12 @@ await Task.CompletedTask;
                         await Task.Yield();
                         await vampire.HandleWizardButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
+                        return;
+                    }
+                    if (cid.StartsWith(VampireWizardCrashRecoveryComponents.Prefix + ":", StringComparison.Ordinal))
+                    {
+                        await Task.Yield();
+                        await VampireWizardCrashRecoveryService.HandleButtonAsync(component);
                         return;
                     }
                     if (cid.StartsWith(VampireWizardAvatarComponents.Prefix + ":", StringComparison.Ordinal))

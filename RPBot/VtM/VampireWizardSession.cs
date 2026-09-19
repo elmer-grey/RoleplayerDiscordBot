@@ -302,6 +302,27 @@ public sealed class VampireWizardSession
         /// Управляет содержимым каскадного selectmenu каталога. Nullable —
         /// null означает, что игрок ещё не открыл ни один каталог.</summary>
         public VampireMfKind? MfSelectedKind { get; set; }
+
+        /// <summary>
+        /// Момент, когда сессия была восстановлена с диска после рестарта бота
+        /// (UTC). null — сессия либо ещё не поднималась с диска, либо игрок
+        /// уже продолжил работу (сбросится при первом действии).
+        /// <para>Используется только для UI-уведомления "Найдена резервная
+        /// копия листа". В файл sessions.json НЕ пишется — после рестарта
+        /// сессия всё равно считается "свежей" в глазах игрока.</para>
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public DateTime? RecoveredAtUtc { get; set; }
+
+        /// <summary>
+        /// Момент, когда игрок нажал «Нет» в prompt'е восстановления (UTC).
+        /// Используется для отсчёта DeclinedTtl: через 7 дней черновик
+        /// удаляется при следующем рестарте бота. Хранится только в памяти —
+        /// если бот упадёт в течение этих 7 дней, отсчёт начнётся заново
+        /// с момента восстановления (приблизительно).
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public DateTime? DeclinedAtUtc { get; set; }
     }
 
 /// <summary>
@@ -439,6 +460,7 @@ public sealed class VampireWizardRegistry
         var persistence = new VampireWizardPersistence();
         var loaded = await persistence.LoadAllAsync(ct).ConfigureAwait(false);
         if (loaded.Count == 0) return 0;
+        var recoveredAt = DateTime.UtcNow;
         lock (_gate)
         {
             foreach (var kv in loaded)
@@ -449,6 +471,11 @@ public sealed class VampireWizardRegistry
                 //   - placeholder первого SelectMenu был нейтральным «Выберите раздел»;
                 //   - второе меню с конкретными пунктами было заблокировано до явного выбора.
                 kv.Value.MfSelectedKind = null;
+                // Помечаем сессию как «восстановленную после рестарта» —
+                // используется только для UI-уведомления игроку, что
+                // найдена резервная копия листа. Сбрасывается при первом
+                // действии игрока (см. ClearRecoveredFlagOnTouch).
+                kv.Value.RecoveredAtUtc = recoveredAt;
                 _byKey[kv.Key] = kv.Value;
                 // Помечаем грязной, чтобы при следующем FlushAsync сброс
                 // раздела записался на диск (иначе после рестарта бота
@@ -457,6 +484,22 @@ public sealed class VampireWizardRegistry
             }
         }
         return loaded.Count;
+    }
+
+    /// <summary>
+    /// Снять флаг <see cref="VampireWizardSession.RecoveredAtUtc"/> с
+    /// сессии. Вызывается при первом действии игрока после рестарта —
+    /// чтобы повторно не отправлять уведомление о восстановлении.
+    /// </summary>
+    public void ClearRecoveredFlag(ulong guildId, ulong playerId)
+    {
+        lock (_gate)
+        {
+            if (_byKey.TryGetValue((guildId, playerId), out var s) && s.RecoveredAtUtc.HasValue)
+            {
+                s.RecoveredAtUtc = null;
+            }
+        }
     }
 
     /// <summary>

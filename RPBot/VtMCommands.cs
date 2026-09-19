@@ -116,6 +116,19 @@ public sealed class VampireCommands
     {
             await Task.Yield(); // Освобождаем gateway до defer — иначе тяжёлый код до этого может занять >3 сек
 
+            // Если сессия была восстановлена с диска после рестарта бота
+            // (RecoveredAtUtc != null), а игрок уже нажал любую кнопку
+            // визарда — снимаем флаг, чтобы при следующем рестарте мы
+            // повторно не отправляли ему prompt «Найдена резервная копия».
+            // Делается ДО проверки существования сессии: даже если игрок
+            // нажал кнопку, которая не найдёт сессию — он явно «в игре»,
+            // и считать его сессию «застрявшей» больше не нужно.
+            if (component.GuildId.HasValue)
+            {
+                VampireWizardRegistry.Instance.ClearRecoveredFlag(
+                    component.GuildId.Value, component.User.Id);
+            }
+
             // Сразу подтверждаем Discord'у, что приняли нажатие — иначе при
             // долгом RerenderWizardAsync (DM-канал, ModifyAsync) кнопка
             // считается «неответившей» и Discord повторяет интеракцию.
@@ -2881,7 +2894,15 @@ public static class VampireWizardCommands
                                 session.Draft.HelpNotes = VampireHelpBundleBuilder.Build(session.Draft);
                                 var helpStorage = await VampireStorageCache.GetAsync(session.GuildId);
                                 if (helpStorage != null)
+                                {
                                     await helpStorage.UpsertDraftAsync(session.Draft);
+                                    // Сразу пишем на диск: до этого изменения жили только
+                                    // в RAM, и при рестарте бота персонаж терялся.
+                                    // Wizard-сессия (sessions.json) и сторадж (characters_*.json)
+                                    // — независимые файлы: первый пишется flush-loop'ом
+                                    // визарда, второй — здесь вручную.
+                                    await helpStorage.SaveAsync();
+                                }
 
                                 // Опубликовать embed справки отдельным сообщением под листом —
                                 // пользователь может «листать» разделы через SelectMenu.

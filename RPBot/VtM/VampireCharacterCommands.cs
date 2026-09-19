@@ -309,6 +309,11 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
+        // Игрок явно запустил /vampire_create — больше не считаем его
+        // сессию «восстановленной после рестарта», даже если он до этого
+        // получил prompt «Найдена резервная копия листа» и проигнорировал.
+        VampireWizardRegistry.Instance.ClearRecoveredFlag(guildId.Value, command.User.Id);
+
         var guild = (command.Channel as SocketGuildChannel)?.Guild;
         if (guild == null)
         {
