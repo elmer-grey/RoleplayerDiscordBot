@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 
 namespace RPBot.VtM
@@ -52,7 +52,7 @@ namespace RPBot.VtM
             var result = dice.ToArray();
             foreach (var idx in ordered)
             {
-                result[idx] = rng.Next(1, 11);
+                result[idx] = rng.Next(1, 10);
             }
             return result;
         }

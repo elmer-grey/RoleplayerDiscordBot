@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -362,7 +362,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         var rng = new SystemRandomAdapter();
         var dice = Enumerable.Range(0, pool.DamagePoolSize)
-            .Select(_ => rng.Next(1, 11))
+            .Select(_ => rng.Next(1, 10))
             .ToArray();
         var successes = VampireCombatDamageResolver.CountDamageSuccesses(dice);
 
@@ -404,7 +404,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             Text = "Vampire: the Masquerade V20, стр. 301-302.",
         };
 
-        if (!await VampireRollChannelPublisher.PublishAsync(command, eb.Build()))
+        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
             return true;
         return true;
     }

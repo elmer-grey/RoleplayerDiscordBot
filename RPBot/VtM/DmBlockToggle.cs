@@ -19,15 +19,12 @@ internal static class DmBlockToggle
     /// </summary>
     public static async Task<string> TryToggleAsync(
         SocketMessageComponent component,
+        VampireStorage storage,
+        VampireCharacter character,
         Guid characterId,
         DmBlockKind kind,
         Func<SocketUser, Task<(Embed? embed, MessageComponent? components)>> buildPayload)
     {
-        if (!component.GuildId.HasValue)
-            return "Кнопки листа работают только на сервере.";
-
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
-        var character = storage.GetByCharacterId(characterId);
         if (character == null)
             return "❌ Чарник не найден в хранилище.";
 

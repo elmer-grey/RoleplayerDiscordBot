@@ -41,9 +41,17 @@ public static class VampireRollAutocompleteHandler
     /// ищут записи по <c>Key</c> (см. <see cref="VampireManeuverCatalog.FindMelee"/>
     /// и т. п.), а пользователь видит в подсказках человекочитаемое имя.
     /// </remarks>
-    public static IReadOnlyList<AutocompleteResult> Suggest(string commandName, string focusedOption, string userInput)
+    /// <param name="disciplines">
+    /// Если задан — отфильтровать подсказки дисциплин по этому списку
+    /// (берётся из активного чарника). <c>null</c>/пусто — отдать весь каталог.
+    /// </param>
+    public static IReadOnlyList<AutocompleteResult> Suggest(
+        string commandName,
+        string focusedOption,
+        string userInput,
+        IReadOnlyList<string>? disciplines = null)
     {
-        var candidates = BuildCandidates(commandName, focusedOption);
+        var candidates = BuildCandidates(commandName, focusedOption, disciplines);
         if (candidates == null) return Array.Empty<AutocompleteResult>();
 
         if (string.IsNullOrWhiteSpace(userInput))
@@ -83,7 +91,10 @@ public static class VampireRollAutocompleteHandler
     /// Возвращает список пар (label, value) для указанного поля. Если поле
     /// неизвестно — <c>null</c>.
     /// </summary>
-    private static IReadOnlyList<ChoiceCandidate>? BuildCandidates(string commandName, string focusedOption)
+    private static IReadOnlyList<ChoiceCandidate>? BuildCandidates(
+        string commandName,
+        string focusedOption,
+        IReadOnlyList<string>? disciplines = null)
     {
         return (commandName, focusedOption) switch
         {
@@ -93,7 +104,7 @@ public static class VampireRollAutocompleteHandler
                     .Concat(VampireParameterCatalog.Skills)
                     .Concat(VampireParameterCatalog.Knowledges)
                     .ToArray()),
-            ("vampire_roll", "дисциплина") => Wrap(VampireParameterCatalog.AllDisciplines),
+            ("vampire_roll", "дисциплина") => WrapDisciplines(disciplines),
             ("vampire_damage", "манёвр") => BuildManeuverCandidates(),
             ("vampire_damage", "оружие") => BuildWeaponCandidates(),
             ("vampire_maneuver", "name") => BuildManeuverCandidates(),
@@ -102,6 +113,36 @@ public static class VampireRollAutocompleteHandler
             _ => null,
         };
     }
+
+    /// <summary>
+    /// Подсказки для поля «дисциплина». Если активный чарник известен и у него
+    /// есть свои дисциплины — фильтруем по ним. Иначе показываем весь каталог
+    /// (на случай, если игрок ещё не забиндил персонажа, но хочет бросить «от себя»).
+    /// </summary>
+    private static IReadOnlyList<ChoiceCandidate> WrapDisciplines(IReadOnlyList<string>? onlyFrom)
+    {
+        if (onlyFrom == null || onlyFrom.Count == 0)
+            return Wrap(VampireParameterCatalog.AllDisciplines);
+
+        // Приводим к регистру каталога (заголовок) для стабильного сравнения.
+        var fromSet = new HashSet<string>(
+            onlyFrom.Select(NormalizeForCompare),
+            StringComparer.OrdinalIgnoreCase);
+
+        var filtered = VampireParameterCatalog.AllDisciplines
+            .Where(d => fromSet.Contains(NormalizeForCompare(d)))
+            .ToArray();
+        return filtered.Length == 0
+            ? Wrap(VampireParameterCatalog.AllDisciplines)
+            : Wrap(filtered);
+    }
+
+    /// <summary>
+    /// Нормализация имени для сравнения: убираем лишние пробелы и приводим
+    /// к общему виду. Каталог обычно хранит «Затмение», «Анимализм», и т. п.
+    /// </summary>
+    private static string NormalizeForCompare(string s) =>
+        (s ?? string.Empty).Trim();
 
     /// <summary>
     /// Оборачивает плоский список имён в <see cref="ChoiceCandidate"/>,
@@ -169,7 +210,20 @@ public static class VampireRollAutocompleteHandler
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
 
-            var results = Suggest(interaction.Data.CommandName, focused.Name, focused.Value?.ToString() ?? "");
+            // Если запрашивают дисциплины для /vampire_roll — попробуем подсмотреть
+            // активного чарника и отфильтровать подсказки по нему.
+            IReadOnlyList<string>? disciplines = null;
+            if (interaction.Data.CommandName == "vampire_roll"
+                && focused.Name == "дисциплина"
+                && interaction.GuildId.HasValue)
+            {
+                disciplines = await TryResolveActiveDisciplinesAsync(
+                    interaction.GuildId.Value, interaction.User.Id);
+            }
+
+            var results = Suggest(
+                interaction.Data.CommandName, focused.Name,
+                focused.Value?.ToString() ?? "", disciplines);
             await interaction.RespondAsync(results);
         }
         catch (Exception ex)
@@ -178,6 +232,29 @@ public static class VampireRollAutocompleteHandler
             BotLogger.Error(
                 LogCategory.Cmd,
                 $"[Autocomplete] {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Попробовать получить список дисциплин активного чарника. Если активного
+    /// персонажа нет (или lookup не зарегистрирован) — возвращаем <c>null</c>,
+    /// и подсказки покажут весь каталог.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>?> TryResolveActiveDisciplinesAsync(
+        ulong guildId, ulong userId)
+    {
+        try
+        {
+            var lookup = RollContext.ActiveCharacterLookup;
+            if (lookup == null) return null;
+            var active = await lookup(guildId, userId);
+            var d = active?.Character?.Disciplines;
+            if (d == null || d.Count == 0) return null;
+            return d.Keys.ToList();
+        }
+        catch
+        {
+            return null;
         }
     }
 }

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -65,10 +67,33 @@ public sealed class VampireRollButtonHandler
         if (!Authorizes(component, originalUserId))
             return await ReplyNotYoursAsync(component, "Это не твой бросок.");
 
-        await component.Message.ModifyAsync(msg =>
+        // Сначала ack'аем — Discord ждёт ответа ≤3 сек, иначе «приложение не отвечает».
+        try
         {
-            msg.Components = VampireRollComponents.BuildRerollAmountPicker(originalUserId);
-        });
+            await component.DeferAsync(ephemeral: true);
+        }
+        catch (Discord.Net.HttpException dex) when (dex.HttpCode == HttpStatusCode.NotFound)
+        {
+            // Токен взаимодействия уже истёк — отвечать поздно. Всё равно
+            // пробуем нарисовать picker: ModifyAsync всё ещё может сработать.
+        }
+
+        // Даём диспатчеру Discord дойти до нашего ack — без этого Modify
+        // иногда приходит раньше ack'а и компонент зависает.
+        await Task.Yield();
+
+        try
+        {
+            await component.Message.ModifyAsync(msg =>
+            {
+                msg.Components = VampireRollComponents.BuildRerollAmountPicker(originalUserId);
+            });
+        }
+        catch
+        {
+            // Сообщение удалено / бот потерял доступ — тихо игнорируем.
+            return true;
+        }
 
         // 15-секундный автооткат: если пользователь не выберет 1/2/3,
         // picker сам откатится к основному набору кнопок.
@@ -92,7 +117,6 @@ public sealed class VampireRollButtonHandler
                 }
             });
 
-        await component.DeferAsync(ephemeral: true);
         return true;
     }
 
@@ -105,29 +129,40 @@ public sealed class VampireRollButtonHandler
         if (!Authorizes(component, originalUserId))
             return await ReplyNotYoursAsync(component, "Это не твой бросок.");
 
+        // Ack до любых долгих операций (Discord ждёт ответа ≤3 сек).
+        try
+        {
+            await component.DeferAsync(ephemeral: true);
+        }
+        catch (Discord.Net.HttpException dex) when (dex.HttpCode == HttpStatusCode.NotFound)
+        {
+            // Токен истёк — продолжаем.
+        }
+        await Task.Yield();
+
         var value = component.Data.Values?.FirstOrDefault();
         if (!VampireRollComponents.TryParseRerollMenuValue(value, out var requestedCount))
         {
-            await component.RespondAsync("Не удалось разобрать выбор количества кубиков.", ephemeral: true);
+            await component.FollowupAsync("Не удалось разобрать выбор количества кубиков.", ephemeral: true);
             return true;
         }
 
         var registry = RollContext.Registry;
         if (registry == null)
         {
-            await component.RespondAsync("Реестр бросков не инициализирован.", ephemeral: true);
+            await component.FollowupAsync("Реестр бросков не инициализирован.", ephemeral: true);
             return true;
         }
         if (!registry.TryGet(originalUserId, out var snapshot) || snapshot == null)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Снапшот броска истёк или отсутствует. Кидай заново через /vampire_roll.",
                 ephemeral: true);
             return true;
         }
         if (snapshot.MessageId != component.Message.Id)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /vampire_roll.",
                 ephemeral: true);
             return true;
@@ -140,7 +175,7 @@ public sealed class VampireRollButtonHandler
         var activeLookup = RollContext.ActiveCharacterLookup;
         if (activeLookup == null || component.GuildId == null)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Переброс за волю требует активного чарника на сервере. " +
                 "Сначала используй /vampire_bind в канале.",
                 ephemeral: true);
@@ -150,7 +185,7 @@ public sealed class VampireRollButtonHandler
         var active = await activeLookup(component.GuildId.Value, originalUserId);
         if (active == null)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
                 ephemeral: true);
             return true;
@@ -160,7 +195,7 @@ public sealed class VampireRollButtonHandler
         if (active.Character.WillpowerPoints < 1)
 #pragma warning restore CS0618
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Не хватает пунктов воли (нужен ≥ 1). " +
                 $"Сейчас {active.Character.WillpowerPoints}.",
                 ephemeral: true);
@@ -200,12 +235,15 @@ public sealed class VampireRollButtonHandler
         //
         // Сразу под обновлённым embed'ом публикуем PNG-кубы нового результата —
         // иначе пользователь не увидит, что изменилось после переброса.
-        var attachments = VampireDiceImageProvider.Build(newRegular, snapshot.HungerDice).Files;
+        // Склеиваем в один strip (regular + hunger), как в основном броске.
+        var strip = VampireDiceImageProvider.BuildStrip(
+            newRegular, snapshot.HungerDice ?? Array.Empty<int>());
+        var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, embed,
             components: VampireRollComponents.BuildRepeatOnlyButtons(originalUserId),
             extraAttachments: attachments);
-        await component.RespondAsync(
+        await component.FollowupAsync(
             $"Переброс за волю: −1 WP (осталось {active.Character.WillpowerPoints}).",
             ephemeral: true);
         return true;
@@ -275,22 +313,36 @@ public sealed class VampireRollButtonHandler
         if (!Authorizes(component, originalUserId))
             return await ReplyNotYoursAsync(component, "Это не твой бросок.");
 
+        // Ack до любых долгих операций — иначе Discord отвалит взаимодействие
+        // по таймауту и пользователь увидит «приложение не отвечает».
+        try
+        {
+            await component.DeferAsync(ephemeral: true);
+        }
+        catch (Discord.Net.HttpException dex) when (dex.HttpCode == HttpStatusCode.NotFound)
+        {
+            // Токен истёк — всё равно продолжаем; ModifyAsync ещё может сработать.
+        }
+
+        // Даём диспатчеру Discord дойти до нашего ack.
+        await Task.Yield();
+
         var registry = RollContext.Registry;
         if (registry == null)
         {
-            await component.RespondAsync("Реестр бросков не инициализирован.", ephemeral: true);
+            await component.FollowupAsync("Реестр бросков не инициализирован.", ephemeral: true);
             return true;
         }
         if (!registry.TryGet(originalUserId, out var snapshot) || snapshot == null)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Снапшот броска истёк или отсутствует. Кидай заново через /vampire_roll.",
                 ephemeral: true);
             return true;
         }
         if (snapshot.MessageId != component.Message.Id)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /vampire_roll.",
                 ephemeral: true);
             return true;
@@ -298,7 +350,7 @@ public sealed class VampireRollButtonHandler
 
         if (snapshot.PoolSize < VampireRepeatReroll.MinRepeatPool)
         {
-            await component.RespondAsync(
+            await component.FollowupAsync(
                 "Пул < 1. Повторный бросок невозможен.",
                 ephemeral: true);
             return true;
@@ -353,12 +405,15 @@ public sealed class VampireRollButtonHandler
         //
         // Сразу под обновлённым embed'ом публикуем PNG-кубы нового результата —
         // иначе пользователь не увидит, что изменилось после повтора.
-        var attachments = VampireDiceImageProvider.Build(repeat.NewRegularDice, repeat.NewHungerDice).Files;
+        // Склеиваем в один strip, как в основном броске.
+        var strip = VampireDiceImageProvider.BuildStrip(
+            repeat.NewRegularDice, repeat.NewHungerDice);
+        var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, eb.Build(),
             components: VampireRollComponents.BuildRerollOnlyButtons(originalUserId),
             extraAttachments: attachments);
-        await component.RespondAsync(
+        await component.FollowupAsync(
             $"Повторная попытка: сложность {snapshot.Difficulty} → {repeat.NewDifficulty}.",
             ephemeral: true);
         return true;
@@ -375,5 +430,17 @@ public sealed class VampireRollButtonHandler
         });
         await component.DeferAsync(ephemeral: true);
         return true;
+    }
+
+    /// <summary>
+    /// Преобразовать nullable <see cref="FileAttachment"/> (результат
+    /// <see cref="VampireDiceImageProvider.BuildStrip"/>) в список для
+    /// Discord API. <c>null</c> → пустой список.
+    /// </summary>
+    private static List<FileAttachment> ToAttachmentList(FileAttachment? attachment)
+    {
+        var list = new List<FileAttachment>();
+        if (attachment is FileAttachment a) list.Add(a);
+        return list;
     }
 }

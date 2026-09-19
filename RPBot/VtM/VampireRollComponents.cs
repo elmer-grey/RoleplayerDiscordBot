@@ -52,8 +52,21 @@ namespace RPBot.VtM
         /// Название специализации из листа (или ad-hoc), если она указана для этого броска.
         /// Если null/пустая — кнопка «⭐ Специализация» не показывается.
         /// </param>
-        public static MessageComponent BuildRollButtons(ulong originalUserId, string? specialization = null)
+        /// <param name="regularCount">
+        /// Количество regular-кубиков в броске. Если &lt;= 0 — поведение зависит:
+        /// значение по умолчанию (-1) — игнорировать проверку (для picker'а и
+        /// повторных бросков). Явный 0 — все кубики голодные, кнопок быть
+        /// не должно (<see cref="MessageComponent.Empty"/>).
+        /// </param>
+        public static MessageComponent BuildRollButtons(ulong originalUserId, string? specialization = null, int regularCount = -1)
         {
+            // regularCount == -1: проверка отключена (используется в handler'ах
+            // picker'а, где regular-кубы после переброса нам ещё не известны).
+            if (regularCount == 0)
+            {
+                return MessageComponent.Empty;
+            }
+
             var cb = new ComponentBuilder()
                 .WithButton("🎲 Переброс за волю", $"{RerollPrefix}:{originalUserId}", ButtonStyle.Primary)
                 .WithButton("✅ Готово", $"{DoneAction}:{originalUserId}", ButtonStyle.Secondary);
@@ -69,7 +82,7 @@ namespace RPBot.VtM
                     disabled: true);
             }
 
-            cb.WithButton("🔁 Повторить", $"{RepeatAction}:{originalUserId}", ButtonStyle.Secondary);
+            cb.WithButton("🔁 Повторить (+1 сложность)", $"{RepeatAction}:{originalUserId}", ButtonStyle.Secondary);
             return cb.Build();
         }
 
@@ -123,7 +136,7 @@ namespace RPBot.VtM
         public static MessageComponent BuildRepeatOnlyButtons(ulong originalUserId)
         {
             return new ComponentBuilder()
-                .WithButton("🔁 Повторить", $"{RepeatAction}:{originalUserId}", ButtonStyle.Secondary)
+                .WithButton("🔁 Повторить (+1 сложность)", $"{RepeatAction}:{originalUserId}", ButtonStyle.Secondary)
                 .WithButton("✅ Готово", $"{DoneAction}:{originalUserId}", ButtonStyle.Secondary)
                 .Build();
         }

@@ -169,15 +169,7 @@ public static class VampireRollChannelPublisher
     /// Пост embed и (опц.) кнопок в канал VtM-бросков. В канале вызова
     /// отправляет эфемерное подтверждение.
     /// </summary>
-    /// <param name="command">Slash-команда, инициировавшая бросок.</param>
-    /// <param name="embed">Готовое embed-сообщение.</param>
-    /// <param name="components">Кнопки под сообщением (например, переброс за волю).</param>
-    /// <param name="extraAttachments">
-    /// Доп. файлы для отправки отдельным сообщением сразу под embed'ом
-    /// (используется для PNG-кубиков d10 — один embed не вмещает несколько картинок).
-    /// </param>
-    /// <returns>True, если удалось отправить в VtMRollChannel; false иначе.</returns>
-    public static async Task<bool> PublishAsync(
+    public static async Task<IUserMessage?> PublishAsync(
         SocketSlashCommand command,
         Embed embed,
         MessageComponent? components = null,
@@ -185,39 +177,38 @@ public static class VampireRollChannelPublisher
     {
         if (command.GuildId is not { } guildId)
         {
-            await command.RespondAsync(
-                "VtM-броски работают только на сервере.", ephemeral: true);
-            return false;
+            await RespondOrFollowupAsync(command,
+                "VtM-броски работают только на сервере.");
+            return null;
         }
 
         var cfg = ConfigGetter(guildId);
         if (cfg == null)
         {
-            await command.RespondAsync(
-                "Конфигурация сервера не загружена.", ephemeral: true);
-            return false;
+            await RespondOrFollowupAsync(command,
+                "Конфигурация сервера не загружена.");
+            return null;
         }
 
         if (cfg.VtMRollChannelID == 0UL)
         {
-            await command.RespondAsync(
+            await RespondOrFollowupAsync(command,
                 "⚠️ Не задан канал для таких бросков. " +
-                "Установите vtm_roll_channel в BotUI.", ephemeral: true);
-            return false;
+                "Установите vtm_roll_channel в BotUI.");
+            return null;
         }
 
         var channel = ChannelGetter(cfg.VtMRollChannelID);
         if (channel == null)
         {
-            await command.RespondAsync(
-                $"⚠️ Канал VtM-бросков <#{cfg.VtMRollChannelID}> недоступен.", ephemeral: true);
-            return false;
+            await RespondOrFollowupAsync(command,
+                $"⚠️ Канал VtM-бросков <#{cfg.VtMRollChannelID}> недоступен.");
+            return null;
         }
 
-        await channel.SendMessageAsync(embed: embed, components: components);
+        var msg = await channel.SendMessageAsync(embed: embed, components: components);
 
         // Отдельное сообщение с PNG-кубиками — сразу под embed'ом.
-        // Пустой список или null = не отправляем ничего.
         if (extraAttachments != null && extraAttachments.Count > 0)
         {
             try
@@ -231,14 +222,36 @@ public static class VampireRollChannelPublisher
         }
 
         // Если slash-команда была вызвана прямо в VtMRollChannel — не плодим
-        // дубль: ограничиваемся пустым эфемерным ack, чтобы Discord не ругался
-        // на отсутствие ответа. Иначе — короткое упоминание, куда ушёл бросок.
+        // дубль: короткое упоминание, что бросок ушёл. Раньше здесь был
+        // пустой RespondAsync, но Discord отвечает 50006 «Cannot send an
+        // empty message» на пустой content — даже если ephemeral.
         if (command.Channel.Id == cfg.VtMRollChannelID)
-            await command.RespondAsync(string.Empty, ephemeral: true);
+            await RespondOrFollowupAsync(command, "✅ Бросок опубликован.");
         else
-            await command.RespondAsync($"🎲 Бросок опубликован в {channel.Mention}.",
-                ephemeral: true);
-        return true;
+            await RespondOrFollowupAsync(command,
+                $"🎲 Бросок опубликован в {channel.Mention}.");
+        return msg;
+    }
+
+    /// <summary>
+    /// Если взаимодействие уже отвечено (через Defer) — FollowupAsync,
+    /// иначе RespondAsync. Безопасно после DeferAsync и до него.
+    /// </summary>
+    private static async Task RespondOrFollowupAsync(
+        SocketSlashCommand command,
+        string content)
+    {
+        try
+        {
+            if (command.HasResponded)
+                await command.FollowupAsync(content, ephemeral: true);
+            else
+                await command.RespondAsync(content, ephemeral: true);
+        }
+        catch (Discord.Net.HttpException)
+        {
+            // Токен истёк — ничего не делаем.
+        }
     }
 
     /// <summary>

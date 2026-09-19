@@ -61,6 +61,20 @@ public static class SocketMessageComponentExtensions
         string text,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
+        // Если DeferAsync ранее упал (interaction уже невалиден — типично
+        // при сетевых сбоях), FollowupAsync бросит InvalidOperationException.
+        // В этом случае молча пропускаем — вся полезная работа уже сделана
+        // через ModifyAsync DM-сообщения (HandleWizardButtonAsync шлёт
+        // финальный экран шага напрямую в DM-канал), а ephemeral-ack
+        // просто не отправится. Без этого игрок видел бы «Ошибка
+        // взаимодействия» и не понимал, что переход состоялся.
+        if (!component.HasResponded)
+        {
+            BotLogger.Warn(
+                LogCategory.System,
+                $"[WizardCleaner] FollowupEphemeralAsync: skip — interaction не подтверждён (HasResponded=false). text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}'.");
+            return;
+        }
         var sent = await component.FollowupAsync(text, ephemeral: true);
         // Защита: на случай если Followup вернул null (теоретически) — fallback
         // на старый путь через GetOriginalResponseAsync, чтобы не терять cleanup.

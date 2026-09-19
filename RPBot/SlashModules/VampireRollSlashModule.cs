@@ -114,11 +114,21 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     public async Task<bool> DispatchAsync(SocketSlashCommand command)
     {
-        return command.Data.Name switch
+        try
         {
-            "vampire_roll" => await HandleRollAsync(command),
-            _ => await UnknownAsync(command),
-        };
+            return command.Data.Name switch
+            {
+                "vampire_roll" => await HandleRollAsync(command),
+                _ => await UnknownAsync(command),
+            };
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
+                  || dex.HttpCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            // Токен/форма уже истёк — Discord не примет ответ. Не роняем цепочку.
+            return true;
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -127,10 +137,39 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private async Task<bool> HandleRollAsync(SocketSlashCommand command)
     {
-        var characteristic = TryGetString(command, "характеристика");
+        // Ack сразу — Discord ждёт ответа ≤3 сек. Без этого любой тяжёлый
+        // путь (Discord API для публикации embed/файлов) роняет
+        // «Cannot respond to an interaction after 3 seconds» (50035/таймаут).
+        try
+        {
+            await command.DeferAsync(ephemeral: true);
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Токен истёк — продолжаем, но Followup тоже может не сработать.
+        }
+
+        // ── Диагностика: фиксируем ввод, чтобы можно было сверить
+        // «что прислал юзер → что посчитали → что отправили».
+        var inputCharacteristic = TryGetString(command, "характеристика");
+        var inputAbility = TryGetString(command, "навык");
+        var inputDiscipline = TryGetString(command, "дисциплина");
+        var inputSpecRaw = TryGetString(command, "специализация");
+        TryGetInt(command, "бонус", out var inputBonus);
+        TryGetInt(command, "сложность", out var inputDifficulty);
+        if (inputDifficulty == 0) inputDifficulty = 6;
+        var inputLabel = TryGetString(command, "ярлык");
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_roll][INPUT] user={command.User.Id} guild={command.GuildId} " +
+            $"характеристика='{inputCharacteristic}' навык='{inputAbility}' " +
+            $"дисциплина='{inputDiscipline}' спец='{inputSpecRaw}' " +
+            $"бонус={inputBonus} сложность={inputDifficulty} ярлык='{inputLabel}'");
+
+        var characteristic = inputCharacteristic;
         if (string.IsNullOrWhiteSpace(characteristic))
         {
-            await command.RespondAsync("Укажи характеристику.", ephemeral: true);
+            await command.FollowupAsync("Укажи характеристику.", ephemeral: true);
             return true;
         }
         characteristic = characteristic.Trim();
@@ -146,7 +185,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var registry = RollContext.Registry;
         if (registry == null)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 "Бросок VtM временно недоступен: реестр не инициализирован.",
                 ephemeral: true);
             return true;
@@ -154,7 +193,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var activeLookup = RollContext.ActiveCharacterLookup;
         if (activeLookup == null || !command.GuildId.HasValue)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 "Бросок по листу работает только на сервере и требует активного чарника. " +
                 "Сначала используй /vampire_bind в канале.",
                 ephemeral: true);
@@ -164,7 +203,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var active = await activeLookup(command.GuildId.Value, command.User.Id);
         if (active == null)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
                 ephemeral: true);
             return true;
@@ -183,20 +222,20 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         catch (ArgumentException ex)
         {
-            await command.RespondAsync($"Ошибка пула: {ex.Message}", ephemeral: true);
+            await command.FollowupAsync($"Ошибка пула: {ex.Message}", ephemeral: true);
             return true;
         }
 
         if (build.PoolSize < 1)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 "Итоговый пул < 1 — бросок не нужен.",
                 ephemeral: true);
             return true;
         }
         if (build.PoolSize > VampireDicePool.MaxTotalDice)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 $"Итоговый пул {build.PoolSize} превышает максимум " +
                 $"{VampireDicePool.MaxTotalDice}.",
                 ephemeral: true);
@@ -204,14 +243,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         if (build.Hunger < 0 || build.Hunger > VampireDicePool.MaxHunger)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 $"Голод персонажа ({build.Hunger}) вне диапазона 0..{VampireDicePool.MaxHunger}.",
                 ephemeral: true);
             return true;
         }
         if (build.Hunger > build.PoolSize)
         {
-            await command.RespondAsync(
+            await command.FollowupAsync(
                 $"Голод ({build.Hunger}) не может превышать размер пула ({build.PoolSize}).",
                 ephemeral: true);
             return true;
@@ -227,9 +266,18 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         catch (ArgumentException ex)
         {
-            await command.RespondAsync($"Ошибка броска: {ex.Message}", ephemeral: true);
+            await command.FollowupAsync($"Ошибка броска: {ex.Message}", ephemeral: true);
             return true;
         }
+
+        // ── Диагностика: что выпало — отдельной строкой, чтобы при
+        // подозрении на «куб 11» можно было сразу увидеть значения.
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_roll][ROLLED] user={command.User.Id} pool={build.PoolSize} " +
+            $"hunger={build.Hunger} сложность={build.Difficulty} спец='{build.Specialization}' " +
+            $"regular=[{string.Join(",", result.RegularDice ?? Array.Empty<int>())}] " +
+            $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}] " +
+            $"bonus={result.BonusDie?.ToString() ?? "-"}");
 
         // V20: специализация удваивает десятки только в regular.
         int successes = VampireDicePool.CountSuccessesHybrid(
@@ -239,21 +287,42 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         var eb = BuildRollEmbed(result, build, label, successes);
         var components = VampireRollComponents.BuildRollButtons(
-            command.User.Id, build.Specialization);
+            command.User.Id, build.Specialization,
+            regularCount: result.RegularDice?.Length ?? 0);
 
-        // PNG-кубики d10 (regular + hunger). Если файлов нет — список пустой,
-        // и PublishAsync просто не отправит сообщение с картинками.
-        var images = VampireDiceImageProvider.Build(
+        // PNG-кубики d10 (regular + hunger + bonus). Склеиваем всё в одну
+        // полосу через BuildStrip — Discord встраивает её inline справа от
+        // embed'а, и кубы всегда идут «в одну строку» (как в /vampire_start).
+        var strip = VampireDiceImageProvider.BuildStrip(
             result.RegularDice ?? Array.Empty<int>(),
-            result.HungerDice ?? Array.Empty<int>());
+            result.HungerDice ?? Array.Empty<int>(),
+            bonusDie: result.BonusDie);
+        var images = new List<FileAttachment>();
+        if (strip is FileAttachment s) images.Add(s);
+
+        // ── Диагностика: что мы реально собрались отправить в канал бросков.
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_roll][PUBLISH] user={command.User.Id} " +
+            $"regularCount={result.RegularDice?.Length ?? 0} " +
+            $"attachments={images.Count} " +
+            $"hasComponents={components != null} " +
+            $"channel={command.Channel.Id}");
 
         // По дизайн-решению: VtM-броски публикуются в выделенный канал
         // ServerConfig.VtMRollChannelID, а не в канал вызова команды.
-        if (!await VampireRollChannelPublisher.PublishAsync(
-                command, eb, components, images.Files))
+        var botMessage = await VampireRollChannelPublisher.PublishAsync(
+            command, eb, components, images);
+        if (botMessage == null)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[vampire_roll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
             return true;
+        }
 
-        var botMessage = await command.GetOriginalResponseAsync();
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_roll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
+            $"channel={botMessage.Channel.Id} регуляр={result.RegularDice?.Length ?? 0} " +
+            $"голод={result.HungerDice?.Length ?? 0} успехов={successes}");
 
         registry.Record(
             userId: command.User.Id,
@@ -264,7 +333,37 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             poolSize: build.PoolSize,
             difficulty: build.Difficulty,
             bonusDie: result.BonusDie);
+
+        // Через 60 секунд убираем кнопки переброса — снимок броска остаётся
+        // в реестре, и пользователь сможет открыть picker ещё раз, но UI
+        // перестаёт жить сам по себе. Важно: не трогаем PNG-сообщение под
+        // embed'ом (это уже отдельный пост, без кнопок).
+        ScheduleButtonExpiry(botMessage, command.User.Id);
+
         return true;
+    }
+
+    /// <summary>
+    /// Через минуту после публикации основного броска — снять кнопки переброса
+    /// (компоненты) с сообщения. Если пользователь не успел — увидит
+    /// эфемерное «снапшот истёк» при попытке нажать.
+    /// </summary>
+    private static void ScheduleButtonExpiry(IUserMessage botMessage, ulong userId)
+    {
+        VampireRollMenuAutoRollback.ScheduleRollExpiry(
+            botMessage.Id,
+            userId,
+            async _ =>
+            {
+                try
+                {
+                    await botMessage.ModifyAsync(msg => msg.Components = null);
+                }
+                catch
+                {
+                    // Сообщение удалено / бот потерял доступ — тихо игнорируем.
+                }
+            });
     }
 
     /// <summary>
@@ -371,7 +470,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private static async Task<bool> UnknownAsync(SocketSlashCommand command)
     {
-        await command.RespondAsync("Неизвестная подкоманда.", ephemeral: true);
+        try
+        {
+            await command.RespondAsync("Неизвестная подкоманда.", ephemeral: true);
+        }
+        catch (Discord.Net.HttpException)
+        {
+            // Interaction уже обработан — игнорируем.
+        }
         return true;
     }
 

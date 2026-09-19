@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -122,8 +122,8 @@ public static class VampireRepeatReroll
         var newDifficulty = ComputeRepeatDifficulty(originalDifficulty);
         var regular = new int[regularCount];
         var hunger = new int[hungerCount];
-        for (var i = 0; i < regularCount; i++) regular[i] = rng.Next(1, 11);
-        for (var i = 0; i < hungerCount; i++) hunger[i] = rng.Next(1, 11);
+        for (var i = 0; i < regularCount; i++) regular[i] = rng.Next(1, 10);
+        for (var i = 0; i < hungerCount; i++) hunger[i] = rng.Next(1, 10);
 
         return new Repeat(
             OriginalPoolSize: originalPoolSize,

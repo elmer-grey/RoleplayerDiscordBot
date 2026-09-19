@@ -126,6 +126,25 @@ public static class VampireRollMenuAutoRollback
         }
     }
 
+    /// <summary>
+    /// Запланировать удаление кнопок основного набора (через 60 секунд после броска).
+    /// Снапшот реестра остаётся — пользователь сможет открыть picker и кинуть ещё раз,
+    /// но после изменения embed-кнопок у пользователя не останется UI для
+    /// случайных нажатий.
+    /// </summary>
+    public static void ScheduleRollExpiry(
+        ulong messageId,
+        ulong originalUserId,
+        RollbackAction rollback,
+        TimeSpan? timeout = null)
+    {
+        Schedule(
+            messageId,
+            MenuState.RerollPicker(originalUserId),  // тот же StateKind: «мы ожидаем какое-то подменю»
+            rollback,
+            timeout ?? TimeSpan.FromSeconds(60));
+    }
+
     /// <summary>Идентификатор состояния подменю (для защиты от race).</summary>
     public enum StateKind
     {

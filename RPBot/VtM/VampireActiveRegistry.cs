@@ -71,4 +71,22 @@ public sealed class VampireActiveRegistry
             if (kv.Value == characterId) byPlayer.TryRemove(kv.Key, out _);
         }
     }
+
+    /// <summary>
+    /// Найти последнюю гильдию, в которой у игрока есть активный чарник.
+    /// Возвращает 0, если у игрока нет активных нигде. Используется в DM,
+    /// когда кнопка листа пришла без GuildId (старый customId без поля guild).
+    /// </summary>
+    public ulong GetLastGuildForPlayer(ulong playerId)
+    {
+        // Возвращаем "любую" гильдию, где у игрока есть активный чарник.
+        // Точное соответствие не важно: storage-поиск по characterId всё равно
+        // делается по каждой гильдии отдельно.
+        foreach (var guildKvp in _byGuild)
+        {
+            if (guildKvp.Value.ContainsKey(playerId))
+                return guildKvp.Key;
+        }
+        return 0;
+    }
 }

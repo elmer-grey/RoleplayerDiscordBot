@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -83,7 +83,7 @@ namespace RPBot.VtM
             bool hungerHasBothCrits = hungerDice.Any(d => d == 1) && hungerDice.Any(d => d == 10);
             if (regularHasBothCrits && hungerHasBothCrits)
             {
-                bonusDie = rng.Next(1, 11);
+                bonusDie = rng.Next(1, 10);
             }
 
             return EvaluateV5(regularDice, hungerDice, bonusDie);
@@ -95,7 +95,7 @@ namespace RPBot.VtM
         {
             var result = new int[count];
             for (int i = 0; i < count; i++)
-                result[i] = rng.Next(1, 11); // [1..10] — обе границы включительно
+                result[i] = rng.Next(1, 10); // [1..10] — обе границы включительно
             return result;
         }
 

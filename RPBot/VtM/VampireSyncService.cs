@@ -129,7 +129,8 @@ public class VampireSyncService
             showActiveToggle: showToggle,
             isActive: isActive,
             showExperienceButton: true,
-            showFrenzyButton: true);
+            showFrenzyButton: true,
+            guildId: storage.GuildId);
     }
 
     private async Task<SyncResult> UpdateSheetMessagesAsync(
