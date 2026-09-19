@@ -108,7 +108,19 @@ public static class VampireHelpBundleBuilder
                 foreach (var (key, ru, get) in _attributeSpec)
             {
                     var v = get(c.AttributesStruct);
-                    if (v > 0) lines.Add($"• **{ru}** — {v}");
+                    if (v > 0)
+                    {
+                        lines.Add($"• **{ru}** — {v}");
+                        // Показываем блок только высшего заполненного уровня.
+                        var entry = VampireHelpAttributesCatalog.BuildSection().Items
+                            .FirstOrDefault(i => string.Equals(i.Key, key, System.StringComparison.OrdinalIgnoreCase));
+                        if (entry?.Levels != null
+                            && entry.Levels.TryGetValue(v, out var desc)
+                            && !string.IsNullOrEmpty(desc))
+                        {
+                            lines.Add($"    └ {desc}");
+                        }
+                    }
             }
         }
         return lines
@@ -174,7 +186,19 @@ public static class VampireHelpBundleBuilder
                 foreach (var (key, ru, get) in _abilitySpec)
                 {
                     var v = get(c.AbilitiesStruct);
-                    if (v > 0) lines.Add($"• **{ru}** — {v}");
+                    if (v <= 0) continue;
+                    lines.Add($"• **{ru}** — {v}");
+                    // Универсальная шкала (одна и та же для всех 30 способностей):
+                    // Новичок / Любитель / Умелец / Эксперт / Мастер.
+                    var tier = v switch
+                    {
+                        5 => "Мастер: редкий профессионал.",
+                        4 => "Эксперт: признанный специалист.",
+                        3 => "Умелец: опытный практик.",
+                        2 => "Любитель: базовые навыки.",
+                        _ => "Новичок: минимальные навыки.",
+                    };
+                    lines.Add($"    └ {tier}");
                 }
             }
             return lines
@@ -206,14 +230,21 @@ public static class VampireHelpBundleBuilder
                                   .ThenBy(x => x.Key))
         {
             lines.Add($"• **{kv.Key}** — {kv.Value}");
-            // Под ней расписываем уровни, которые игрок вложил (1..Value).
+            // Все закрашенные уровни — разные способности у каждого. Краткое
+            // описание каждого, чтобы было видно, что доступно.
             var entry = VampireHelpDisciplinesCatalog.FindByName(kv.Key);
             if (entry?.Levels != null)
             {
                 for (int lvl = 1; lvl <= Math.Min(kv.Value, entry.Levels.Count); lvl++)
                 {
                     if (entry.Levels.TryGetValue(lvl, out var desc) && !string.IsNullOrEmpty(desc))
-                        lines.Add($"    └ Ур. {lvl}: {desc}");
+                    {
+                        // Сокращаем до ~120 символов на строку, чтобы bundle не раздувался.
+                        var shortDesc = desc.Length > 140
+                            ? desc.Substring(0, 139) + "…"
+                            : desc;
+                        lines.Add($"    • {shortDesc}");
+                    }
                 }
             }
         }
@@ -263,10 +294,18 @@ public static class VampireHelpBundleBuilder
                                   .ThenBy(x => x.Key))
         {
             lines.Add($"• {kv.Key} — {kv.Value}");
-            // Краткое описание из каталога под каждой выбранной записью.
+            // Только высший заполненный уровень (для атрибутов/фактов/добродетелей).
             var entry = VampireHelpBackgroundsCatalog.FindByRussianName(kv.Key);
-            if (entry != null && !string.IsNullOrEmpty(entry.Description))
+            if (entry?.Levels != null
+                && entry.Levels.TryGetValue(Math.Min(kv.Value, 5), out var desc)
+                && !string.IsNullOrEmpty(desc))
+            {
+                lines.Add($"    └ {desc}");
+            }
+            else if (entry != null && !string.IsNullOrEmpty(entry.Description))
+            {
                 lines.Add($"    └ {entry.Description}");
+            }
         }
         return lines;
     }

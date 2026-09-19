@@ -760,7 +760,73 @@ public static class VampireWizardDmHandler
                 session.FreebieCascadeStep,
                 session.FinishingTarget,
                 session.FinishingSubgroup);
+
+            // Cleanup устаревших ephemeral-followup про подтверждение заморозки —
+            // они шлются через FollowupEphemeralAsync с delay=30s, и без cleanup
+            // висят в DM до истечения таймера. После ModifyAsync Шага 5.2
+            // (особенно после успешной заморозки) они уже не нужны.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (dmChannel is IDMChannel dm)
+                    {
+                        await CleanupStaleFinishingConfirmEphemeralAsync(dm).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Любая ошибка cleanup — не критично, основной экран уже отрисован.
+                }
+            });
+
             await ModifyAsync(dmChannel, session, text, components);
+        }
+
+        /// <summary>
+        /// Удалить ephemeral-followup с подтверждением заморозки Шага 5.2 —
+        /// «⚠ Вы уверены? Тогда нераспределённые очки будут утеряны…».
+        /// После ModifyAsync Шага 5.2 (любого — успешная заморозка или просто
+        /// перерисовка) это сообщение уже неактуально: либо Шаг 5 заморожен,
+        /// либо пользователь вернулся к каскаду.
+        /// </summary>
+        private static async Task CleanupStaleFinishingConfirmEphemeralAsync(IDMChannel dm)
+        {
+            System.Collections.Generic.IEnumerable<IMessage> recent;
+            try
+            {
+                recent = await dm.GetMessagesAsync(limit: 20).FlattenAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
+            int removed = 0;
+            foreach (var msg in recent)
+            {
+                try
+                {
+                    if (msg.Author.IsBot != true) continue;
+                    if (msg is not IUserMessage um) continue;
+                    if (string.IsNullOrEmpty(um.Content)) continue;
+                    // «⚠ Вы уверены?» — первый маркер. Учитываем оба варианта
+                    // («будут утеряны» и возможные будущие правки формулировки).
+                    if (!um.Content.Contains("нераспределённые очки будут утеряны", StringComparison.Ordinal)
+                        && !um.Content.Contains("нераспределенные очки будут утеряны", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    await um.DeleteAsync().ConfigureAwait(false);
+                    removed++;
+                }
+                catch
+                {
+                    // Уже удалено или нет прав — пропускаем.
+                }
+            }
+            if (removed > 0)
+                BotLogger.Info(LogCategory.VtM,
+                    $"[Step 5.2] Очищено {removed} устаревших ephemeral-сообщений про подтверждение заморозки.");
         }
 
         /// <summary>
@@ -869,12 +935,35 @@ public static class VampireWizardDmHandler
         /// <summary>
         /// Локальная правка Шага 5.1 на месте (без delete+send).
         /// </summary>
+        /// <remarks>
+        /// Параллельно чистим ephemeral-followup про удаление/добавление ДиН — они
+        /// не самоудаляются (delaySeconds большой), а после изменения состояния
+        /// их содержимое уже неактуально. Делаем fire-and-forget, чтобы не
+        /// блокировать основной ModifyAsync.
+        /// </remarks>
         public static async Task ModifyMeritsFlawsStepAsync(
             IMessageChannel dmChannel,
             VampireWizardSession session)
         {
             if (dmChannel == null) throw new ArgumentNullException(nameof(dmChannel));
             if (session == null) throw new ArgumentNullException(nameof(session));
+
+            // Cleanup устаревших ephemeral-followup про ДиН — fire-and-forget,
+            // чтобы ModifyAsync не ждал сетевых операций.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (dmChannel is IDMChannel dm)
+                    {
+                        await CleanupStaleMfEphemeralAsync(dm).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Любая ошибка cleanup — не критично, основной экран уже отрисован.
+                }
+            });
 
             var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(
@@ -884,4 +973,48 @@ public static class VampireWizardDmHandler
 
                         await ModifyAsync(dmChannel, session, "", components, embed);
                     }
+
+        /// <summary>
+        /// Удалить ephemeral-followup-сообщения бота, относящиеся к Шагу 5.1:
+        /// «Выбрано для удаления: ...» и «✅ «X» добавлено (цена N)».
+        /// Вызывается при любом изменении состояния Шага 5.1 — добавление,
+        /// удаление, смена раздела — чтобы DM не обрастал устаревшими
+        /// подсказками.
+        /// </summary>
+        private static async Task CleanupStaleMfEphemeralAsync(IDMChannel dm)
+        {
+            System.Collections.Generic.IEnumerable<IMessage> recent;
+            try
+            {
+                recent = await dm.GetMessagesAsync(limit: 20).FlattenAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
+            int removed = 0;
+            foreach (var msg in recent)
+            {
+                try
+                {
+                    if (msg.Author.IsBot != true) continue;
+                    if (msg is not IUserMessage um) continue;
+                    if (string.IsNullOrEmpty(um.Content)) continue;
+                    // Ephemeral-followup видны как обычные сообщения бота, пока не истёк delay.
+                    bool isStaleMfHint =
+                        um.Content.StartsWith("Выбрано для удаления:", StringComparison.Ordinal)
+                        || um.Content.Contains("добавлено (цена", StringComparison.Ordinal);
+                    if (!isStaleMfHint) continue;
+                    await um.DeleteAsync().ConfigureAwait(false);
+                    removed++;
+                }
+                catch
+                {
+                    // Уже удалено или нет прав — пропускаем.
+                }
+            }
+            if (removed > 0)
+                BotLogger.Info(LogCategory.VtM,
+                    $"[Step 5.1] Очищено {removed} устаревших ephemeral-сообщений про ДиН.");
+        }
 }

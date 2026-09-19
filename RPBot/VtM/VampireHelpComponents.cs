@@ -58,23 +58,50 @@ namespace RPBot.VtM
             bool hasNext = idx >= 0 && idx < sections.Count - 1;
 
             var cb = new ComponentBuilder();
+            // Не добавляем prev/next если их нет — это вызывает
+            // COMPONENT_CUSTOM_ID_DUPLICATED (две disabled-кнопки получили бы
+            // одинаковый customId при sections.Count == 1).
             if (hasPrev)
                 cb.WithButton("◀ Назад",
                     BuildNavId(sections[idx - 1].Key),
-                    ButtonStyle.Secondary, disabled: false);
-            else
-                cb.WithButton("◀ Назад",
-                    BuildNavId(sections[0].Key),
-                    ButtonStyle.Secondary, disabled: true);
-
+                    ButtonStyle.Secondary);
             if (hasNext)
                 cb.WithButton("Вперёд ▶",
                     BuildNavId(sections[idx + 1].Key),
-                    ButtonStyle.Secondary, disabled: false);
-            else
+                    ButtonStyle.Secondary);
+
+            cb.WithButton("Закрыть",
+                $"{Prefix}:{ActionClose}",
+                ButtonStyle.Danger);
+
+            return cb.Build();
+        }
+
+        /// <summary>
+        /// Полный оверлей под справкой: SelectMenu со списком разделов (верхний ряд) +
+        /// кнопки навигации ◀ / ▶ / Закрыть (нижний ряд). Используется в местах,
+        /// где справка публикуется отдельным сообщением в DM/канале и нужно
+        /// сразу дать пользователю возможность переключаться.
+        /// </summary>
+        public static MessageComponent BuildHelpOverlay(string currentKey)
+        {
+            var cb = new ComponentBuilder()
+                .WithSelectMenu(BuildMenuBuilder(currentKey));
+
+            var sections = VampireHelpCatalog.AllSections();
+            int idx = IndexOf(sections, currentKey);
+            bool hasPrev = idx > 0;
+            bool hasNext = idx >= 0 && idx < sections.Count - 1;
+
+            // Не добавляем prev/next если их нет — фикс COMPONENT_CUSTOM_ID_DUPLICATED.
+            if (hasPrev)
+                cb.WithButton("◀ Назад",
+                    BuildNavId(sections[idx - 1].Key),
+                    ButtonStyle.Secondary);
+            if (hasNext)
                 cb.WithButton("Вперёд ▶",
-                    BuildNavId(sections[idx].Key),
-                    ButtonStyle.Secondary, disabled: true);
+                    BuildNavId(sections[idx + 1].Key),
+                    ButtonStyle.Secondary);
 
             cb.WithButton("Закрыть",
                 $"{Prefix}:{ActionClose}",

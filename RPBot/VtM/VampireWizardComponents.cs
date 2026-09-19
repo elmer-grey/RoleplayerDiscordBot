@@ -211,6 +211,8 @@ public enum VampireWizardAction
                 FinishingResetMfStep,
                                 /// <summary>Шаг 5.1: подтверждение сброса (вторая стадия диалога).</summary>
                                 ConfirmResetMfStep,
+                                /// <summary>Шаг 5.1: отмена сброса (закрыть диалог без изменений).</summary>
+                                CancelResetMfStep,
                 /// <summary>Шаг 5.1 → 5.2: перейти к распределению свободных пунктов.</summary>
                 FinishingGoToFinishingStep,
                 /// <summary>Шаг 5.2 → 5.1: вернуться на Шаг 5.1 (только если Шаг 5.2 ещё не заморожен).</summary>
@@ -1182,7 +1184,10 @@ public static class VampireWizardComponents
                                                                         }
 
                                                                         // Ряд 4: единый ряд навигации Шага 5 (аналогично Шагам 2–4.3).
-                                                                        cb.WithButton("⬅ Назад (4.3)", BuildCustomId(VampireWizardAction.BackToAdvantages, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                                                        // Шаг 5.2 — это подшаг внутри Шага 5, поэтому возврат идёт на Шаг 5.1
+                                                                        // (Merits/Flaws), а не сразу на 4.3. Иначе игрок теряет состояние
+                                                                        // каскада без возможности вернуться на 5.1.
+                                                                        cb.WithButton("⬅ Назад (5.1)", BuildCustomId(VampireWizardAction.FinishingBackToMfStep, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                                                                           .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.FinishingReset, draft.CharacterId), ButtonStyle.Danger, row: 4);
 
                                                                         // Пункт 19: кнопка «Готово → лист» доступна только когда Шаг 5
@@ -1905,7 +1910,11 @@ public static class VampireWizardComponents
                 .WithCustomId(BuildCustomId(VampireWizardAction.FinishingOpenMeritsCatalog, draft.CharacterId))
                 .WithPlaceholder(frozen
                     ? "🔒 Свободные очки были заморожены"
-                    : "📋 Выберите раздел")
+                    : selectedKind.HasValue
+                        ? (selectedKind == VampireMfKind.Merit
+                            ? "📂 Раздел: Достоинства (сменить)"
+                            : "📂 Раздел: Недостатки (сменить)")
+                        : "📋 Выберите раздел")
                 .AddOption("[+] Достоинства (Merits)", "merits")
                 .AddOption("[-] Недостатки (Flaws)",   "flaws")
                 .WithDisabled(frozen);
@@ -2030,7 +2039,7 @@ public static class VampireWizardComponents
                 "По правилам V20 стр. 86:\n" +
                 "• Достоинства — без ограничений.\n" +
                 "• Недостатки — сумма цен не более 7 пунктов.\n" +
-                "Merits уменьшают свободные пункты Шага 5.2, Flaws их увеличивают.");
+                "Достоинства уменьшают свободные пункты Шага 5.2, Недостатки их увеличивают.");
 
         // Блок «Что выбрано».
         var sb = new System.Text.StringBuilder();
@@ -2214,6 +2223,7 @@ public static class VampireWizardComponents
             VampireWizardAction.FinishingRemoveMf     => "finishing_remove_mf",
             VampireWizardAction.FinishingResetMfStep  => "finishing_reset_mf",
             VampireWizardAction.ConfirmResetMfStep  => "confirm_reset_mf",
+            VampireWizardAction.CancelResetMfStep   => "cancel_reset_mf",
             VampireWizardAction.FinishingGoToFinishingStep => "finishing_go_to_finishing",
             VampireWizardAction.FinishingBackToMfStep => "finishing_back_to_mf",
             VampireWizardAction.FinishingConfirmFinalize => "finishing_confirm_finalize",
@@ -2317,6 +2327,7 @@ public static class VampireWizardComponents
             case "finishing_remove_mf":    action = VampireWizardAction.FinishingRemoveMf;    return true;
             case "finishing_reset_mf":     action = VampireWizardAction.FinishingResetMfStep; return true;
             case "confirm_reset_mf":       action = VampireWizardAction.ConfirmResetMfStep; return true;
+            case "cancel_reset_mf":        action = VampireWizardAction.CancelResetMfStep; return true;
             case "finishing_go_to_finishing": action = VampireWizardAction.FinishingGoToFinishingStep; return true;
             case "finishing_back_to_mf":   action = VampireWizardAction.FinishingBackToMfStep; return true;
             case "finishing_confirm_finalize": action = VampireWizardAction.FinishingConfirmFinalize; return true;

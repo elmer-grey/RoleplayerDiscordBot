@@ -64,20 +64,24 @@ namespace RPBot.VtM
                         var embed = VampireHelpEmbed.Build(sectionKey, character);
                         var prev = GetPrevKey(sectionKey);
                         var next = GetNextKey(sectionKey);
+                        bool prevIsCurrent = string.Equals(prev, sectionKey, System.StringComparison.OrdinalIgnoreCase);
+                        bool nextIsCurrent = string.Equals(next, sectionKey, System.StringComparison.OrdinalIgnoreCase);
 
                         var cb = new ComponentBuilder()
-                            .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(sectionKey))
-                            .WithButton("◀ Назад",
+                            .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(sectionKey));
+                        // Не добавляем prev/next если они совпадают с текущей секцией
+                        // — это вызывает COMPONENT_CUSTOM_ID_DUPLICATED у Discord.
+                        if (!prevIsCurrent)
+                            cb.WithButton("◀ Назад",
                                 VampireHelpComponents.BuildNavId(prev),
-                                ButtonStyle.Secondary,
-                                disabled: prev == sectionKey)
-                            .WithButton("Вперёд ▶",
+                                ButtonStyle.Secondary);
+                        if (!nextIsCurrent)
+                            cb.WithButton("Вперёд ▶",
                                 VampireHelpComponents.BuildNavId(next),
-                                ButtonStyle.Secondary,
-                                disabled: next == sectionKey)
-                            .WithButton("Закрыть",
-                                $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
-                                ButtonStyle.Danger);
+                                ButtonStyle.Secondary);
+                        cb.WithButton("Закрыть",
+                            $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
+                            ButtonStyle.Danger);
 
             try
             {
