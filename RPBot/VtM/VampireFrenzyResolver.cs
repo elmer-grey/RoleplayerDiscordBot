@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -194,7 +194,7 @@ public static class VampireFrenzyResolver
         // 2. Считаем пул и кидаем.
         var pool = ComputePoolSize(character, kind);
         var dice = new int[pool];
-        for (var i = 0; i < pool; i++) dice[i] = rng.Next(1, 11);
+        for (var i = 0; i < pool; i++) dice[i] = rng.Next(1, 10);
         var successes = dice.Count(d => d >= SuccessThreshold);
 
         // 3. Определяем исход.
@@ -246,7 +246,7 @@ public static class VampireFrenzyResolver
         if (!rollAtavism) return null;
         if (!string.Equals(character.Clan, "Гангрел", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var idx = rng.Next(1, 11); // 1..10
+        var idx = rng.Next(1, 10); // 1..10
         var pick = picker ?? (i => DefaultAtavisms[(i - 1) % DefaultAtavisms.Count]);
         var atavism = pick(idx);
 

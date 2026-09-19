@@ -122,9 +122,37 @@ public sealed class VampireCommands
             // После DeferAsync все ответы идут через FollowupEphemeralAsync
             // (RespondAsync после Defer бросает InvalidOperationException
             // «Cannot respond, update, or defer twice to the same interaction»).
-            if (!component.HasResponded)
+            //
+            // Защита: если interaction уже невалиден (10062 — типично после
+            // реконнекта/долгого SSL-разрыва, см. логи 11:32-11:35),
+            // DeferAsync бросит HttpException. В этом случае мы НЕ выходим —
+            // продолжаем обработку в «тихом» режиме: ответы уходят через
+            // ModifyAsync DM-сообщения, а FollowupEphemeralAsync внутри
+            // WizardMessageCleaner корректно скипает отправку при !HasResponded.
+            // Иначе игрок видит «Ошибка взаимодействия» и не понимает, что
+            // переход всё-таки произошёл.
+            bool interactionAlive = component.HasResponded;
+            if (!interactionAlive)
             {
-                await component.DeferAsync(ephemeral: true);
+                try
+                {
+                    await component.DeferAsync(ephemeral: true);
+                    interactionAlive = true;
+                }
+                catch (Discord.Net.HttpException dex)
+                    when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
+                          || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[WizardButton] DeferAsync упал ({dex.HttpCode} {dex.Message}) — продолжаем без ack, ModifyAsync пойдёт через DM-канал.");
+                    interactionAlive = false;
+                }
+                catch (System.TimeoutException)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        "[WizardButton] DeferAsync тайм-аут (>3s) — продолжаем без ack.");
+                    interactionAlive = false;
+                }
             }
 
             // Если у кнопки есть arg-часть (Шаг 2: имя атрибута), пробуем TryParseWithArg.
@@ -435,11 +463,25 @@ public sealed class VampireCommands
                                                         session.AbilitySelected = null;
                                                     }
                                                     await ModifyCurrentWizardStepAsync(component, session);
+                                                    // Удаляем диалог подтверждения, чтобы он не висел.
+                                                    try { await component.Message.DeleteAsync(); }
+                                                    catch (Exception delEx)
+                                                    {
+                                                        BotLogger.Warn(LogCategory.Discord,
+                                                            $"Не удалось удалить диалог ConfirmResetAbilityAll: {delEx.Message}");
+                                                    }
                                                     return;
 
                                                 case VampireWizardAction.CancelResetAbilityAll:
                                                     // Просто перерисовываем текущий экран — данные остаются.
                                                     await ModifyCurrentWizardStepAsync(component, session);
+                                                    // Удаляем диалог подтверждения, чтобы он не висел.
+                                                    try { await component.Message.DeleteAsync(); }
+                                                    catch (Exception delEx)
+                                                    {
+                                                        BotLogger.Warn(LogCategory.Discord,
+                                                            $"Не удалось удалить диалог CancelResetAbilityAll: {delEx.Message}");
+                                                    }
                                                     return;
 
                                                 case VampireWizardAction.AbilityInc:
@@ -1003,6 +1045,13 @@ public sealed class VampireCommands
                                                                                                         {
                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при заморозке Шага 5: {ex.Message}");
                                                                                                         }
+                                                                                                        // Удаляем диалог подтверждения, чтобы он не висел.
+                                                                                                        try { await component.Message.DeleteAsync(); }
+                                                                                                        catch (Exception delEx)
+                                                                                                        {
+                                                                                                            BotLogger.Warn(LogCategory.Discord,
+                                                                                                                $"Не удалось удалить диалог FinishingApplyFinalize: {delEx.Message}");
+                                                                                                        }
                                                                                                         await component.FollowupEphemeralAsync(
                                                                                                             "🔒 Шаг 5 заморожен. Свободные пункты больше недоступны; выбор ДиН на Шаге 5.1 заблокирован.",
                                                                                                             delaySeconds: 3);
@@ -1041,6 +1090,13 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при сбросе Шага 5: {ex.Message}");
                                                         }
+                                                        // Удаляем диалог подтверждения, чтобы он не висел.
+                                                        try { await component.Message.DeleteAsync(); }
+                                                        catch (Exception delEx)
+                                                        {
+                                                            BotLogger.Warn(LogCategory.Discord,
+                                                                $"Не удалось удалить диалог ConfirmResetFinishing: {delEx.Message}");
+                                                        }
                                                         await component.FollowupEphemeralAsync(
                                                             "🧹 Свободные пункты возвращены в пул (15/15).", delaySeconds: 3);
                                                         return;
@@ -1059,6 +1115,13 @@ public sealed class VampireCommands
                                                         catch (Exception ex)
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при отмене сброса Шага 5: {ex.Message}");
+                                                        }
+                                                        // Удаляем диалог подтверждения, чтобы он не висел.
+                                                        try { await component.Message.DeleteAsync(); }
+                                                        catch (Exception delEx)
+                                                        {
+                                                            BotLogger.Warn(LogCategory.Discord,
+                                                                $"Не удалось удалить диалог CancelResetFinishing: {delEx.Message}");
                                                         }
                                                         return;
                                                     }
@@ -1079,7 +1142,7 @@ public sealed class VampireCommands
                                                                                                         if (string.IsNullOrEmpty(key))
                                                                                                         {
                                                                                                             await component.FollowupEphemeralAsync(
-                                                                                                                "⚠️ Сначала выберите пункт для удаления в SelectMenu «Мои ДиН».",
+                                                                                                                "⚠️ Сначала выберите пункт для удаления в меню «Мои ДиН».",
                                                                                                                 delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
@@ -1173,7 +1236,7 @@ public sealed class VampireCommands
                                                                                                                 VampireWizardComponents.BuildCustomId(VampireWizardAction.ConfirmResetMfStep, session.Draft.CharacterId),
                                                                                                                 ButtonStyle.Danger)
                                                                                                             .WithButton("Отмена",
-                                                                                                                VampireWizardComponents.BuildCustomId(VampireWizardAction.CancelResetFinishing, session.Draft.CharacterId),
+                                                                                                                VampireWizardComponents.BuildCustomId(VampireWizardAction.CancelResetMfStep, session.Draft.CharacterId),
                                                                                                                 ButtonStyle.Secondary)
                                                                                                             .Build();
                                                                                                         await component.FollowupEphemeralAsync(
@@ -1211,8 +1274,34 @@ public sealed class VampireCommands
                                                                                                         {
                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при сбросе Шага 5.1: {ex.Message}");
                                                                                                         }
+                                                                                                        // Удаляем диалог подтверждения, чтобы он не висел.
+                                                                                                        try { await component.Message.DeleteAsync(); }
+                                                                                                        catch (Exception delEx)
+                                                                                                        {
+                                                                                                            BotLogger.Warn(LogCategory.Discord,
+                                                                                                                $"Не удалось удалить диалог ConfirmResetMfStep: {delEx.Message}");
+                                                                                                        }
                                                                                                         await component.FollowupEphemeralAsync(
                                                                                                             "🧹 Достоинства и Недостатки очищены. Свободные очки вернулись в пул.", delaySeconds: 3);
+                                                                                                        return;
+                                                                                                    }
+
+                                                                                                case VampireWizardAction.CancelResetMfStep:
+                                                                                                    {
+                                                                                                        // Отмена сброса Шага 5.1: просто закрываем диалог,
+                                                                                                        // данные не трогаем. Экран Шага 5.1 уже на месте,
+                                                                                                        // перерисовывать не нужно.
+                                                                                                        if (session.Step != VampireWizardStep.MeritsFlaws)
+                                                                                                        {
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Отмена доступна только из Шага 5.1.", delaySeconds: 3);
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        try { await component.Message.DeleteAsync(); }
+                                                                                                        catch (Exception delEx)
+                                                                                                        {
+                                                                                                            BotLogger.Warn(LogCategory.Discord,
+                                                                                                                $"Не удалось удалить диалог CancelResetMfStep: {delEx.Message}");
+                                                                                                        }
                                                                                                         return;
                                                                                                     }
 
@@ -1314,7 +1403,7 @@ public sealed class VampireCommands
                                                             await component.FollowupEphemeralAsync(
                                                                 $"❌ Сначала распределите все свободные пункты.\n" +
                                                                 $"Не задано специализаций: {missingSpecs}. " +
-                                                                "Выберите параметр через SelectMenu специализаций выше и введите специализацию.");
+                                                                "Выберите параметр через меню специализаций выше и введите специализацию.");
                                                             return;
                                                         }
                                                         await CommitDraftAsync(component, session);
@@ -1379,7 +1468,10 @@ public sealed class VampireCommands
                                                         // Если аватарка ещё не задана — спросим через кнопки.
                                                         if (string.IsNullOrWhiteSpace(session.Draft.AvatarUrl))
                                                         {
-                                                            await PromptForAvatarAsync(component, session);
+                                                            await VampireWizardCommands.PromptForAvatarAsync(component.User, session);
+                                                            await component.FollowupEphemeralAsync(
+                                                                "📨 Запросил аватарку в личке. Сделайте выбор или пропустите.",
+                                                                delaySeconds: 2);
                                                             return;
                                                         }
 
@@ -1530,7 +1622,7 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
                                                         }
-                                                        await component.FollowupAsync("↩️ Возврат к выбору категории.", ephemeral: true);
+                                                        await component.FollowupEphemeralAsync("↩️ Возврат к выбору категории.", delaySeconds: 3);
                                                         return;
                                                     }
 
@@ -1568,10 +1660,10 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
                                                         }
-                                                        await component.FollowupAsync(hasSubgroup
+                                                        await component.FollowupEphemeralAsync(hasSubgroup
                                                             ? "↩️ Возврат к выбору подгруппы."
                                                             : "↩️ Возврат к выбору категории.",
-                                                            ephemeral: true);
+                                                            delaySeconds: 3);
                                                         return;
                                                     }
 
@@ -1591,7 +1683,7 @@ public sealed class VampireCommands
                                                         // значит, кто-то подделал customId.
                                                         BotLogger.Warn(LogCategory.Discord,
                                                             $"Неожиданный action {action} как кнопка (customId={component.Data.CustomId}).");
-                                                        await component.FollowupEphemeralAsync("⚠️ Этот action ожидается из SelectMenu, а не из кнопки.");
+                                                        await component.FollowupEphemeralAsync("⚠️ Этот action ожидается из меню, а не из кнопки.");
                                                         return;
                                                     }
 
@@ -1654,12 +1746,26 @@ public sealed class VampireCommands
                                 session.AttrPageIndex = 0;
                             }
                             await ModifyCurrentWizardStepAsync(component, session);
+                            // Удаляем диалог подтверждения, чтобы он не висел.
+                            try { await component.Message.DeleteAsync(); }
+                            catch (Exception delEx)
+                            {
+                                BotLogger.Warn(LogCategory.Discord,
+                                    $"Не удалось удалить диалог ConfirmResetAttrAll: {delEx.Message}");
+                            }
                             await component.FollowupEphemeralAsync("🧹 Шаг 2 сброшен (приоритет и все атрибуты обнулены).", delaySeconds: 3);
                             return;
 
                         case VampireWizardAction.CancelResetAttrAll:
                             // Просто перерисовываем текущий экран — данные остаются.
                             await ModifyCurrentWizardStepAsync(component, session);
+                            // Удаляем диалог подтверждения, чтобы он не висел.
+                            try { await component.Message.DeleteAsync(); }
+                            catch (Exception delEx)
+                            {
+                                BotLogger.Warn(LogCategory.Discord,
+                                    $"Не удалось удалить диалог CancelResetAttrAll: {delEx.Message}");
+                            }
                             return;
 
                         case VampireWizardAction.AttrInc:
@@ -2223,49 +2329,6 @@ public sealed class VampireCommands
     }
 
     /// <summary>
-    /// Шлёт в DM сообщение с тремя кнопками для опциональной аватарки.
-    /// Вызывается из SaveSheet, если AvatarUrl ещё пуст. После выбора
-    /// «Картинкой» / «Ссылкой» — следующее DM-сообщение игрока обрабатывается
-    /// в Program.cs (TryHandleWizardAvatarDirectMessageAsync).
-    /// После выбора «Пропустить» или таймаута — лист публикуется без аватарки.
-    /// </summary>
-    private static async Task PromptForAvatarAsync(
-        SocketMessageComponent component,
-        VampireWizardSession session)
-    {
-        var channel = await session.GetOrCreateDmChannelAsync(component.User);
-
-        // Чистим старые ask/error-сообщения.
-        await TryDeletePendingWizardMessagesAsync(channel, session);
-
-        // Удаляем превью-лист (как это делает PublishFinalSheetAsync).
-        if (session.DmMessageId is ulong previewId)
-        {
-            try
-            {
-                var prev = await channel.GetMessageAsync(previewId);
-                if (prev is IUserMessage prevUm) await prevUm.DeleteAsync();
-            }
-            catch { /* игнор */ }
-            session.DmMessageId = null;
-        }
-
-        var prompt = await channel.SendMessageAsync(
-            "🖼 **Хотите добавить аватарку для листа?**\n" +
-            "• **📷 Картинкой** — пришлите файл-вложение в следующем сообщении.\n" +
-            "• **🔗 Ссылкой** — пришлите https-ссылку на jpg/png/webp (imgur, Discord, pinterest, tenor).\n" +
-            "• **⏭ Пропустить** — лист опубликуется без аватарки.\n\n" +
-            "_Если не ответите за 2 минуты — пропущу автоматически._",
-            components: VampireWizardAvatarComponents.BuildButtons(session.Draft.CharacterId));
-
-        session.PendingAskMessageId = prompt.Id;
-        session.PendingField = null; // не текстовое поле, а кнопочный выбор
-
-        await component.FollowupEphemeralAsync(
-            "📨 Запросил аватарку в личке. Сделайте выбор или пропустите.", delaySeconds: 2);
-    }
-
-    /// <summary>
     /// Проверка: можно ли выполнить кнопку <paramref name="action"/>, пока
     /// бот ждёт текстовый ввод для <c>session.PendingField</c>?
     /// </summary>
@@ -2799,7 +2862,8 @@ public static class VampireWizardCommands
                     showActiveToggle: showToggle,
                     isActive: isActive,
                     showExperienceButton: true,
-                    showFrenzyButton: true));
+                    showFrenzyButton: true,
+                    guildId: session.GuildId));
 
                 // Регистрируем лист в displayIndex — чтобы при будущих нажатиях
                 // кнопок handler мог найти сообщение и обновить его.
@@ -2824,20 +2888,9 @@ public static class VampireWizardCommands
                                 var firstSection = VampireHelpCatalog.AllSections()[0];
                                 try
                                 {
-                                    var cb = new ComponentBuilder()
-                                        .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(firstSection.Key))
-                                        .WithButton("◀ Назад",
-                                            VampireHelpComponents.BuildNavId(firstSection.Key),
-                                            ButtonStyle.Secondary, disabled: true)
-                                        .WithButton("Вперёд ▶",
-                                            VampireHelpComponents.BuildNavId(firstSection.Key),
-                                            ButtonStyle.Secondary, disabled: false)
-                                        .WithButton("Закрыть",
-                                            $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
-                                            ButtonStyle.Danger);
                                     var helpMsg = await dm.SendMessageAsync(
                                         embed: VampireHelpEmbed.Build(firstSection.Key, session.Draft),
-                                        components: cb.Build());
+                                        components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
                                     // Регистрируем сообщение справки в displayIndex,
                                     // чтобы handler мог отыскать автора/персонажа.
                                     await displayIndex.LoadAsync();
@@ -2953,7 +3006,47 @@ public static class VampireWizardCommands
                     }
                 }
             }
+
+        /// <summary>
+        /// Шлёт в DM сообщение с тремя кнопками для опциональной аватарки.
+        /// Используется и из SaveSheet (когда имя уже было задано), и из
+        /// DM-обработчика character_name (когда пользователь только что
+        /// прислал имя, а аватарка ещё не выбрана).
+        /// </summary>
+        public static async Task PromptForAvatarAsync(
+            SocketUser user,
+            VampireWizardSession session)
+        {
+            if (user == null || session == null) return;
+            var channel = await session.GetOrCreateDmChannelAsync(user);
+
+            // Чистим старые ask/error-сообщения.
+            await TryDeletePendingWizardMessagesAsync(channel, session);
+
+            // Удаляем превью-лист (как это делает PublishFinalSheetAsync).
+            if (session.DmMessageId is ulong previewId)
+            {
+                try
+                {
+                    var prev = await channel.GetMessageAsync(previewId);
+                    if (prev is IUserMessage prevUm) await prevUm.DeleteAsync();
+                }
+                catch { /* игнор */ }
+                session.DmMessageId = null;
+            }
+
+            var prompt = await channel.SendMessageAsync(
+                "🖼 **Хотите добавить аватарку для листа?**\n" +
+                "• **📷 Картинкой** — пришлите файл-вложение в следующем сообщении.\n" +
+                "• **🔗 Ссылкой** — пришлите https-ссылку на jpg/png/webp (imgur, Discord, pinterest, tenor).\n" +
+                "• **⏭ Пропустить** — лист опубликуется без аватарки.\n\n" +
+                "_Если не ответите за 2 минуты — пропущу автоматически._",
+                components: VampireWizardAvatarComponents.BuildButtons(session.Draft.CharacterId));
+
+            session.PendingAskMessageId = prompt.Id;
+            session.PendingField = null; // не текстовое поле, а кнопочный выбор
         }
+    }
 
 /// <summary>
 /// Потокобезопасный кеш per-guild <see cref="VampireStorage"/>, чтобы

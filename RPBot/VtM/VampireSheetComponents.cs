@@ -78,29 +78,30 @@ namespace RPBot.VtM
                 bool showActiveToggle = false,
                 bool isActive = true,
                 bool showExperienceButton = false,
-                bool showFrenzyButton = false)
+                bool showFrenzyButton = false,
+                ulong guildId = 0)
             {
                 if (character == null) throw new ArgumentNullException(nameof(character));
                 if (character.CharacterId == Guid.Empty)
                     throw new ArgumentException("CharacterId обязателен", nameof(character));
 
                 var cb = new ComponentBuilder()
-                    .WithButton(ButtonLabelDescription, BuildCustomId(VampireSheetAction.Description, character.CharacterId),
+                    .WithButton(ButtonLabelDescription, BuildCustomId(VampireSheetAction.Description, character.CharacterId, guildId),
                         ButtonStyle.Primary)
-                    .WithButton(ButtonLabelWillpower, BuildCustomId(VampireSheetAction.Willpower, character.CharacterId),
+                    .WithButton(ButtonLabelWillpower, BuildCustomId(VampireSheetAction.Willpower, character.CharacterId, guildId),
                         ButtonStyle.Primary)
-                    .WithButton(ButtonLabelHealth, BuildCustomId(VampireSheetAction.Health, character.CharacterId),
+                    .WithButton(ButtonLabelHealth, BuildCustomId(VampireSheetAction.Health, character.CharacterId, guildId),
                         ButtonStyle.Primary)
-                    .WithButton(ButtonLabelClan, BuildCustomId(VampireSheetAction.Clan, character.CharacterId),
+                    .WithButton(ButtonLabelClan, BuildCustomId(VampireSheetAction.Clan, character.CharacterId, guildId),
                         ButtonStyle.Secondary)
-                    .WithButton(ButtonLabelMorality, BuildCustomId(VampireSheetAction.Morality, character.CharacterId),
+                    .WithButton(ButtonLabelMorality, BuildCustomId(VampireSheetAction.Morality, character.CharacterId, guildId),
                         ButtonStyle.Secondary);
 
                 if (showActiveToggle)
                 {
                     var label = isActive ? ButtonLabelActive : ButtonLabelInactive;
                     var style = isActive ? ButtonStyle.Success : ButtonStyle.Secondary;
-                    cb.WithButton(label, BuildCustomId(VampireSheetAction.ToggleActive, character.CharacterId), style);
+                    cb.WithButton(label, BuildCustomId(VampireSheetAction.ToggleActive, character.CharacterId, guildId), style);
                 }
 
                 if (showExperienceButton || showFrenzyButton)
@@ -110,20 +111,20 @@ namespace RPBot.VtM
                     if (showExperienceButton)
                     {
                         cb.WithButton(ButtonLabelExperience,
-                            BuildCustomId(VampireSheetAction.Experience, character.CharacterId),
+                            BuildCustomId(VampireSheetAction.Experience, character.CharacterId, guildId),
                             ButtonStyle.Success, row: 1);
                     }
                     if (showFrenzyButton)
                     {
                         cb.WithButton(ButtonLabelFrenzy,
-                            BuildCustomId(VampireSheetAction.Frenzy, character.CharacterId),
+                            BuildCustomId(VampireSheetAction.Frenzy, character.CharacterId, guildId),
                             ButtonStyle.Danger, row: 1);
                     }
                 }
 
                 // Кнопка «ℹ️ Справка» — третий ряд. Открывает HelpBundle по этому чарнику.
                 cb.WithButton(ButtonLabelHelp,
-                    BuildCustomId(VampireSheetAction.Help, character.CharacterId),
+                    BuildCustomId(VampireSheetAction.Help, character.CharacterId, guildId),
                     ButtonStyle.Secondary, row: 2);
 
                 return cb.Build();
@@ -153,23 +154,39 @@ namespace RPBot.VtM
         }
 
         /// <summary>Собрать customId для одной кнопки.</summary>
-        public static string BuildCustomId(VampireSheetAction action, Guid characterId)
-            => $"{Prefix}:{ActionToString(action)}:{characterId:N}";
+        public static string BuildCustomId(VampireSheetAction action, Guid characterId, ulong guildId = 0)
+            => $"{Prefix}:{ActionToString(action)}:{characterId:N}:{guildId}";
 
         /// <summary>
         /// Распарсить customId кнопки. Возвращает false для любых чужих id.
+        /// <para>guildIdOut: если в customId зашит GuildId — используется он,
+        /// иначе 0 (старые кнопки без guild). Вызывающий код в DM должен
+        /// получить GuildId иначе (например, из активного персонажа).</para>
         /// </summary>
-        public static bool TryParse(string customId, out VampireSheetAction action, out Guid characterId)
+        public static bool TryParse(string customId, out VampireSheetAction action, out Guid characterId, out ulong guildId)
         {
             action = default;
             characterId = Guid.Empty;
+            guildId = 0;
             if (string.IsNullOrEmpty(customId)) return false;
             if (!customId.StartsWith(Prefix + ":")) return false;
             var parts = customId.Split(':');
-            if (parts.Length != 3) return false;
-            if (!TryParseAction(parts[1], out action)) return false;
-            if (!Guid.TryParseExact(parts[2], "N", out characterId)) return false;
-            return characterId != Guid.Empty;
+            // Поддерживаем 2 формата: новый "vtm_btn:action:charId:guildId" и
+            // старый "vtm_btn:action:charId".
+            if (parts.Length == 3)
+            {
+                if (!TryParseAction(parts[1], out action)) return false;
+                if (!Guid.TryParseExact(parts[2], "N", out characterId)) return false;
+                return characterId != Guid.Empty;
+            }
+            if (parts.Length == 4)
+            {
+                if (!TryParseAction(parts[1], out action)) return false;
+                if (!Guid.TryParseExact(parts[2], "N", out characterId)) return false;
+                if (!ulong.TryParse(parts[3], out guildId)) guildId = 0;
+                return characterId != Guid.Empty;
+            }
+            return false;
         }
 
         /// <summary>Это customId нашей кнопки (без полного парсинга).</summary>

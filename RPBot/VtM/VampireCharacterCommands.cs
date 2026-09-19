@@ -387,6 +387,20 @@ internal sealed class VampireCharacterCommands
             }
         }
 
+        // Доп. страховка: в DM могли остаться «осиротевшие» экраны визарда
+        // от старых версий бота (когда DmMessageId не персистился между
+        // рестартами). Идём по последним 20 сообщениям DM и удаляем все
+        // embed'ы от бота, чей заголовок похож на «Шаг N…» — они точно
+        // от визарда и в текущем сеансе больше не нужны.
+        //
+        // Делается ТОЛЬКО при перезапуске поверх существующей сессии
+        // (isFreshStart == false) — на первом старте DM пуст, чистить
+        // нечего.
+        if (!isFreshStart)
+        {
+            await CleanupOrphanedWizardScreensAsync(dm);
+        }
+
         try
         {
             await VampireWizardDmHandler.RenderCurrentStepAsync(dm, existing);
@@ -430,6 +444,73 @@ internal sealed class VampireCharacterCommands
         }
     }
 
+    /// <summary>
+    /// Удалить «осиротевшие» экраны визарда в DM, оставшиеся от старых
+    /// версий бота (когда <c>DmMessageId</c> не сохранялся между рестартами
+    /// и предыдущие экраны визарда оставались висеть в DM).
+    ///
+    /// <para>Идём по последним <c>20</c> сообщениям DM и удаляем те, которые
+    /// похожи на экран визарда: автор — бот, и есть embed с заголовком
+    /// «Шаг N…». Обычные текстовые сообщения бота (ephemeral/followup
+    /// всплывают в канале, не в DM) не трогаем.</para>
+    ///
+    /// <para>Делается ТОЛЬКО при перезапуске поверх существующей сессии
+    /// (<c>isFreshStart == false</c>) — на первом старте DM пуст.</para>
+    ///
+    /// <para>Любые сетевые ошибки глотаются: если DM уже подчищен
+    /// пользователем или бот потерял права — это не критично,
+    /// <see cref="RenderCurrentStepAsync"/> всё равно отрисует свежий экран.</para>
+    /// </summary>
+    private static async Task CleanupOrphanedWizardScreensAsync(IDMChannel dm)
+    {
+        if (dm == null) return;
+
+        System.Collections.Generic.IEnumerable<IMessage> recent;
+        try
+        {
+            recent = await dm.GetMessagesAsync(limit: 20).FlattenAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            return;
+        }
+
+        int removed = 0;
+        foreach (var msg in recent)
+        {
+            try
+            {
+                if (msg.Author.IsBot != true) continue;
+                if (msg is not IUserMessage um) continue;
+                if (um.Embeds == null || um.Embeds.Count == 0) continue;
+
+                bool looksLikeWizardScreen = false;
+                foreach (var embed in um.Embeds)
+                {
+                    var title = embed.Title;
+                    if (!string.IsNullOrEmpty(title)
+                        && title.StartsWith("Шаг ", StringComparison.Ordinal))
+                    {
+                        looksLikeWizardScreen = true;
+                        break;
+                    }
+                }
+                if (!looksLikeWizardScreen) continue;
+
+                await um.DeleteAsync();
+                removed++;
+            }
+            catch
+            {
+                // Уже удалили или нет прав — пропускаем.
+            }
+        }
+
+        if (removed > 0)
+            BotLogger.Info(LogCategory.VtM,
+                $"[VampireCreate] Очищено {removed} устаревших экранов визарда в DM.");
+    }
+
     // ── Private helpers (sheet DM/public) ─────────────────────────────────────
 
     private static async Task SendSheetToDmAsync(
@@ -470,7 +551,8 @@ internal sealed class VampireCharacterCommands
                     showActiveToggle: showToggle,
                     isActive: isActive,
                     showExperienceButton: true,
-                    showFrenzyButton: true));
+                    showFrenzyButton: true,
+                    guildId: guildId));
         }
         catch (Exception ex)
         {

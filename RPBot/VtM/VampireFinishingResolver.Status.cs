@@ -12,7 +12,7 @@ public static partial class VampireFinishingResolver
     {
         if (draft == null) draft = new VampireCharacter();
         var sb = new StringBuilder();
-        sb.AppendLine("**Шаг 5 — последние штрихи**");
+        sb.AppendLine("**Шаг 5.2 — Свободные пункты**");
         sb.AppendLine("Пул 15 свободных пунктов по ценам V20 (хар 5 / спос 2 / диск 7 / факт 1 / доброд 2 / Чел 2 / Воля 1).");
         sb.AppendLine();
         sb.Append("Человечность: **").Append(ComputeHumanity(draft)).AppendLine("**");
@@ -32,14 +32,19 @@ public static partial class VampireFinishingResolver
         var remaining = Math.Max(0, effective - consumed);
         var flawsCost = VampireMeritsFlawsResolver.FlawsCost(draft);
         var meritsCost = VampireMeritsFlawsResolver.MeritsCost(draft);
-        sb.Append("**Свободные пункты: осталось ").Append(remaining)
-          .Append(" / ").Append(effective)
-          .Append("** (потрачено ").Append(consumed).Append(")");
+        var finalized = IsStep5Finalized(draft);
+        sb.Append("**");
+        if (finalized)
+            sb.Append("Свободные пункты распределены и/или заморожены**");
+        else
+            sb.Append("Свободные пункты: осталось ").Append(remaining)
+              .Append(" / ").Append(effective)
+              .Append("** (потрачено ").Append(consumed).Append(")");
         if (flawsCost > 0 || meritsCost > 0)
         {
             sb.Append(" [база ").Append(BaseFreebiePool);
-            if (flawsCost > 0) sb.Append(" +Flaws ").Append(flawsCost);
-            if (meritsCost > 0) sb.Append(" −Merits ").Append(meritsCost);
+            if (flawsCost > 0) sb.Append(" +Недост. ").Append(flawsCost);
+            if (meritsCost > 0) sb.Append(" −Дост. ").Append(meritsCost);
             sb.Append("]");
         }
         sb.AppendLine(".");
@@ -58,11 +63,11 @@ public static partial class VampireFinishingResolver
         {
             sb.Append("Учтено: ");
             if (VampireMeritsFlawsResolver.MeritsCount(draft) > 0)
-                sb.Append("Merits×").Append(VampireMeritsFlawsResolver.MeritsCount(draft));
+                sb.Append("Дост.×").Append(VampireMeritsFlawsResolver.MeritsCount(draft));
             if (VampireMeritsFlawsResolver.MeritsCount(draft) > 0 &&
                 VampireMeritsFlawsResolver.FlawsCount(draft) > 0) sb.Append(", ");
             if (VampireMeritsFlawsResolver.FlawsCount(draft) > 0)
-                sb.Append("Flaws×").Append(VampireMeritsFlawsResolver.FlawsCount(draft));
+                sb.Append("Недост.×").Append(VampireMeritsFlawsResolver.FlawsCount(draft));
             sb.AppendLine(".");
         }
 

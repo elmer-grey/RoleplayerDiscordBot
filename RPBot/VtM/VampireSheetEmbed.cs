@@ -273,14 +273,14 @@ public static class VampireSheetEmbed
             var lines = new List<string>();
             // Имя персонажа как заголовок (жирный), чтобы сразу видно.
             var name = string.IsNullOrWhiteSpace(c.CharacterName) ? "Безымянный вампир" : c.CharacterName;
-            lines.Add($"**{name}**");
+            lines.Add($"**Имя:** {name}");
             // Игрок: всегда показываем, даже если PlayerName пустой —
             // тогда будет «(не указан)», потому что имя игрока критично для листа.
             lines.Add(string.IsNullOrWhiteSpace(c.PlayerName)
-                ? "Игрок: _(не указан)_"
-                : $"Игрок: {c.PlayerName}");
+                ? "**Игрок:** _(не указан)_"
+                : $"**Игрок:** {c.PlayerName}");
             if (!string.IsNullOrWhiteSpace(c.Chronicle))
-                lines.Add($"Хроника: {c.Chronicle}");
+                lines.Add($"**Хроника:** {c.Chronicle}");
             return MakeInlineField(string.IsNullOrWhiteSpace(c.CharacterName) ? "\u200B" : null, lines);
         }
 

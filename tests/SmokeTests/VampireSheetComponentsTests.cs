@@ -76,7 +76,7 @@ public class VampireSheetComponentsTests
         Assert.Contains(allButtons, b => b.Label == "ℹ️ Справка");
         foreach (var b in allButtons)
         {
-            Assert.True(VampireSheetComponents.TryParse(b.CustomId!, out var action, out var id));
+            Assert.True(VampireSheetComponents.TryParse(b.CustomId!, out var action, out var id, out _));
             Assert.Equal(c.CharacterId, id);
             Assert.True(action is VampireSheetAction.Description
                               or VampireSheetAction.Willpower
@@ -93,7 +93,7 @@ public class VampireSheetComponentsTests
     {
         var id = Guid.NewGuid();
         var cid = VampireSheetComponents.BuildCustomId(VampireSheetAction.Willpower, id);
-        Assert.True(VampireSheetComponents.TryParse(cid, out var action, out var parsedId));
+        Assert.True(VampireSheetComponents.TryParse(cid, out var action, out var parsedId, out _));
         Assert.Equal(VampireSheetAction.Willpower, action);
         Assert.Equal(id, parsedId);
     }
@@ -101,9 +101,9 @@ public class VampireSheetComponentsTests
     [Fact]
     public void Parse_ForeignCustomId_ReturnsFalse()
     {
-        Assert.False(VampireSheetComponents.TryParse("foo:bar:baz", out _, out _));
-        Assert.False(VampireSheetComponents.TryParse("", out _, out _));
-        Assert.False(VampireSheetComponents.TryParse("vam_reroll:1:123", out _, out _));
+        Assert.False(VampireSheetComponents.TryParse("foo:bar:baz", out _, out _, out _));
+        Assert.False(VampireSheetComponents.TryParse("", out _, out _, out _));
+        Assert.False(VampireSheetComponents.TryParse("vam_reroll:1:123", out _, out _, out _));
     }
 
     [Fact]
@@ -148,7 +148,7 @@ public class VampireSheetComponentsTests
     {
         var id = Guid.NewGuid();
         var cid = VampireSheetComponents.BuildCustomId(VampireSheetAction.Experience, id);
-        Assert.True(VampireSheetComponents.TryParse(cid, out var action, out var parsed));
+        Assert.True(VampireSheetComponents.TryParse(cid, out var action, out var parsed, out _));
         Assert.Equal(VampireSheetAction.Experience, action);
         Assert.Equal(id, parsed);
     }

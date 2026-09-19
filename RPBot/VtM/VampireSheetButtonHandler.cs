@@ -14,17 +14,35 @@ internal sealed class VampireSheetButtonHandler
 {
     public async Task HandleSheetButtonAsync(SocketMessageComponent component)
     {
-        if (!VampireSheetComponents.TryParse(component.Data.CustomId, out var action, out var charId))
+        if (!VampireSheetComponents.TryParse(component.Data.CustomId, out var action, out var charId, out var guildIdFromId))
         {
             await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: true);
             return;
         }
-        if (!component.GuildId.HasValue)
+        if (component.GuildId.HasValue)
         {
-            await component.RespondAsync("Кнопки листа работают только на сервере.", ephemeral: true);
+            // Лист с кнопками публикуется ТОЛЬКО в DM через /vampire_send.
+            // /vampire_show на сервере шлёт embed без кнопок. Если кто-то нажал
+            // кнопку в канале сервера — отвечаем, что кнопки только в личке.
+            await component.RespondAsync("Кнопки листа доступны только в личке (через /vampire_send).", ephemeral: true);
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        // В DM GuildId пустой. Берём из customId; если там 0 (старые кнопки)
+        // — ищем через реестр активных персонажей.
+        ulong guildId = guildIdFromId;
+        if (guildId == 0)
+        {
+            var ownerId = component.User.Id;
+            guildId = VampireActiveRegistry.Instance.GetLastGuildForPlayer(ownerId);
+            if (guildId == 0)
+            {
+                await component.RespondAsync(
+                    "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.",
+                    ephemeral: true);
+                return;
+            }
+        }
+        var storage = await VampireStorageCache.GetAsync(guildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
@@ -37,7 +55,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Description:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Description,
+                    component, storage, character, charId, DmBlockKind.Description,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireDescriptionEmbed.Build(character), null)));
                 return;
@@ -45,7 +63,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Willpower:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Willpower,
+                    component, storage, character, charId, DmBlockKind.Willpower,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireWillpowerEmbed.Build(character),
                          VampireWillpowerComponents.Build(charId))));
@@ -54,7 +72,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Health:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Health,
+                    component, storage, character, charId, DmBlockKind.Health,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireHealthEmbed.Build(character),
                          VampireHealthComponents.Build(charId))));
@@ -63,7 +81,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Clan:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Clan,
+                    component, storage, character, charId, DmBlockKind.Clan,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireClanEmbed.Build(character), null)));
                 return;
@@ -71,7 +89,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Morality:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Morality,
+                    component, storage, character, charId, DmBlockKind.Morality,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireMoralityEmbed.BuildEmbed(character),
                          VampireMoralityComponents.Build(charId))));
@@ -88,7 +106,7 @@ internal sealed class VampireSheetButtonHandler
             case VampireSheetAction.Frenzy:
             {
                 await DmBlockToggle.TryToggleAsync(
-                    component, charId, DmBlockKind.Frenzy,
+                    component, storage, character, charId, DmBlockKind.Frenzy,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireFrenzyEmbed.Build(character),
                          VampireFrenzyComponents.Build(character))));
@@ -128,21 +146,10 @@ internal sealed class VampireSheetButtonHandler
                 }
 
                 var firstSection = VampireHelpCatalog.AllSections()[0];
-                var cb2 = new ComponentBuilder()
-                    .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(firstSection.Key))
-                    .WithButton("◀ Назад",
-                        VampireHelpComponents.BuildNavId(firstSection.Key),
-                        ButtonStyle.Secondary, disabled: true)
-                    .WithButton("Вперёд ▶",
-                        VampireHelpComponents.BuildNavId(firstSection.Key),
-                        ButtonStyle.Secondary, disabled: false)
-                    .WithButton("Закрыть",
-                        $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
-                        ButtonStyle.Danger);
                 var dm = await component.User.CreateDMChannelAsync();
                 var helpMsg = await dm.SendMessageAsync(
                     embed: VampireHelpEmbed.Build(firstSection.Key, character),
-                    components: cb2.Build());
+                    components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
                 await index.SetAsync(helpKey, DmBlockKind.Help, dm.Id, helpMsg.Id);
                 await component.RespondAsync("Открыл справку в личке.", ephemeral: true);
                 return;
@@ -159,7 +166,7 @@ internal sealed class VampireSheetButtonHandler
         VampireCharacter character,
         Guid charId)
     {
-        var guildId = component.GuildId!.Value;
+        var guildId = storage.GuildId;
         var playerId = component.User.Id;
         var registry = VampireActiveRegistry.Instance;
 
