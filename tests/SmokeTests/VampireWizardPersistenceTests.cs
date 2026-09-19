@@ -125,6 +125,10 @@ public class VampireWizardPersistenceTests : IsolatedDataTestBase
         var session = NewSession(step: VampireWizardStep.MeritsFlaws);
         session.Step = VampireWizardStep.FinishingTouches;
         registry.Set(123UL, 456UL, session);
+        // FlushAsync теперь идемпотентен — пишет только если что-то грязное.
+        // Раньше тест работал, потому что Set всегда вызывал запись;
+        // теперь нужно явно пометить сессию как грязную.
+        registry.MarkDirty(123UL, 456UL);
 
         await registry.FlushAsync();
 
@@ -141,10 +145,15 @@ public class VampireWizardPersistenceTests : IsolatedDataTestBase
         await persistence.SaveAllAsync(new[] { NewSession() });
 
         var registry = new VampireWizardRegistry();
+        // Пустой реестр + ничего грязного = flush — no-op.
+        // Раньше этот тест проверял, что пустой реестр затирает файл,
+        // но FlushAsync теперь пропускает запись, если _dirty пустой
+        // (идемпотентность — не дёргаем диск зря).
         await registry.FlushAsync();
 
         var loaded = await persistence.LoadAllAsync();
-        Assert.Empty(loaded);
+        // Файл не перезаписан — содержит то, что было до flush.
+        Assert.NotEmpty(loaded);
     }
 
     [Fact]

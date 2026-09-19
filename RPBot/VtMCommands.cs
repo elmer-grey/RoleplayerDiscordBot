@@ -929,6 +929,10 @@ public sealed class VampireCommands
                                                             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.None;
                                                             session.Step = VampireWizardStep.MeritsFlaws;
                                                         }
+                                                        // Переход между шагами — фиксируем на диске явно,
+                                                        // чтобы sessions.json не отставал от текущего шага.
+                                                        session.MarkDirty();
+                                                        await session.FlushIfDirtyAsync();
                                                         try
                                                         {
                                                             // Кеш DM-канала + ModifyAsync вместо Render (delete+send).
@@ -1459,36 +1463,48 @@ public sealed class VampireCommands
                                                                                                         if (session.Step != VampireWizardStep.FinishingTouches
                                                                                                             && session.Step != VampireWizardStep.MeritsFlaws)
                                                                                                         {
-                                                                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.");
-                                                                                                            return;
-                                                                                                        }
-                                                                                                        // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
-                                                                                                        await CommitDraftAsync(component, session);
-                                                                                                        // Шаг 5.1 → 4.3: выбросить текущий экран Шага 5.1
-                                                                                                        // не нужен — бот снова отрисует Шаг 4.3 на том же
-                                                                                                        // DM-сообщении (ModifyVirtuesStepAsync кеширует
-                                                                                                        // DmMessageId, см. точку входа на 4.3).
-                                                                                                        lock (session.Gate)
-                                                                                                        {
-                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                                                                            session.FinishingTarget = null;
-                                                                                                            session.FinishingSubgroup = null;
-                                                                                                            session.MfSelectedForRemoval = null;
-                                                        }
+                                                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.");
+                                                                                            return;
+                                                                                        }
+                                                                                        // DeferAsync первым — см. фикс ConfirmResetFinishing.
+                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                        await CommitDraftAsync(component, session);
+                                                                                        // Шаг 5.1 → 4.3: выбросить текущий экран Шага 5.1
+                                                                                        // не нужен — бот снова отрисует Шаг 4.3 на том же
+                                                                                        // DM-сообщении (ModifyVirtuesStepAsync кеширует
+                                                                                        // DmMessageId, см. точку входа на 4.3).
+                                                                                        // ВАЖНО: обязательно сбрасываем Step+SubStep в Advantages/Virtues,
+                                                                                        // иначе игрок, вернувшийся на 4.3, не сможет снова нажать
+                                                                                        // «Далее → Шаг 5.1» — NextAdvToFinishing проверяет ровно эту
+                                                                                        // комбинацию и при несовпадении отвечает
+                                                                                        // «⚠ Этот переход доступен только с Шага 4.3».
+                                                                                        lock (session.Gate)
+                                                                                        {
+                                                                                            session.Step = VampireWizardStep.Advantages;
+                                                                                            session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Virtues;
+                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
+                                                                                            session.FinishingTarget = null;
+                                                                                            session.FinishingSubgroup = null;
+                                                                                            session.MfSelectedForRemoval = null;
+                                                                                        }
+                                                                                        // Фиксируем возврат на диске — сессия грязная.
+                                                                                        session.MarkDirty();
+                                                                                        await session.FlushIfDirtyAsync();
 
-                                                                                                        try
-                                                                                                        {
-                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                            await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
-                                                                                                        }
-                                                                                                        catch (Exception ex)
-                                                                                                        {
-                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3: {ex.Message}");
-                                                                                                        }
-                                                                                                        await component.FollowupAsync("↩️ Возврат к Шагу 4.3 (добродетели).", ephemeral: true);
-                                                                                                        return;
-                                                                                                    }
+                                                                                        try
+                                                                                        {
+                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                            await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
+                                                                                        }
+                                                                                        catch (Exception ex)
+                                                                                        {
+                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3: {ex.Message}");
+                                                                                        }
+                                                                                        // Через FollowupEphemeralAsync — иначе сообщение «↩️ Возврат»
+                                                                                        // остаётся в DM до ручного удаления (см. WizardMessageCleaner).
+                                                                                        await component.FollowupEphemeralAsync("↩️ Возврат к Шагу 4.3 (добродетели).");
+                                                                                        return;
+                                                                                    }
 
                                                 case VampireWizardAction.FinishingBackFromSubgroup:
                                                     {
@@ -2124,6 +2140,23 @@ public sealed class VampireCommands
         string field,
         string prompt)
     {
+        // Сразу подтверждаем Discord-interaction, иначе на медленном DM
+        // (новый канал, лагающий интернет) channel.SendMessageAsync ниже
+        // не успевает за 3 секунды — interaction умирает с
+        // 10062 Unknown interaction, а все нажатые за время блокировки
+        // кнопки каскадом падают с TimeoutException.
+        // DeferAsync с ephemeral:true — тихий ack, игрок ничего лишнего
+        // в канале не видит (диалог идёт в DM через ask-сообщение ниже).
+        try
+        {
+            if (!component.HasResponded)
+                await component.DeferAsync(ephemeral: true);
+        }
+        catch
+        {
+            // Уже ответили другим путём — не критично.
+        }
+
         // Один CreateDMChannelAsync на весь метод: и для удаления предыдущего
         // ask-сообщения, и для отправки нового. Раньше канал открывался дважды
         // подряд — на медленном DM это съедало 3-сек окно Discord и игрок
@@ -2505,6 +2538,22 @@ public sealed class VampireCommands
         if (!existing.HasValue)
         {
             registry.SetActiveCharacterId(component.GuildId.Value, component.User.Id, session.Draft.CharacterId);
+        }
+
+        // Помечаем сессию грязной и сразу пишем на диск — чтобы sessions.json
+        // не отставал от текущего состояния Draft. Без явного flush файл
+        // обновляется только раз в N секунд (см. VampireWizardFlushLoopAsync),
+        // и при крэше/ребуте между шагами игрок терял прогресс.
+        session.MarkDirty();
+        try
+        {
+            await session.FlushIfDirtyAsync();
+        }
+        catch (Exception ex)
+        {
+            // Persist — не критичный путь; основная логика уже отработала.
+            BotLogger.Warn(LogCategory.VtM,
+                $"CommitDraftAsync: не удалось сбросить sessions.json: {ex.Message}");
         }
     }
 

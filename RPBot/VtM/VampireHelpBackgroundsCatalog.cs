@@ -1,12 +1,171 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RPBot.VtM;
 
 /// <summary>
 /// Раздел справки VtM: Фоны (Backgrounds).
 /// </summary>
+/// <remarks>
+/// <para>Источник истины — JSON в embedded-ресурсе
+/// <c>RPBot.Resources.help_backgrounds.v20.json</c>; в рантайме читается из
+/// <see cref="BotConfig.GetDataDirectory"/>/<c>vampire/help_backgrounds.json</c>
+/// (см. <see cref="EnsureSeeded"/>).</para>
+/// <para>Для фонов, у которых в JSON нет <c>levels</c>, описание уровней
+/// выводится из короткого <c>description</c>.</para>
+/// </remarks>
 public static class VampireHelpBackgroundsCatalog
 {
+    private const string ResourceName = "RPBot.Resources.help_backgrounds.v20.json";
+    private const string TargetRelativePath = "vampire/help_backgrounds.json";
+
+    /// <summary>Один фон из каталога.</summary>
+    public sealed class BackgroundEntry
+    {
+        [JsonPropertyName("key")] public string Key { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("description")] public string Description { get; set; } = "";
+        [JsonPropertyName("levels")] public Dictionary<string, string> Levels { get; set; } = new();
+    }
+
+    /// <summary>Корневой документ.</summary>
+    public sealed class Document
+    {
+        [JsonPropertyName("schema_version")] public int SchemaVersion { get; set; }
+        [JsonPropertyName("source")] public string Source { get; set; } = "";
+        [JsonPropertyName("topic")] public string Topic { get; set; } = "";
+        [JsonPropertyName("lead")] public string Lead { get; set; } = "";
+        [JsonPropertyName("backgrounds")] public List<BackgroundEntry> Backgrounds { get; set; } = new();
+    }
+
+    private static readonly object _gate = new();
+    private static Document? _cache;
+    private static string _loadedFrom = "";
+
+    /// <summary>Абсолютный путь к файлу на диске.</summary>
+    public static string FilePath =>
+        Path.Combine(BotConfig.GetDataDirectory(), TargetRelativePath);
+
+    /// <summary>Откуда загружены данные (для диагностики).</summary>
+    public static string LoadedFrom => _loadedFrom;
+
+    /// <summary>
+    /// Гарантирует, что JSON существует на диске; если нет — копирует
+    /// из embedded-ресурса. Не перезаписывает существующий файл — для
+    /// апгрейда по версии используйте <see cref="UpgradeIfStale"/>.
+    /// </summary>
+    public static bool EnsureSeeded()
+    {
+        var dir = Path.GetDirectoryName(FilePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        if (File.Exists(FilePath)) return true;
+
+        try
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            using var stream = asm.GetManifestResourceStream(ResourceName);
+            if (stream == null)
+            {
+                BotLogger.Warn(LogCategory.System,
+                    $"HelpBackgroundsCatalog: embedded resource '{ResourceName}' не найден.");
+                return false;
+            }
+            using var fs = File.Create(FilePath);
+            stream.CopyTo(fs);
+            BotLogger.Info(LogCategory.System,
+                $"HelpBackgroundsCatalog: посеяно {FilePath} из embedded.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System, $"Не удалось посеять {FilePath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Сравнить версию на диске с embedded и при необходимости пересеять.
+    /// Используется из <c>VampireStartService</c> Шаг 2 (апгрейд словарей).
+    /// </summary>
+    public static CatalogUpdater.UpgradeResult UpgradeIfStale()
+        => CatalogUpdater.UpgradeIfStaleAsync(FilePath, ResourceName);
+
+    private static Document LoadDocument()
+    {
+        lock (_gate)
+        {
+            if (_cache != null) return _cache;
+
+            EnsureSeeded();
+            try
+            {
+                if (!File.Exists(FilePath))
+                {
+                    _loadedFrom = "(none)";
+                    _cache = new Document();
+                    return _cache;
+                }
+                var json = File.ReadAllText(FilePath);
+                var doc = JsonSerializer.Deserialize<Document>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                _loadedFrom = FilePath;
+                _cache = doc ?? new Document();
+                return _cache;
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.System, $"Не удалось прочитать {FilePath}: {ex.Message}");
+                _loadedFrom = "(error)";
+                _cache = new Document();
+                return _cache;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Собрать секцию для отображения в справке. Используется
+    /// <see cref="VampireHelpBundleBuilder"/> и общим embed-каталогом.
+    /// </summary>
+    public static VampireHelpSection BuildSection()
+    {
+        var doc = LoadDocument();
+        var items = (doc.Backgrounds ?? new List<BackgroundEntry>())
+            .Select(BuildItem)
+            .ToList();
+
+        return new VampireHelpSection(
+            key: "backgrounds",
+            title: "Фоны",
+            topic: string.IsNullOrEmpty(doc.Topic)
+                ? "Шпаргалка по фонам V20"
+                : doc.Topic,
+            lead: doc.Lead,
+            items: items);
+    }
+
+    private static VampireHelpItem BuildItem(BackgroundEntry e)
+    {
+        IReadOnlyDictionary<int, string>? levels = null;
+        if (e.Levels != null && e.Levels.Count > 0)
+        {
+            levels = e.Levels
+                .Select(kv =>
+                {
+                    if (!int.TryParse(kv.Key, out var lvl)) return (Lvl: -1, Desc: "");
+                    return (Lvl: lvl, Desc: kv.Value);
+                })
+                .Where(x => x.Lvl > 0 && !string.IsNullOrEmpty(x.Desc))
+                .ToDictionary(x => x.Lvl, x => x.Desc);
+        }
+        return new VampireHelpItem(e.Key, e.Name, e.Description, levels);
+    }
+
     /// <summary>
     /// Найти запись фона по русскому имени (например, «Союзники» в «Allies (Союзники)»).
     /// Регистронезависимо. null если не нашли.
@@ -34,50 +193,4 @@ public static class VampireHelpBackgroundsCatalog
         }
         return null;
     }
-
-    public static VampireHelpSection BuildSection() => new VampireHelpSection(
-        key: "backgrounds",
-        title: "Фоны",
-        topic: "Шпаргалка по фонам V20",
-        lead:
-            "Фоны отражают ресурсы, связи и привилегии персонажа. Уровень 1..5.\n" +
-            "Шаг 4.2 в визарде работает с **фактами** — конкретными экземплярами, например " +
-            "«Убежище», «Слуги», «Влияние».",
-        items: new[]
-        {
-            new VampireHelpItem("allies", "Allies (Союзники)",
-                "Люди, готовые помочь без явных причин."),
-            new VampireHelpItem("ancestors", "Ancestors (Предки)",
-                "Духи предков-помощников (Миньон / Тзин / Р'бей)."),
-            new VampireHelpItem("arcane", "Arcane (Скрытые тайны)",
-                "Аксессуары, лей-линии и арканы."),
-            new VampireHelpItem("artifact", "Artifact (Артефакты)",
-                "Сверхъестественные предметы."),
-            new VampireHelpItem("contacts", "Contacts (Контакты)",
-                "Информаторы по интересам."),
-            new VampireHelpItem("domain", "Domain (Владения)",
-                "Контроль над территорией."),
-            new VampireHelpItem("elder_fellowship", "Elder Fellowship (Старейшина)",
-                "Покровительство старейшины."),
-            new VampireHelpItem("fame", "Fame (Известность)",
-                "Публичная известность. Внимание — и проблемы."),
-            new VampireHelpItem("generation", "Generation (Поколение)",
-                "При рождении — определяет стартовую силу крови."),
-            new VampireHelpItem("herd", "Herd (Стадо)",
-                "Безопасные источники крови."),
-            new VampireHelpItem("influence", "Influence (Влияние)",
-                "Связи в политических и бизнес-кругах."),
-            new VampireHelpItem("mentor", "Mentor (Наставник)",
-                "Наставник, помогающий советом и связями."),
-            new VampireHelpItem("mythic_background", "Mythic Bg. (Мифический фон)",
-                "Связи в сверхъестественном мире (Цена указана в описании)."),
-            new VampireHelpItem("resources", "Resources (Ресурсы)",
-                "Деньги, недвижимость и доступ к ним."),
-            new VampireHelpItem("retainers", "Retainers (Слуги)",
-                "Смертные/некоторые сверхъестественные слуги."),
-            new VampireHelpItem("status", "Status (Статус)",
-                "Репутация в Камарилье или ином секторе."),
-            new VampireHelpItem("haven", "Haven (Убежище)",
-                "Безопасность места сна и дневного укрытия."),
-        });
 }

@@ -11,7 +11,7 @@ namespace RPBot.VtM;
 /// <summary>
 /// Раздел справки: архетипы / Натура / Маска / Consonance.
 /// Источник истины — embedded JSON <c>RPBot.Resources.help_archetype.v20.json</c>;
-/// в рантайме читается из <see cref="BotConfig.GetDataDirectory"/>/<c>vampire/help/archetype.json</c>.
+/// в рантайме читается из <see cref="BotConfig.GetDataDirectory"/>/<c>vampire/help_archetype.json</c>.
 /// </summary>
 /// <remarks>
 /// <para>Структура JSON:</para>
@@ -37,7 +37,7 @@ namespace RPBot.VtM;
 public static class VampireHelpArchetypeCatalog
 {
     private const string ResourceName = "RPBot.Resources.help_archetype.v20.json";
-    private const string TargetRelativePath = "vampire/help/archetype.json";
+    private const string TargetRelativePath = "vampire/help_archetype.json";
 
     /// <summary>Один архетип из каталога.</summary>
     public sealed class ArchetypeEntry
@@ -80,6 +80,13 @@ public static class VampireHelpArchetypeCatalog
             Directory.CreateDirectory(dir);
         }
 
+        // Миграция: раньше файл лежал в vampire/help/archetype.json.
+        // Если нового пути ещё нет, а старый есть — переносим (и удаляем пустую подпапку help).
+        if (!File.Exists(FilePath))
+        {
+            TryMigrateLegacyHelpPath();
+        }
+
         if (File.Exists(FilePath)) return true;
 
         try
@@ -111,6 +118,40 @@ public static class VampireHelpArchetypeCatalog
     /// </summary>
     public static CatalogUpdater.UpgradeResult UpgradeIfStale()
         => CatalogUpdater.UpgradeIfStaleAsync(FilePath, ResourceName);
+
+    /// <summary>
+    /// Одноразовая миграция со старого пути <c>vampire/help/archetype.json</c>
+    /// на новый <c>vampire/help_archetype.json</c>. После копирования
+    /// удаляет старый файл и (если та стала пустой) — пустую подпапку <c>help</c>.
+    /// </summary>
+    private static void TryMigrateLegacyHelpPath()
+    {
+        try
+        {
+            var dataDir = BotConfig.GetDataDirectory();
+            var legacyDir = Path.Combine(dataDir, "vampire", "help");
+            var legacyPath = Path.Combine(legacyDir, "archetype.json");
+            if (!File.Exists(legacyPath)) return;
+
+            File.Copy(legacyPath, FilePath);
+            File.Delete(legacyPath);
+            BotLogger.Info(LogCategory.System,
+                $"HelpArchetypeCatalog: мигрировано {legacyPath} → {FilePath}.");
+
+            if (Directory.Exists(legacyDir)
+                && Directory.EnumerateFileSystemEntries(legacyDir).FirstOrDefault() == null)
+            {
+                Directory.Delete(legacyDir);
+                BotLogger.Info(LogCategory.System,
+                    $"HelpArchetypeCatalog: удалена пустая подпапка {legacyDir}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"HelpArchetypeCatalog: миграция со старого пути не удалась: {ex.Message}");
+        }
+    }
 
     private static Document LoadDocument()
     {

@@ -156,6 +156,12 @@ public static class VampireStartService
         result.Upgrades.Add(("clan_flaws", VampireClanFlawCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("weapons", VampireWeaponsCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("specialization_examples", VampireSpecializationCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_archetypes", VampireHelpArchetypeCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_attributes", VampireHelpAttributesCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_backgrounds", VampireHelpBackgroundsCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_disciplines", VampireHelpDisciplinesCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_virtues", VampireHelpVirtuesCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_willpower_health", VampireHelpWillpowerHealthCatalog.UpgradeIfStale()));
 
         // ─── Шаг 3. Тестовый персонаж в DM. ──────────────────────────────
         var dm = await command.User.CreateDMChannelAsync();

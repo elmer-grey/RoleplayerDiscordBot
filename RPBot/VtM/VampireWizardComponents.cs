@@ -1082,7 +1082,9 @@ public static class VampireWizardComponents
                                       .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsVirtuesComplete(draft))
                                     {
-                                        cb.WithButton("Далее → Шаг 5 (финал)", BuildCustomId(VampireWizardAction.NextAdvToFinishing, draft.CharacterId), ButtonStyle.Success, row: 3);
+                                        // Шаг 5 «Последние штрихи» разделён на 5.1 (Достоинства/Недостатки) и
+                                        // 5.2 (свободные поинты). NextAdvToFinishing ведёт на 5.1.
+                                        cb.WithButton("Далее → Шаг 5.1", BuildCustomId(VampireWizardAction.NextAdvToFinishing, draft.CharacterId), ButtonStyle.Success, row: 3);
                                     }
 
                                     return cb.Build();
@@ -1142,9 +1144,13 @@ public static class VampireWizardComponents
                                                                         // V20 стр. 101: специализация требуется при значении ≥ 4; Шаг 2/3 дают
                                                                         // максимум 3, поэтому ждём Шаг 5. Завершение = либо пул = 0,
                                                                         // либо явное подтверждение игрока через диалог.
+                                                                        // Дополнительно: пока игрок ещё на Step = Target (не сделал первый
+                                                                        // выбор в каскаде), специализации прячем — иначе игрок может случайно
+                                                                        // выставить специализацию, не разобравшись с freebie.
                                                                         var remaining = VampireFinishingResolver.RemainingFreebies(draft);
                                                                         var finalized = VampireFinishingResolver.IsStep5Finalized(draft);
-                                                                        if (finalized || remaining == 0)
+                                                                        var allowSpecMenu = (finalized || remaining == 0) && step != VampireFreebieCascadeStep.Target;
+                                                                        if (allowSpecMenu)
                                                                         {
                                                                             var specMenu = BuildSpecializationSelect(draft);
                                                                             if (specMenu != null) cb.WithSelectMenu(specMenu, row: 1);
@@ -1228,8 +1234,9 @@ public static class VampireWizardComponents
                                                                         foreach (var t in targets)
                                                                         {
                                                                             var cost = VampireFinishingResolver.CostOf(t.Target);
-                                                                            var label = $"{t.Label} (-{cost})";
-                                                                                                                                                    // Человечность/Воля — кнопка-начисление сразу. Подгруппа не нужна:
+                                                                            // Неразрывный пробел в начале лейбла — визуальный отступ от рамки SelectMenu.
+                                                                            var label = $"\u00A0{t.Label} (-{cost})";
+                                                                            // Человечность/Воля — кнопка-начисление сразу. Подгруппа не нужна:
                                                                                                                                                     // это атомарные поля.
                                                                                                                                                     var desc = (t.Target == VampireFinishingResolver.FreebieTarget.Humanity
                                                                                                                                                                 || t.Target == VampireFinishingResolver.FreebieTarget.Willpower)
@@ -1891,35 +1898,39 @@ public static class VampireWizardComponents
             var cb = new ComponentBuilder();
 
             // Ряд 1: SelectMenu выбора раздела.
+            // Эмодзи убраны — в Discord SelectMenu они разной ширины (✅ vs ⚠), и текст
+            // «Достоинства» / «Недостатки» визуально сдвигается от края по-разному.
+            // Одинаковые префиксы дают ровный отступ.
             var sectionMenu = new SelectMenuBuilder()
                 .WithCustomId(BuildCustomId(VampireWizardAction.FinishingOpenMeritsCatalog, draft.CharacterId))
                 .WithPlaceholder(frozen
                     ? "🔒 Свободные очки были заморожены"
                     : "📋 Выберите раздел")
-                .AddOption("✅ Достоинства (Merits)", "merits")
-                .AddOption("⚠ Недостатки (Flaws)",   "flaws")
+                .AddOption("[+] Достоинства (Merits)", "merits")
+                .AddOption("[-] Недостатки (Flaws)",   "flaws")
                 .WithDisabled(frozen);
             cb.WithSelectMenu(sectionMenu, row: 0);
 
             // Ряд 2: SelectMenu с пунктами выбранного раздела.
-            // По умолчанию — Достоинства (открывается первым для удобства).
-            // При выбранном для удаления пункте — раздел определяется по префиксу.
+            // По умолчанию (до явного выбора раздела) — disabled, чтобы игрок
+            // сначала определился с «Достоинствами» или «Недостатками».
             bool meritSection = selectedKind switch
             {
                 VampireMfKind.Merit => true,
                 VampireMfKind.Flaw => false,
-                _ => selectedMfKey == null
-                     || selectedMfKey == "merits"
-                     || selectedMfKey.StartsWith("merit:")
+                _ => false
             };
-        var itemsMenu = new SelectMenuBuilder()
-            .WithCustomId(BuildCustomIdWithArg(
-                meritSection ? VampireWizardAction.FinishingAddMerit : VampireWizardAction.FinishingAddFlaw,
-                draft.CharacterId, ""))
-            .WithPlaceholder(frozen
-                ? "🔒 Выбор заблокирован"
-                : (meritSection ? "Выберите достоинство:" : "Выберите недостаток:"))
-            .WithDisabled(frozen);
+            bool itemsMenuEnabled = !frozen && selectedKind.HasValue;
+            var itemsMenu = new SelectMenuBuilder()
+                .WithCustomId(BuildCustomIdWithArg(
+                    meritSection ? VampireWizardAction.FinishingAddMerit : VampireWizardAction.FinishingAddFlaw,
+                    draft.CharacterId, ""))
+                .WithPlaceholder(frozen
+                    ? "🔒 Выбор заблокирован"
+                    : !selectedKind.HasValue
+                        ? "Сначала выберите раздел выше"
+                        : (meritSection ? "Выберите достоинство:" : "Выберите недостаток:"))
+                .WithDisabled(!itemsMenuEnabled);
         if (meritSection)
         {
             foreach (var m in VampireMeritsFlawsCatalog.Merits)

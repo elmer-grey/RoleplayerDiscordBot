@@ -546,7 +546,11 @@ public static class VampireWizardDmHandler
                     {
                         m.Content = text;
                         m.Components = components;
-                        if (embed != null) m.Embed = embed;
+                        // Embed всегда сбрасываем, даже если новый null — иначе при
+                        // возврате с Шага 5.1/5.2 (где embed есть) на Шаг 4.3
+                        // (где embed нет) старый embed Шага 5 «прилипает» к
+                        // сообщению и игрок видит оба стака друг под другом.
+                        m.Embed = embed;
                     });
                     return;
                 }

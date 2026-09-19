@@ -1,4 +1,10 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RPBot.VtM;
 
@@ -6,13 +12,161 @@ namespace RPBot.VtM;
 /// Раздел справки VtM: Дисциплины (канонический набор V20).
 /// </summary>
 /// <remarks>
-/// <para>Канонический набор из <c>rules-source/v20_p92-100.txt</c> и
-/// <c>v20_p235-270.txt</c>: 18 дисциплин (17 основных +
+/// <para>Канонический набор — 18 дисциплин (17 основных +
 /// «Тауматургическая Защита», считающаяся отдельной дисциплиной).</para>
+/// <para>Источник истины — JSON в embedded-ресурсе
+/// <c>RPBot.Resources.help_disciplines.v20.json</c>; в рантайме читается из
+/// <see cref="BotConfig.GetDataDirectory"/>/<c>vampire/help_disciplines.json</c>
+/// (см. <see cref="EnsureSeeded"/>).</para>
 /// <para>Имена совпадают с <see cref="VampireParameterCatalog.AllDisciplines"/>.</para>
 /// </remarks>
 public static class VampireHelpDisciplinesCatalog
 {
+    private const string ResourceName = "RPBot.Resources.help_disciplines.v20.json";
+    private const string TargetRelativePath = "vampire/help_disciplines.json";
+
+    /// <summary>Одна дисциплина из каталога.</summary>
+    public sealed class DisciplineEntry
+    {
+        [JsonPropertyName("key")] public string Key { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("description")] public string Description { get; set; } = "";
+        [JsonPropertyName("levels")] public Dictionary<string, string> Levels { get; set; } = new();
+    }
+
+    /// <summary>Корневой документ.</summary>
+    public sealed class Document
+    {
+        [JsonPropertyName("schema_version")] public int SchemaVersion { get; set; }
+        [JsonPropertyName("source")] public string Source { get; set; } = "";
+        [JsonPropertyName("topic")] public string Topic { get; set; } = "";
+        [JsonPropertyName("lead")] public string Lead { get; set; } = "";
+        [JsonPropertyName("disciplines")] public List<DisciplineEntry> Disciplines { get; set; } = new();
+    }
+
+    private static readonly object _gate = new();
+    private static Document? _cache;
+    private static string _loadedFrom = "";
+
+    /// <summary>Абсолютный путь к файлу на диске.</summary>
+    public static string FilePath =>
+        Path.Combine(BotConfig.GetDataDirectory(), TargetRelativePath);
+
+    /// <summary>Откуда загружены данные (для диагностики).</summary>
+    public static string LoadedFrom => _loadedFrom;
+
+    /// <summary>
+    /// Гарантирует, что JSON существует на диске; если нет — копирует
+    /// из embedded-ресурса. Не перезаписывает существующий файл — для
+    /// апгрейда по версии используйте <see cref="UpgradeIfStale"/>.
+    /// </summary>
+    public static bool EnsureSeeded()
+    {
+        var dir = Path.GetDirectoryName(FilePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        if (File.Exists(FilePath)) return true;
+
+        try
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            using var stream = asm.GetManifestResourceStream(ResourceName);
+            if (stream == null)
+            {
+                BotLogger.Warn(LogCategory.System,
+                    $"HelpDisciplinesCatalog: embedded resource '{ResourceName}' не найден.");
+                return false;
+            }
+            using var fs = File.Create(FilePath);
+            stream.CopyTo(fs);
+            BotLogger.Info(LogCategory.System,
+                $"HelpDisciplinesCatalog: посеяно {FilePath} из embedded.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System, $"Не удалось посеять {FilePath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Сравнить версию на диске с embedded и при необходимости пересеять.
+    /// Используется из <c>VampireStartService</c> Шаг 2 (апгрейд словарей).
+    /// </summary>
+    public static CatalogUpdater.UpgradeResult UpgradeIfStale()
+        => CatalogUpdater.UpgradeIfStaleAsync(FilePath, ResourceName);
+
+    private static Document LoadDocument()
+    {
+        lock (_gate)
+        {
+            if (_cache != null) return _cache;
+
+            EnsureSeeded();
+            try
+            {
+                if (!File.Exists(FilePath))
+                {
+                    _loadedFrom = "(none)";
+                    _cache = new Document();
+                    return _cache;
+                }
+                var json = File.ReadAllText(FilePath);
+                var doc = JsonSerializer.Deserialize<Document>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                _loadedFrom = FilePath;
+                _cache = doc ?? new Document();
+                return _cache;
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.System, $"Не удалось прочитать {FilePath}: {ex.Message}");
+                _loadedFrom = "(error)";
+                _cache = new Document();
+                return _cache;
+            }
+        }
+    }
+
+    private static VampireHelpItem BuildItem(DisciplineEntry e)
+    {
+        IReadOnlyDictionary<int, string>? levels = null;
+        if (e.Levels != null && e.Levels.Count > 0)
+        {
+            levels = e.Levels
+                .Select(kv =>
+                {
+                    if (!int.TryParse(kv.Key, out var lvl)) return (Lvl: -1, Desc: "");
+                    return (Lvl: lvl, Desc: kv.Value);
+                })
+                .Where(x => x.Lvl > 0 && !string.IsNullOrEmpty(x.Desc))
+                .ToDictionary(x => x.Lvl, x => x.Desc);
+        }
+        return new VampireHelpItem(e.Key, e.Name, e.Description, levels);
+    }
+
+    /// <summary>
+    /// Собрать секцию для отображения в справке. Используется
+    /// <see cref="VampireHelpBundleBuilder"/> и общим embed-каталогом.
+    /// </summary>
+    public static VampireHelpSection BuildSection()
+    {
+        var doc = LoadDocument();
+        var items = (doc.Disciplines ?? new List<DisciplineEntry>())
+            .Select(BuildItem)
+            .ToList();
+
+        return new VampireHelpSection(
+            key: "disciplines",
+            title: "Дисциплины",
+            topic: string.IsNullOrEmpty(doc.Topic)
+                ? "Шпаргалка по 18 каноническим дисциплинам V20"
+                : doc.Topic,
+            lead: doc.Lead,
+            items: items);
+    }
+
     /// <summary>
     /// Найти запись дисциплины по ключу (slug имени из <see cref="VampireHelpItem.Key"/>).
     /// Регистронезависимо. null если не нашли.
@@ -37,186 +191,4 @@ public static class VampireHelpDisciplinesCatalog
         return BuildSection().Items
             .FirstOrDefault(i => string.Equals(i.Name, trimmed, System.StringComparison.OrdinalIgnoreCase));
     }
-
-    public static VampireHelpSection BuildSection() => new VampireHelpSection(
-        key: "disciplines",
-        title: "Дисциплины",
-        topic: "Шпаргалка по 18 каноническим дисциплинам V20",
-        lead:
-            "**Дисциплина** — сверхъестественная способность вампира.\n" +
-            "Уровни 1–5. Каузальные (клановые) дисциплины обычно 2–3 шт. на клан.\n" +
-            "В визарде можно выбрать 2 каузальные (по одной бесплатно) или 3 для Каитифа (но без кланового изъяна).",
-        items: new[]
-        {
-            new VampireHelpItem("animalism", "Анимализм",
-                "Сверхъестественное сродство с животными и их подчинение.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Шёпот зверей — успокоить/привлечь животное.",
-                    [2] = "Призыв зверя — позвать и привязать конкретное животное.",
-                    [3] = "Глаза зверя — видеть и слышать его глазами.",
-                    [4] = "Призыв стаи — собрать стаю хищников по команде.",
-                    [5] = "Слияние со зверем — временно «стать» зверем.",
-                }),
-            new VampireHelpItem("presence", "Величие",
-                "Способность управлять настроением и поведением толпы.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Обаяние — заставить жертву считать вас великим.",
-                    [2] = "Голос командора — безусловное подчинение слову.",
-                    [3] = "Грёзы о плоти — вызвать страсть и желание.",
-                    [4] = "Маска тысячи лиц — пробудить любовь/повиновение у всех в комнате.",
-                    [5] = "Объятия агонии — вызвать парализующий страх.",
-                }),
-            new VampireHelpItem("dominate", "Доминирование",
-                "Способность управлять окружающими силой мысли.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Внушение — простой приказ голосом/взглядом.",
-                    [2] = "Повиновение — скрытый приказ, исполняемый позже.",
-                    [3] = "Приказ на время — длительное подчинение.",
-                    [4] = "Перезапись памяти — стереть или изменить воспоминание.",
-                    [5] = "Порабощение — полный контроль разума жертвы.",
-                }),
-            new VampireHelpItem("obtenebration", "Затмение",
-                "Способность управлять тенями и самой первородной тьмой.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Теневой плащ — спрятаться в тенях.",
-                    [2] = "Руки из тьмы — хватать на расстоянии.",
-                    [3] = "Чёрная пасть — поглотить жертву во тьму.",
-                    [4] = "Благоухающая могила — убить, иссушив жизненную силу.",
-                    [5] = "Тёмное измерение — войти в тень, перенестись.",
-                }),
-            new VampireHelpItem("protean", "Метаморфозы",
-                "Искусство превращения — от когтей до слияния с землёй.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Когти — вырастить когти.",
-                    [2] = "Превращение — стать волком/летучей мышью.",
-                    [3] = "Слияние с землёй — уйти в землю и спать.",
-                    [4] = "Стая — обратить других в формы.",
-                    [5] = "Единство со зверем — все члены стаи делят раны.",
-                }),
-            new VampireHelpItem("potence", "Мощь",
-                "Сверхъестественная физическая сила.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Сверхчеловеческая сила — бить тяжелее.",
-                    [2] = "Бросок через комнату — метать предметы/людей.",
-                    [3] = "Сломать сталь — крушить твёрдые материалы.",
-                    [4] = "Взрыв мощи — рывок + урон при приземлении.",
-                    [5] = "Неудержимый натиск.",
-                }),
-            new VampireHelpItem("necromancy", "Некромантия",
-                "Способность оживлять, призывать и контролировать мертвецов.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Пробуждение мертвеца — управлять трупом 1 ночь.",
-                    [2] = "Изымание костей — собрать скелет из частей.",
-                    [3] = "Повелитель мёртвых — несколько трупов одновременно.",
-                    [4] = "Голос духов — слышать и говорить с мёртвыми.",
-                    [5] = "Мёртвая армия — массовый контроль мёртвых.",
-                }),
-            new VampireHelpItem("dementation", "Помешательство",
-                "Способность насылать безумие на окружающих.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Паника — жертва в ужасе бежит.",
-                    [2] = "Ложь в голове — навязать ложное восприятие.",
-                    [3] = "Марионетка хаоса — жертва бьёт своих.",
-                    [4] = "Разрыв разума — тяжёлое психическое расстройство.",
-                    [5] = "Изначальная какофония — массовое безумие.",
-                }),
-            new VampireHelpItem("vicissitude", "Преображение",
-                "Искусство изменения плоти (своей и чужой).",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Изменить свою внешность — мимикрия.",
-                    [2] = "Изменить свой скелет — когти, хитин, форма тела.",
-                    [3] = "Изменить тело другого — хирургически.",
-                    [4] = "Боевой облик — когти, костяные наросты, кислота.",
-                    [5] = "Глицериновое безумие — массовое изменение.",
-                }),
-            new VampireHelpItem("serpentis", "Серпентис",
-                "Дисциплина, наделяющая вампира чертами и способностями рептилий.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Очи змеи — гипнотический взгляд.",
-                    [2] = "Змеиный язык — хлыст-язык для атаки/обездвиживания.",
-                    [3] = "Кожа змеи — чешуя + скрытность.",
-                    [4] = "Растворение — стечь в тень/воду.",
-                    [5] = "Дух змеи — ипостась Нага (сила + обаяние).",
-                }),
-            new VampireHelpItem("obfuscate", "Сокрытие",
-                "Способность оставаться незамеченным даже в толпе.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Стать забытым — вас не замечают.",
-                    [2] = "Невидимость — стать невидимым для всех.",
-                    [3] = "Скрытый охотник — невидимость остаётся в движении.",
-                    [4] = "Призрачная стая — скрыть группу.",
-                    [5] = "Ложная реальность — заменить окружение иллюзией.",
-                }),
-            new VampireHelpItem("fortitude", "Стойкость",
-                "Сверхъестественная выносливость; сопротивление солнечному свету.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Дополнительные хиты.",
-                    [2] = "Броня — снижение урона.",
-                    [3] = "Сопротивление огню/солнцу.",
-                    [4] = "Сопротивление священному и бессонному.",
-                    [5] = "Почти непробиваемая стойкость.",
-                }),
-            new VampireHelpItem("celerity", "Стремительность",
-                "Сверхъестественная скорость и реакция.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Ускоренные рефлексы — +1 действие в раунде.",
-                    [2] = "Защита стрелков — сложность попадания +1.",
-                    [3] = "Сверхчеловеческая скорость — дополнительные действия.",
-                    [4] = "Отражение пуль.",
-                    [5] = "Движение во времени противника.",
-                }),
-            new VampireHelpItem("thaumaturgy", "Тауматургия",
-                "Знание и искусство применения кровавых чар.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Ритуалы 1-го круга.",
-                    [2] = "Ритуалы 2-го круга.",
-                    [3] = "Ритуалы 3-го круга.",
-                    [4] = "Ритуалы 4-го круга.",
-                    [5] = "Владыка пути — свободное комбинирование.",
-                }),
-            new VampireHelpItem("quietus", "Упокоение",
-                "Искусство убивать без шума, следов и свидетелей.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Безмолвный яд — незаметный яд в крови.",
-                    [2] = "Оттачивание формы — урон по жизненной силе.",
-                    [3] = "Прикосновение спящего — убить спящего без следов.",
-                    [4] = "Скрытый посох — отравленное оружие дальнего боя.",
-                    [5] = "Вдовий клинок — мгновенное убийство.",
-                }),
-            new VampireHelpItem("chimerstry", "Фантасмагория",
-                "Способность создавать иллюзии и вызывать галлюцинации.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Мираж — зрительная/звуковая иллюзия.",
-                    [2] = "Призрачный покров — стать частью декораций.",
-                    [3] = "Призрачная сила — фантомный урон.",
-                    [4] = "Аура абсолютной тишины — скрыть всё в радиусе.",
-                    [5] = "Создание реальности — иллюзия становится реальной.",
-                }),
-            new VampireHelpItem("auspex", "Ясновидение",
-                "Экстрасенсорное восприятие и телепатия.",
-                levels: new Dictionary<int, string>
-                {
-                    [1] = "Обострённые чувства — заметить скрытое.",
-                    [2] = "Духовное прикосновение — почувствовать сверхъестественное.",
-                    [3] = "Аура восприятия — увидеть эмоциональные пятна.",
-                    [4] = "Чтение мыслей — читать поверхностные мысли.",
-                    [5] = "Прикосновение души — глубокое проникновение в психику.",
-                }),
-        });
 }

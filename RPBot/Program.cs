@@ -3543,11 +3543,16 @@ await Task.CompletedTask;
         }
 
         /// <summary>
-        /// Периодически (раз в 30 с) сохраняет на диск все активные сессии
+        /// Периодически (раз в 3 с) сохраняет на диск все активные сессии
         /// визарда VtM, чтобы рестарт бота или дисконнект Discord не теряли
         /// прогресс игроков. Идемпотентно — если изменений нет, запись
         /// пропускается внутри <see cref="VampireWizardRegistry.FlushAsync"/>.
         /// </summary>
+        /// <remarks>
+        /// Интервал 3 с выбран так, чтобы между двумя нажатиями кнопок (типичный
+        /// темп игрока) данные уже гарантированно попали в sessions.json. Файл
+        /// маленький (десятки сессий максимум), запись атомарная, диск не страдает.
+        /// </remarks>
         private async Task VampireWizardFlushLoopAsync(CancellationToken ct)
         {
             try
@@ -3556,7 +3561,7 @@ await Task.CompletedTask;
                 {
                     try
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
                         await VampireWizardRegistry.Instance.FlushAsync(ct).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)

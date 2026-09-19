@@ -1,4 +1,10 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RPBot.VtM;
 
@@ -6,30 +12,137 @@ namespace RPBot.VtM;
 /// Раздел справки VtM: Добродетели (Conscience / Self-Control / Courage).
 /// </summary>
 /// <remarks>
-/// <para>Жёстко зашит в код — содержимое стабильное и версионируется вместе с ботом.
-/// Если потребуется редактировать без перекомпиляции — перевести на JSON по образцу
-/// <see cref="VampireHelpArchetypeCatalog"/>.</para>
+/// <para>Источник истины — JSON в embedded-ресурсе
+/// <c>RPBot.Resources.help_virtues.v20.json</c>; в рантайме читается из
+/// <see cref="BotConfig.GetDataDirectory"/>/<c>vampire/help_virtues.json</c>.</para>
 /// </remarks>
 public static class VampireHelpVirtuesCatalog
 {
-    public static VampireHelpSection BuildSection() => new VampireHelpSection(
-        key: "virtues",
-        title: "Добродетели",
-        topic: "Conscience / Self-Control / Courage (шпаргалка)",
-        lead:
-            "**Conscience** — добродетель Совести. Определяет, насколько персонаж придерживается моральных ограничений своей Натуры.\n" +
-            "**Self-Control** — добродетель Самообладания. Определяет, насколько персонаж управляет своими импульсами и волей.\n" +
-            "**Courage** — добродетель Храбрости. Определяет, насколько персонаж противостоит страху и искушениям.\n\n" +
-            "Каждая добродетель измеряется от 1 до 5 и влияет на максимальный уровень Воли и общий «порог» сопротивления.",
-        items: new[]
+    private const string ResourceName = "RPBot.Resources.help_virtues.v20.json";
+    private const string TargetRelativePath = "vampire/help_virtues.json";
+
+    /// <summary>Одна добродетель из каталога.</summary>
+    public sealed class VirtueEntry
+    {
+        [JsonPropertyName("key")] public string Key { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("description")] public string Description { get; set; } = "";
+    }
+
+    /// <summary>Корневой документ.</summary>
+    public sealed class Document
+    {
+        [JsonPropertyName("schema_version")] public int SchemaVersion { get; set; }
+        [JsonPropertyName("source")] public string Source { get; set; } = "";
+        [JsonPropertyName("topic")] public string Topic { get; set; } = "";
+        [JsonPropertyName("lead")] public string Lead { get; set; } = "";
+        [JsonPropertyName("virtues")] public List<VirtueEntry> Virtues { get; set; } = new();
+    }
+
+    private static readonly object _gate = new();
+    private static Document? _cache;
+    private static string _loadedFrom = "";
+
+    /// <summary>Абсолютный путь к файлу на диске.</summary>
+    public static string FilePath =>
+        Path.Combine(BotConfig.GetDataDirectory(), TargetRelativePath);
+
+    /// <summary>Откуда загружены данные (для диагностики).</summary>
+    public static string LoadedFrom => _loadedFrom;
+
+    /// <summary>
+    /// Гарантирует, что JSON существует на диске; если нет — копирует
+    /// из embedded-ресурса. Не перезаписывает существующий файл — для
+    /// апгрейда по версии используйте <see cref="UpgradeIfStale"/>.
+    /// </summary>
+    public static bool EnsureSeeded()
+    {
+        var dir = Path.GetDirectoryName(FilePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        if (File.Exists(FilePath)) return true;
+
+        try
         {
-            new VampireHelpItem("conscience", "Conscience (Совесть)",
-                "Мера моральных ограничений персонажа. Используется для роллов «устоять перед искушением» в духе Натуры."),
-            new VampireHelpItem("self_control", "Self-Control (Самообладание)",
-                "Мера контроля импульсов (гнев, голод, желания). Используется для роллов «устоять перед зовом зверя»."),
-            new VampireHelpItem("courage", "Courage (Храбрость)",
-                "Мера готовности встретиться со страхом, болью и опасностью. Используется для роллов против ужаса."),
-        });
+            var asm = Assembly.GetExecutingAssembly();
+            using var stream = asm.GetManifestResourceStream(ResourceName);
+            if (stream == null)
+            {
+                BotLogger.Warn(LogCategory.System,
+                    $"HelpVirtuesCatalog: embedded resource '{ResourceName}' не найден.");
+                return false;
+            }
+            using var fs = File.Create(FilePath);
+            stream.CopyTo(fs);
+            BotLogger.Info(LogCategory.System,
+                $"HelpVirtuesCatalog: посеяно {FilePath} из embedded.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System, $"Не удалось посеять {FilePath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Сравнить версию на диске с embedded и при необходимости пересеять.
+    /// Используется из <c>VampireStartService</c> Шаг 2 (апгрейд словарей).
+    /// </summary>
+    public static CatalogUpdater.UpgradeResult UpgradeIfStale()
+        => CatalogUpdater.UpgradeIfStaleAsync(FilePath, ResourceName);
+
+    private static Document LoadDocument()
+    {
+        lock (_gate)
+        {
+            if (_cache != null) return _cache;
+
+            EnsureSeeded();
+            try
+            {
+                if (!File.Exists(FilePath))
+                {
+                    _loadedFrom = "(none)";
+                    _cache = new Document();
+                    return _cache;
+                }
+                var json = File.ReadAllText(FilePath);
+                var doc = JsonSerializer.Deserialize<Document>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                _loadedFrom = FilePath;
+                _cache = doc ?? new Document();
+                return _cache;
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.System, $"Не удалось прочитать {FilePath}: {ex.Message}");
+                _loadedFrom = "(error)";
+                _cache = new Document();
+                return _cache;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Собрать секцию для отображения в справке.
+    /// </summary>
+    public static VampireHelpSection BuildSection()
+    {
+        var doc = LoadDocument();
+        var items = (doc.Virtues ?? new List<VirtueEntry>())
+            .Select(e => new VampireHelpItem(e.Key, e.Name, e.Description))
+            .ToList();
+
+        return new VampireHelpSection(
+            key: "virtues",
+            title: "Добродетели",
+            topic: string.IsNullOrEmpty(doc.Topic)
+                ? "Conscience / Self-Control / Courage (шпаргалка)"
+                : doc.Topic,
+            lead: doc.Lead,
+            items: items);
+    }
 
     /// <summary>
     /// Описание конкретной добродетели для bundle (по level 1..5).

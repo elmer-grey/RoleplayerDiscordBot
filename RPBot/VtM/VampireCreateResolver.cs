@@ -198,6 +198,7 @@ public static class VampireCreateResolver
         AppendFieldStatus(sb, "Клан (clan)",     draft.Clan);
         AppendFieldStatus(sb, "Маска (demeanor)", draft.Demeanor);
         AppendFieldStatus(sb, "Натура (nature)",  draft.Nature);
+        AppendFieldStatus(sb, "Хроника (chronicle)", draft.Chronicle, optional: true);
         AppendFieldStatus(sb, "Сир (sire)",      draft.Sire, optional: true);
         sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой выше; 3–15)_");
         AppendFieldStatus(sb, "Описание (bio)",   draft.Bio, optional: true);

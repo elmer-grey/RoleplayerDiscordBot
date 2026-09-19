@@ -202,6 +202,26 @@ public sealed class VampireWizardSession
     public object Gate { get; } = new object();
 
     /// <summary>
+    /// Грязный флаг: <c>true</c>, если сессию нужно записать на диск.
+    /// Выставляется через <see cref="MarkDirty"/> после любой мутации
+    /// <c>Draft</c> или полей сессии. Сбрасывается в <c>FlushAsync</c>
+    /// реестра после успешной записи. Фоновый flush-loop
+    /// (<c>VampireWizardFlushLoopAsync</c>) периодически пишет все
+    /// грязные сессии; явный вызов <c>FlushIfDirtyAsync</c> после
+    /// каждого перехода между шагами гарантирует, что файл
+    /// <c>sessions.json</c> всегда отражает актуальное состояние —
+    /// даже если игрок не успел нажать следующую кнопку.
+    /// </summary>
+    public void MarkDirty() => VampireWizardRegistry.Instance.MarkDirty(GuildId, PlayerId);
+
+    /// <summary>Сохранить сессию на диск, если она грязная. Идемпотентно.</summary>
+    public async Task FlushIfDirtyAsync(CancellationToken ct = default)
+    {
+        if (!VampireWizardRegistry.Instance.IsDirty(GuildId, PlayerId)) return;
+        await VampireWizardRegistry.Instance.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Шаг 4.1: если задано — бот ждёт новое имя для дисциплины Каитифа.
     /// Хранит старое имя.
     /// </summary>
@@ -300,9 +320,37 @@ public sealed class VampireWizardRegistry
     public static VampireWizardRegistry Instance => _instance;
 
     private readonly Dictionary<(ulong, ulong), VampireWizardSession> _byKey = new();
+    private readonly HashSet<(ulong, ulong)> _dirty = new();
     private readonly object _gate = new();
 
     internal VampireWizardRegistry() { }
+
+    /// <summary>Пометить сессию как грязную — она будет записана при следующем Flush.</summary>
+    public void MarkDirty(ulong guildId, ulong playerId)
+    {
+        lock (_gate)
+        {
+            _dirty.Add((guildId, playerId));
+        }
+    }
+
+    /// <summary>Есть ли грязные сессии (любые).</summary>
+    public bool HasAnyDirty()
+    {
+        lock (_gate)
+        {
+            return _dirty.Count > 0;
+        }
+    }
+
+    /// <summary>Проверить, грязная ли конкретная сессия.</summary>
+    public bool IsDirty(ulong guildId, ulong playerId)
+    {
+        lock (_gate)
+        {
+            return _dirty.Contains((guildId, playerId));
+        }
+    }
 
     /// <summary>Получить сессию или null, если её нет.</summary>
     public VampireWizardSession? Get(ulong guildId, ulong playerId)
@@ -402,8 +450,10 @@ public sealed class VampireWizardRegistry
     }
 
     /// <summary>
-    /// Сохранить все сессии на диск (атомарно). Запись идёт всегда —
-    /// файл маленький (десятки сессий максимум), а атомарная запись через
+    /// Сохранить все грязные сессии на диск (атомарно). Если ни одна
+    /// сессия не помечена как грязная — пропускает запись целиком
+    /// (чтобы не перезаписывать файл при отсутствии изменений).
+    /// Файл маленький (десятки сессий максимум), атомарная запись через
     /// <see cref="SafeJsonIO.WriteAtomicAsync"/> не повредит прежний файл
     /// даже при крэше процесса во время записи.
     /// </summary>
@@ -412,7 +462,11 @@ public sealed class VampireWizardRegistry
         List<VampireWizardSession> snapshot;
         lock (_gate)
         {
+            if (_dirty.Count == 0) return; // идемпотентность: нечего писать
+            // Берём только грязные сессии (но пишем все активные — проще
+            // и в файле всегда полный актуальный снимок).
             snapshot = _byKey.Values.ToList();
+            _dirty.Clear();
         }
         var persistence = new VampireWizardPersistence();
         await persistence.SaveAllAsync(snapshot, ct).ConfigureAwait(false);
