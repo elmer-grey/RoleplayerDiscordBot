@@ -291,7 +291,11 @@ public class VampireFinishingCascadeTests
     [Fact]
     public void Step_Target_HasNoBackButton()
     {
-        // На Step 1 кнопка «⬅ Назад к подгруппам/категориям» не нужна.
+        // На Step 1 (Target) нет «Назад» внутри каскада 5.2 (нет 5.2.0).
+        // «Назад» каскада («finishing_back_from_subgroup» / «finishing_back_from_field»)
+        // появляются только на Step 2 и Step 3. Кнопка «⬅ Назад (5.1)» —
+        // это возврат на Шаг 5.1 (Merits/Flaws), она присутствует на всех
+        // трёх Step'ах каскада — это часть линейной навигации 4.3 ⇄ 5.1 ⇄ 5.2.
         var d = NewDraft();
         SeedVirtues(d);
 
@@ -299,7 +303,8 @@ public class VampireFinishingCascadeTests
             d, VampireFreebieCascadeStep.Target);
 
         var buttons = Buttons(comp);
-        Assert.DoesNotContain(buttons, b => b.CustomId.Contains("finishing_back"));
+        Assert.DoesNotContain(buttons, b => b.CustomId.Contains("finishing_back_from_subgroup"));
+        Assert.DoesNotContain(buttons, b => b.CustomId.Contains("finishing_back_from_field"));
     }
 
     [Fact]
@@ -336,6 +341,13 @@ public class VampireFinishingCascadeTests
     [Fact]
     public void AllSteps_HaveCommonNavigationButtons()
     {
+        // Линейная навигация: 4.3 ⇄ 5.1 ⇄ 5.2 (Target/Subgroup/Field).
+        // На всех трёх подшагах Шага 5.2 должна быть общая «шапка»:
+        // - «⬅ Назад (5.1)» — возврат на Шаг 5.1 (Merits/Flaws)
+        // - «Сбросить всё» — сброс каскада
+        // Кнопка «back_to_advantages» (Шаг 4.3) появляется ТОЛЬКО на Шаге 5.1,
+        // а не внутри каскада 5.2 — иначе игрок теряет состояние каскада без
+        // возможности вернуться.
         var d = NewDraft();
         SeedVirtues(d);
 
@@ -349,8 +361,9 @@ public class VampireFinishingCascadeTests
                 d, step, VampireFinishingResolver.FreebieTarget.Attribute, "Physical");
 
             var buttons = Buttons(comp);
-            Assert.Contains(buttons, b => b.CustomId.Contains("back_to_advantages"));
+            Assert.Contains(buttons, b => b.CustomId.Contains("finishing_back_to_mf"));
             Assert.Contains(buttons, b => b.CustomId.Contains("finishing_reset"));
+            Assert.DoesNotContain(buttons, b => b.CustomId.Contains("back_to_advantages"));
         }
     }
 
