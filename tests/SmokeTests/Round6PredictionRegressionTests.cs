@@ -257,7 +257,7 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
             BetsCloseAtUtc = DateTimeOffset.UtcNow.AddMinutes(3),
             Bets = new Dictionary<ulong, PredictionBet>(),
         };
-        var cancelTask = (Task)cancelMethod.Invoke(svc, new object[] { pred.GuildId, (ulong)77, true, null })!;
+        var cancelTask = (Task)cancelMethod.Invoke(svc, new object?[] { pred.GuildId, (ulong)77, true, null })!;
         try { cancelTask.GetAwaiter().GetResult(); } catch { /* expected: channel=0 */ }
 
         Assert.Contains(pred.GuildId, resolvedGuilds);

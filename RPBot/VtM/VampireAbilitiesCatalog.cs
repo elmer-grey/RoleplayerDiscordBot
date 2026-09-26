@@ -197,8 +197,9 @@ public static class VampireAbilitiesCatalog
         _ => new List<string>(),
     };
 
-    public static VampireAbilityGroup? FindGroup(string abilityName)
+    public static VampireAbilityGroup? FindGroup(string? abilityName)
     {
+        if (string.IsNullOrEmpty(abilityName)) return null;
         if (Talents.Contains(abilityName)) return VampireAbilityGroup.Talents;
         if (Skills.Contains(abilityName)) return VampireAbilityGroup.Skills;
         if (Knowledges.Contains(abilityName)) return VampireAbilityGroup.Knowledges;

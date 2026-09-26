@@ -1,6 +1,10 @@
 using RPBot.VtM;
 using Xunit;
 
+// В тестах Json-roundtrip у BloodPool/Humanity/Willpower сознательно
+// дёргаются [Obsolete] поля: они проверяют сериализацию обратной совместимости.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 public class VampireCharacterTests

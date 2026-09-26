@@ -92,7 +92,9 @@ internal static class GameSessionTestAccess
         var field = gm.GetField(
             "_sessions",
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic);
-        var sessions = (System.Collections.Concurrent.ConcurrentDictionary<ulong, System.Collections.Concurrent.ConcurrentDictionary<ulong, GameSession>>)field.GetValue(null)!;
+        if (field == null) return;
+        var boxed = field.GetValue(null);
+        if (boxed is not System.Collections.Concurrent.ConcurrentDictionary<ulong, System.Collections.Concurrent.ConcurrentDictionary<ulong, GameSession>> sessions) return;
         sessions.TryRemove(guildId, out _);
     }
 }

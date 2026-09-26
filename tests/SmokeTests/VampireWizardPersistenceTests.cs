@@ -5,6 +5,9 @@ using RPBot;
 using RPBot.VtM;
 using Xunit;
 
+// [Obsolete] Willpower используется в тестах wizard-persistence напрямую.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 [Collection("BotConfig")]

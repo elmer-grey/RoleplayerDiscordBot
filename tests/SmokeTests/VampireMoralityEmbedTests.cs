@@ -1,6 +1,10 @@
 using RPBot.VtM;
 using Xunit;
 
+// Тесты MoralityEmbed: [Obsolete] Humanity используется напрямую для проверки
+// форматирования в листе.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 public class VampireMoralityEmbedTests

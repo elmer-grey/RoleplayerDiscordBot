@@ -49,7 +49,7 @@ namespace RPBot.VtM
         /// на будущее, но в этой проверке не используется.
         /// </remarks>
         public static CanRestoreResult CanRestore(
-            VampireCharacter character,
+            VampireCharacter? character,
             int maxWillpower,
             int currentWillpower)
         {

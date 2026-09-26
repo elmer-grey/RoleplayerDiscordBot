@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using RPBot.VtM;
 using Xunit;
 
+// В NewMaxed используются [Obsolete] поля напрямую — для теста максимального embed.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 /// <summary>

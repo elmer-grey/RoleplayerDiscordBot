@@ -4,6 +4,9 @@ using Discord;
 using RPBot.VtM;
 using Xunit;
 
+// [Obsolete] Willpower/WillpowerPoints используются в тестах напрямую.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 public class VampireWillpowerEmbedTests

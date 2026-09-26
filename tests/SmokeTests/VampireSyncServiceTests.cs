@@ -4,6 +4,9 @@ using System.Threading.Tasks;
 using RPBot.VtM;
 using Xunit;
 
+// NewCharacter использует [Obsolete] поля — для тестов сценариев Sync.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 [Collection("BotConfig")]

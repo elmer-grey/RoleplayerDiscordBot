@@ -112,8 +112,8 @@ public static class VampireAttributeCatalog
         _ => System.Array.Empty<string>(),
     };
 
-    /// <summary>Определить группу по имени характеристики (рус.). null если не нашли.</summary>
-    public static VampireAttributeGroup? FindGroup(string attributeName)
+    /// <summary>Определить группу по имени характеристики (рус.). null если не нашли или имя пустое.</summary>
+    public static VampireAttributeGroup? FindGroup(string? attributeName)
     {
         if (string.IsNullOrEmpty(attributeName)) return null;
         if (Physical.Contains(attributeName)) return VampireAttributeGroup.Physical;

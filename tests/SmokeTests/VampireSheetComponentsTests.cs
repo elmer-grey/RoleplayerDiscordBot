@@ -4,6 +4,9 @@ using Discord;
 using RPBot.VtM;
 using Xunit;
 
+// Тесты инициализации персонажа используют [Obsolete] Willpower напрямую.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 public class VampireSheetComponentsTests

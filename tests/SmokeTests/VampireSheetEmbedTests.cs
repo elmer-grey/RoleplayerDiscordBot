@@ -3,6 +3,9 @@ using System.Linq;
 using RPBot.VtM;
 using Xunit;
 
+// Smoke-тесты листа используют [Obsolete] поля напрямую для простоты инициализации.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 /// <summary>

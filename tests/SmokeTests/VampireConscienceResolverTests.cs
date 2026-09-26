@@ -1,6 +1,10 @@
 using RPBot.VtM;
 using Xunit;
 
+// Тесты сценариев для ConscienceDicePool используют [Obsolete] поле Humanity
+// напрямую — это удобнее, чем вызывать ComputeHumanity на сыром draft.
+#pragma warning disable CS0618
+
 namespace SmokeTests;
 
 public class VampireConscienceResolverTests
