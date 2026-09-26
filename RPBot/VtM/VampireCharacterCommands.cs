@@ -353,12 +353,26 @@ internal sealed class VampireCharacterCommands
             // требует уже открытого DM-канала).
         }
 
-        IDMChannel dm;
+        IDMChannel? dm;
         try
         {
+            // CreateDMChannelAsync помечен как возвращающий IDMChannel? в Discord.NET —
+            // на практике всегда возвращает значение, но для CS8602 явно аннотируем
+            // локальную переменную как nullable и проверяем ниже.
             dm = await user.CreateDMChannelAsync();
-            existing.DmChannelId = dm.Id;
-            existing.DmChannelCache = dm;
+            if (dm == null)
+            {
+                await RespondOrFollowupAsync(command, deferSucceeded,
+                    "Не удалось открыть личные сообщения: Discord вернул пустой канал. " +
+                    "Разблокируйте ЛС в настройках Discord и повторите.",
+                    ephemeral: true);
+                return;
+            }
+            // После if-return компилятор всё ещё не считает dm non-null
+            // (flow analysis не сшивает через ранний return в try-блоке).
+            IDMChannel dmLocal = dm;
+            existing!.DmChannelId = dmLocal.Id;
+            existing!.DmChannelCache = dmLocal;
         }
         catch (Exception ex)
         {
@@ -368,6 +382,9 @@ internal sealed class VampireCharacterCommands
                 ephemeral: true);
             return;
         }
+        // Flow-анализ компилятора не сшивает состояние через return внутри try —
+        // повторно утверждаем non-null после успешного прохождения блока.
+        IDMChannel dmChannel = dm!;
 
         // Если у сессии сохранился прошлый DmMessageId — пробуем удалить его,
         // чтобы DM не пух от устаревших экранов визарда после повторного /vampire_create.
@@ -377,7 +394,7 @@ internal sealed class VampireCharacterCommands
         {
             try
             {
-                var oldMsg = await dm.GetMessageAsync(existing.DmMessageId.Value);
+                var oldMsg = await dmChannel.GetMessageAsync(existing.DmMessageId.Value);
                 if (oldMsg != null) await oldMsg.DeleteAsync();
             }
             catch (Exception)
@@ -403,12 +420,12 @@ internal sealed class VampireCharacterCommands
         // нечего.
         if (!isFreshStart)
         {
-            await CleanupOrphanedWizardScreensAsync(dm);
+            await CleanupOrphanedWizardScreensAsync(dmChannel);
         }
 
         try
         {
-            await VampireWizardDmHandler.RenderCurrentStepAsync(dm, existing);
+            await VampireWizardDmHandler.RenderCurrentStepAsync(dmChannel, existing);
         }
         catch (Exception ex)
         {

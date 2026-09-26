@@ -88,7 +88,7 @@ public static partial class VampireFinishingResolver
         FreebieTarget target,
         string field,
         int newValue,
-        out string error)
+        out string? error)
     {
         error = null;
         if (draft == null) { error = "draft is null"; return false; }

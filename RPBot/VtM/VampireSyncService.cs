@@ -233,11 +233,16 @@ public class VampireSyncService
                     VampireFrenzyComponents.Build(ch),
                     ct);
             case DmBlockKind.Clan:
+            {
+                var embed = VampireClanEmbed.Build(ch);
+                if (embed == null)
+                    throw new InvalidOperationException("Clan embed недоступен (нет клана у персонажа)");
                 return _discord.UpdateEmbedAndComponentsAsync(
                     handle,
-                    VampireClanEmbed.Build(ch),
+                    embed,
                     null,
                     ct);
+            }
             default:
                 throw new InvalidOperationException($"Unknown block kind {kind}");
         }

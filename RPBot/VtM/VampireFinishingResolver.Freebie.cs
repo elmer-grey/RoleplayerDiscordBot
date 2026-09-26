@@ -300,7 +300,7 @@ public static partial class VampireFinishingResolver
         // запишет корректную дельту (+1).
         var nextFreebie = ReadFieldValue(draft, target, field) + 1;
         if (!WriteFieldValue(draft, target, field, nextFreebie, out var err))
-            return Decision.Fail(Failure.UnknownField, err);
+            return Decision.Fail(Failure.UnknownField, err ?? "Ошибка записи поля.");
 
         var key = Key(target, field);
         var newSpent = new Dictionary<string, int>(draft.FreebieSpent, StringComparer.Ordinal);
@@ -339,7 +339,7 @@ public static partial class VampireFinishingResolver
 
         var nextFreebie = ReadFieldValue(draft, target, field) - 1;
         if (!WriteFieldValue(draft, target, field, nextFreebie, out var err))
-            return Decision.Fail(Failure.UnknownField, err);
+            return Decision.Fail(Failure.UnknownField, err ?? "Ошибка записи поля.");
 
         var newSpent = new Dictionary<string, int>(draft.FreebieSpent, StringComparer.Ordinal);
         newSpent[key] = v - 1;

@@ -90,10 +90,20 @@ public static class VampireHelpBundleBuilder
         }
 
         var wlLines = new List<string>();
-        if (c.Willpower > 0)
-            wlLines.Add($"• Воля: {c.Willpower} (текущая: {c.WillpowerPoints})");
-        if (c.Humanity > 0)
-            wlLines.Add($"• Человечность: {c.Humanity}/10");
+        // Потолок воли берём из VampireFinishingResolver.ComputeWillpower (V20 стр. 86:
+        // Воля = Смелость + бонус freebie, кэп 1..10). Поле c.Willpower помечено
+        // [Obsolete] — после Шага 6 оно больше не источник истины.
+        var wpMax = VampireFinishingResolver.ComputeWillpower(c);
+        if (wpMax > 0)
+        {
+#pragma warning disable CS0618 // WillpowerPoints — runtime-значение, для листа помечено obsolete.
+            wlLines.Add($"• Воля: {wpMax} (текущая: {c.WillpowerPoints})");
+#pragma warning restore CS0618
+        }
+        // Человечность: тоже вычисляем (c.Humanity помечено obsolete, источник истины — ComputeHumanity).
+        var hum = VampireFinishingResolver.ComputeHumanity(c);
+        if (hum > 0)
+            wlLines.Add($"• Человечность: {hum}/10");
         if (wlLines.Count > 0)
             result["willpower_health"] = "Состояние:\n" + string.Join("\n", wlLines);
 

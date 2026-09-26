@@ -711,9 +711,11 @@ public static class VampireAdvantagesResolver
         var sb = new StringBuilder();
         sb.AppendLine($"**Шаг 4.2 — Факты биографии** " +
                       $"(распределите {VampireAdvantagesCatalog.BackgroundPool} пунктов; кэп {VampireAdvantagesCatalog.PerFieldCap}):");
-        if (draft?.Backgrounds != null && draft.Backgrounds.Count > 0)
+        // draft?.Backgrounds != null — допустимо null-персонаж: метод вернёт
+        // «—» и пустое распределение, а TotalBackgroundSpent(null) == 0.
+        if (draft?.Backgrounds is { Count: > 0 } bg)
         {
-            foreach (var kv in draft.Backgrounds)
+            foreach (var kv in bg)
             {
                 int rank = Math.Max(1, kv.Value);
                 sb.Append("• ").Append(kv.Key).Append(' ').Append(Dots(rank, VampireAdvantagesCatalog.PerFieldCap)).AppendLine();
@@ -723,7 +725,7 @@ public static class VampireAdvantagesResolver
         {
             sb.AppendLine("`—`");
         }
-        sb.Append("Распределено: **").Append(TotalBackgroundSpent(draft))
+        sb.Append("Распределено: **").Append(TotalBackgroundSpent(draft!))
           .Append("** / **").Append(VampireAdvantagesCatalog.BackgroundPool).AppendLine("**");
         return sb.ToString();
     }

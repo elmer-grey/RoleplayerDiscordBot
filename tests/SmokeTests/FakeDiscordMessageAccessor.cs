@@ -49,7 +49,7 @@ public sealed class FakeDiscordMessageAccessor : IDiscordMessageAccessor
     }
 
     public Task UpdateEmbedAndComponentsAsync(
-        DiscordMessageHandle handle, Embed embed, MessageComponent components, CancellationToken ct = default)
+        DiscordMessageHandle handle, Embed embed, MessageComponent? components, CancellationToken ct = default)
     {
         Calls.Add(new Call(nameof(UpdateEmbedAndComponentsAsync), handle.ChannelId, handle.MessageId, embed, components));
         if (ThrowOnUpdate != null) throw ThrowOnUpdate;

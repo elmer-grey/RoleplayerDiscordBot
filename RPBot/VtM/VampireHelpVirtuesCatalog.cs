@@ -160,11 +160,11 @@ public static class VampireHelpVirtuesCatalog
         return $"{KindRu(kind)} — {dots} ({tier})";
     }
 
-    private static string KindRu(string kind) => kind?.ToLowerInvariant() switch
+    private static string KindRu(string? kind) => kind?.ToLowerInvariant() switch
     {
         "conscience" => "Совесть",
         "self_control" or "selfcontrol" => "Самообладание",
         "courage" => "Храбрость",
-        _ => kind
+        _ => kind ?? ""
     };
 }

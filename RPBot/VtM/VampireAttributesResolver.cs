@@ -495,8 +495,10 @@ public static class VampireAttributesResolver
     /// <summary>
     /// Потрачено очков в группе. Для Социальных у Носферату/Самеди база Привлекательности = 0,
     /// значит «− 3» нужно заменить на «− 2» (базы двух нетривиальных характеристик).
+    /// <paramref name="clan"/> может быть null — в этом случае используется обычная формула
+    /// (вызывающий код, который знает клан, передаст его явно).
     /// </summary>
-    private static int GetGroupSpent(VampireAttributes attrs, VampireAttributeGroup group, string clan)
+    private static int GetGroupSpent(VampireAttributes attrs, VampireAttributeGroup group, string? clan)
     {
         return group switch
         {
@@ -509,7 +511,7 @@ public static class VampireAttributesResolver
         };
     }
 
-    private static bool IsAppearanceClanZero(string clan)
+    private static bool IsAppearanceClanZero(string? clan)
         => clan == "Носферату" || clan == "Последователь Сета";
 
     private static int GetTotalSpent(VampireCharacter draft)

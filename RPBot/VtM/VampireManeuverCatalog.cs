@@ -276,8 +276,8 @@ public sealed record ArmorClass(string Key, string Name, int Protection, int Com
 /// </summary>
 public sealed record Weapon
 {
-    public string Key { get; init; }
-    public string Name { get; init; }
+    public required string Key { get; init; }
+    public required string Name { get; init; }
     public string DamageFormula { get; init; } = "";
     public WeaponDamageKind DamageFormulaKind { get; init; } = WeaponDamageKind.Fixed;
     public int DamageBase { get; init; }

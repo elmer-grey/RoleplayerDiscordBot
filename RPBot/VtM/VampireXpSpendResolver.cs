@@ -193,10 +193,11 @@ namespace RPBot.VtM
         /// <summary>
         /// Стоимость покупки дисциплины с учётом клана и Каитиф-правила.
         /// </summary>
-        public static int XpCostForDiscipline(VampireCharacter c, string disciplineName)
+        public static int XpCostForDiscipline(VampireCharacter? c, string disciplineName)
         {
+            if (c == null) return 0;
             int current = GetCurrentDisciplineLevel(c, disciplineName);
-            bool isCaitiff = c?.Clan == "Каитиф";
+            bool isCaitiff = c.Clan == "Каитиф";
             bool isClan = IsClanDisciplineFor(c, disciplineName);
             return DisciplineXp(current, isCaitiff, isClan);
         }

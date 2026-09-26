@@ -34,11 +34,14 @@ namespace RPBot.VtM
 
         /// <summary>
         /// Обновить embed и кнопки (например, для блоков Описание/Воля/Здоровье).
+        /// <paramref name="components"/> может быть null — тогда у сообщения
+        /// убираются все кнопки (используется для блоков без действий, например
+        /// «Клан»).
         /// </summary>
         Task UpdateEmbedAndComponentsAsync(
             DiscordMessageHandle handle,
             Embed embed,
-            MessageComponent components,
+            MessageComponent? components,
             CancellationToken ct = default);
 
         /// <summary>

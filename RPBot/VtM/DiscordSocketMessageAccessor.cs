@@ -65,7 +65,7 @@ public sealed class DiscordSocketMessageAccessor : IDiscordMessageAccessor
     public async Task UpdateEmbedAndComponentsAsync(
         DiscordMessageHandle handle,
         Embed embed,
-        MessageComponent components,
+        MessageComponent? components,
         CancellationToken ct = default)
     {
         var msg = await ResolveMessageAsync(handle, ct).ConfigureAwait(false);

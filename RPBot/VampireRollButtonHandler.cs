@@ -191,9 +191,12 @@ public sealed class VampireRollButtonHandler
             return true;
         }
 
-#pragma warning disable CS0618 // WillpowerPoints устарел для листа, но это runtime-хранилище для переброса.
+        // WillpowerPoints устарел для листа, но это runtime-хранилище для
+        // механики переброса за волю (V20 стр. 286): игрок тратит 1 пункт
+        // воли за повторный бросок худших regular-кубов. Один pragma-блок
+        // на всю операцию, чтобы не разбрасывать disable/restore по строкам.
+#pragma warning disable CS0618
         if (active.Character.WillpowerPoints < 1)
-#pragma warning restore CS0618
         {
             await component.FollowupAsync(
                 "Не хватает пунктов воли (нужен ≥ 1). " +
@@ -210,9 +213,7 @@ public sealed class VampireRollButtonHandler
         var newRegular = WillpowerReroll.RerollDice(snapshot.RegularDice, actualCount, rng);
 
         // Списываем 1 пункт воли.
-#pragma warning disable CS0618
         active.Character.WillpowerPoints -= 1;
-#pragma warning restore CS0618
         await active.Storage.UpsertAsync(active.Character);
 
         // Удаляем запись (1 переброс = одно списание).
@@ -246,6 +247,7 @@ public sealed class VampireRollButtonHandler
         await component.FollowupAsync(
             $"Переброс за волю: −1 WP (осталось {active.Character.WillpowerPoints}).",
             ephemeral: true);
+#pragma warning restore CS0618
         return true;
     }
 

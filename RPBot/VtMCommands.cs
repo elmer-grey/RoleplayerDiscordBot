@@ -523,9 +523,12 @@ public sealed class VampireCommands
                                                                                                                     hadSpec = session.Draft != null
                                                                                                                         && session.Draft.Specializations != null
                                                                                                                         && session.Draft.Specializations.ContainsKey(session.AbilitySelected);
+                                                                                                                    // Перед if-null выше, но flow-анализ через lock не сшивает
+                                                                                                                    // состояние — используем явное !, безопасное здесь.
+                                                                                                                    var draft = session.Draft!;
                                                                                                                     dec = action == VampireWizardAction.AbilityInc
-                                                                                                                        ? VampireAbilitiesResolver.Increment(session.Draft, group, session.AbilitySelected)
-                                                                                                                        : VampireAbilitiesResolver.Decrement(session.Draft, group, session.AbilitySelected);
+                                                                                                                        ? VampireAbilitiesResolver.Increment(draft, group, session.AbilitySelected)
+                                                                                                                        : VampireAbilitiesResolver.Decrement(draft, group, session.AbilitySelected);
                                                                                                                 }
                                                                                                                 if (!dec.IsSuccess)
                                                                                                                 {
