@@ -113,11 +113,14 @@ public class VampireSheetEmbedTests
     }
 
     [Fact]
-    public void Build_WithAvatar_ThumbnailIsSet()
+    public void Build_WithAvatar_NoThumbnail_InMainSheet()
     {
-        var embed = VampireSheetEmbed.Build(NewCharacter());
-        Assert.Equal("https://example.com/avatar.png", embed.Thumbnail?.Url);
-    }
+            // Баг №5: аватар из листа персонажа убран (уменьшал ширину embed),
+            // теперь показывается только в отдельном embed «Описание»
+            // (см. VampireDescriptionEmbed.Build_WithAvatar_ThumbnailIsSet).
+            var embed = VampireSheetEmbed.Build(NewCharacter());
+            Assert.Null(embed.Thumbnail?.Url);
+        }
 
     [Fact]
     public void Build_WithEmptyAvatar_NoThumbnail()

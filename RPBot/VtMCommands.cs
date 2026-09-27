@@ -2687,12 +2687,15 @@ public sealed class VampireCommands
             await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку воли.");
             return;
         }
-        if (!component.GuildId.HasValue)
+        // Лист с кнопками публикуется и в DM (через /vampire_send).
+        // В DM component.GuildId == null — резолвим гильду через helper.
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondEphemeralAsync("Кнопки воли работают только на сервере.");
+            await component.RespondEphemeralAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
@@ -2720,8 +2723,9 @@ public sealed class VampireCommands
                 }
                 character.WillpowerPoints = current - 1;
                 await storage.UpsertAsync(character);
+                // В DM component.GuildId == null — используем уже резолвленную guildId.
                 await VampireSyncHelper.RequestDebounceAsync(
-                    component.GuildId!.Value, charId, component.User.Id);
+                    resolvedGuildId, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
                     $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.",
                     components: VampireWillpowerComponents.Build(charId));
@@ -2737,7 +2741,7 @@ public sealed class VampireCommands
                 character.WillpowerPoints = current + 1;
                 await storage.UpsertAsync(character);
                 await VampireSyncHelper.RequestDebounceAsync(
-                    component.GuildId!.Value, charId, component.User.Id);
+                    resolvedGuildId, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
                     $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.",
                     components: VampireWillpowerComponents.Build(charId));
@@ -2762,12 +2766,13 @@ public sealed class VampireCommands
             await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку здоровья.");
             return;
         }
-        if (!component.GuildId.HasValue)
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondEphemeralAsync("Кнопки здоровья работают только на сервере.");
+            await component.RespondEphemeralAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
@@ -2818,8 +2823,9 @@ public sealed class VampireCommands
         }
 
         await storage.UpsertAsync(character);
+        // В DM component.GuildId == null — используем уже резолвленную guildId.
         await VampireSyncHelper.RequestDebounceAsync(
-            component.GuildId!.Value, charId, component.User.Id);
+            resolvedGuildId, charId, component.User.Id);
         var status = h.IsDead ? "☠️ Персонаж мёртв." : h.IsDestroyed ? "💀 Небоеспособен." : "✅ Состояние обновлено.";
         await component.RespondEphemeralAsync(
             $"{status}\n{VampireHealthEmbed.Build(character).Description}",
@@ -2909,27 +2915,40 @@ public static class VampireWizardCommands
 
                                 // Опубликовать embed справки отдельным сообщением под листом —
                                 // пользователь может «листать» разделы через SelectMenu.
-                                var firstSection = VampireHelpCatalog.AllSections()[0];
-                                try
-                                {
-                                    var helpMsg = await dm.SendMessageAsync(
-                                        embed: VampireHelpEmbed.Build(firstSection.Key, session.Draft),
-                                        components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
-                                    // Регистрируем сообщение справки в displayIndex,
-                                    // чтобы handler мог отыскать автора/персонажа.
-                                    await displayIndex.LoadAsync();
-                                    await displayIndex.RegisterAsync(
-                                        $"help:{session.Draft.CharacterId:N}",
-                                        helpMsg.Channel.Id,
-                                        helpMsg.Id,
-                                        SheetMessageKind.DmHelpMessage);
-                                    await displayIndex.SaveAsync();
-                                }
-                                catch (Exception hex)
-                                {
-                                    BotLogger.Warn(LogCategory.Discord,
-                                        $"Не удалось опубликовать HelpBundle-сообщение: {hex.Message}");
-                                }
+                                                                // Баг 2026-09-27: раньше справка публиковалась автоматически
+                                                                // сразу после листа. Пользователь не просил — справка появлялась
+                                                                // «из ниоткуда», и потом кнопка «ℹ️» создавала второе сообщение
+                                                                // вместо тоггла. Теперь справка публикуется ТОЛЬКО при нажатии
+                                                                // кнопки «ℹ️ Справка» под листом.
+                                                                // (Код сохранён закомментированным для истории.)
+                                                                /* ВЫКЛЮЧЕНО: автопубликация справки после листа.
+                                                                var firstSection = VampireHelpCatalog.AllSections()[0];
+                                                                try
+                                                                {
+                                                                    var helpMsg = await dm.SendMessageAsync(
+                                                                        embed: VampireHelpEmbed.Build(firstSection.Key, session.Draft),
+                                                                        components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
+                                                                    await displayIndex.LoadAsync();
+                                                                    await displayIndex.RegisterAsync(
+                                                                        $"help:{session.Draft.CharacterId:N}",
+                                                                        helpMsg.Channel.Id,
+                                                                        helpMsg.Id,
+                                                                        SheetMessageKind.DmHelpMessage);
+                                                                    await displayIndex.SaveAsync();
+
+                                                                    var dmBlockByPlayer = new VampireDmBlockIndex(session.PlayerId);
+                                                                    await dmBlockByPlayer.SetAsync(
+                                                                        session.Draft.CharacterId.ToString("N"),
+                                                                        DmBlockKind.Help,
+                                                                        helpMsg.Channel.Id,
+                                                                        helpMsg.Id);
+                                                                }
+                                                                catch (Exception hex)
+                                                                {
+                                                                    BotLogger.Warn(LogCategory.Discord,
+                                                                        $"Не удалось опубликовать HelpBundle-сообщение: {hex.Message}");
+                                                                }
+                                                                */
 
                 // Удаляем превью-лист из DM (тот самый embed с подписью
                 // «Черновой лист персонажа / Это превью — финальная версия
@@ -3102,6 +3121,18 @@ internal static class VampireStorageCache
     public static void Invalidate(ulong guildId)
     {
         lock (_gate) _byGuild.Remove(guildId);
+    }
+
+    /// <summary>
+    /// Перечислить все известные кэшу guildId (для резолва storage в DM,
+    /// когда component.GuildId пуст).
+    /// </summary>
+    public static IEnumerable<ulong> EnumerateKnownGuildIds()
+    {
+        lock (_gate)
+        {
+            return _byGuild.Keys.ToArray();
+        }
     }
 }
 

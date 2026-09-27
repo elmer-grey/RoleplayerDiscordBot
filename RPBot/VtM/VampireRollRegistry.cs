@@ -19,8 +19,10 @@ namespace RPBot.VtM
     /// </remarks>
     public sealed class VampireRollRegistry
     {
-        /// <summary>TTL последнего броска — 15 секунд по согласованию 2026-09-09.</summary>
-        public static readonly TimeSpan DefaultTtl = TimeSpan.FromSeconds(15);
+        /// <summary>TTL последнего броска — 1 минута (по согласованию 2026-09-27:
+        /// раньше было 15 сек, из-за чего кнопки переброса истекли раньше, чем
+        /// игрок успевал выбрать количество кубиков в SelectMenu).</summary>
+        public static readonly TimeSpan DefaultTtl = TimeSpan.FromMinutes(1);
 
         private readonly TimeSpan _ttl;
         private readonly ConcurrentDictionary<ulong, Entry> _byUser = new();

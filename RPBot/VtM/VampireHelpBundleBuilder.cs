@@ -352,7 +352,15 @@ public static class VampireHelpBundleBuilder
     {
         if (s == null) return "";
         if (s.Length <= MaxDiscordFieldLength) return s;
-        return s.Substring(0, MaxDiscordFieldLength - 1) + "…";
+        // Режем по последней границе абзаца (\n\n), чтобы не оставлять
+        // «висячий» обрывок вроде "...и.\n\nВ…" — лучше пусть абзац
+        // закончится целиком, чем останется начатое слово.
+        var hardCut = MaxDiscordFieldLength - 1;
+        var softCut = s.LastIndexOf("\n\n", hardCut);
+        if (softCut > hardCut / 2) return s.Substring(0, softCut) + "…";
+        var lineCut = s.LastIndexOf('\n', hardCut);
+        if (lineCut > hardCut / 2) return s.Substring(0, lineCut) + "…";
+        return s.Substring(0, hardCut) + "…";
     }
 
     private static string Trim(StringBuilder sb) => TrimString(sb.ToString());

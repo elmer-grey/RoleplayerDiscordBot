@@ -211,6 +211,8 @@ public static class VampireAdvantagesResolver
                 $"Пул дисциплин ({VampireAdvantagesCatalog.DisciplinePool}) уже исчерпан.");
 
         ApplyDisciplineValue(draft, name, current + 1);
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Discipline ++ '{name}' {current}→{current + 1} for {draft.PlayerName}#{draft.PlayerId} clan={draft.Clan} spent={TotalDisciplineSpent(draft)}/{VampireAdvantagesCatalog.DisciplinePool}");
         return Decision.Ok($"«{name}» → {current + 1}.");
     }
 
@@ -226,6 +228,8 @@ public static class VampireAdvantagesResolver
                 $"«{name}» уже на минимуме {VampireAdvantagesCatalog.MinDiscipline}.");
         ApplyDisciplineValue(draft, name, current - 1);
         if (current - 1 == 0) draft.Disciplines.Remove(name);
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Discipline -- '{name}' {current}→{current - 1} for {draft.PlayerName}#{draft.PlayerId} clan={draft.Clan} spent={TotalDisciplineSpent(draft)}/{VampireAdvantagesCatalog.DisciplinePool}");
         return Decision.Ok($"«{name}» → {current - 1}.");
     }
 
@@ -254,6 +258,8 @@ public static class VampireAdvantagesResolver
 
         if (value == 0) draft.Disciplines.Remove(name);
         else ApplyDisciplineValue(draft, name, value);
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Discipline set '{name}' {current}→{value} for {draft.PlayerName}#{draft.PlayerId} clan={draft.Clan}");
         return Decision.Ok($"«{name}» → {value}.");
     }
 
@@ -329,18 +335,49 @@ public static class VampireAdvantagesResolver
         draft.Disciplines.Remove(oldName);
         draft.Disciplines[normalizedNew] = value;
         // Если переименован каталожный слот Каитифа — прячем его из SelectMenu Шага 4.1.
-        if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan) &&
-            VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName))
-        {
-            if (draft.CaitiffHiddenCatalogSlots == null)
-                draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
-            draft.CaitiffHiddenCatalogSlots.Add(oldName);
-            if (draft.CaitiffDisciplineRenames == null)
-                draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
-            draft.CaitiffDisciplineRenames[oldName] = normalizedNew;
-        }
-        return Decision.Ok($"«{oldName}» → «{normalizedNew}» (сохранено значение {value}).");
-    }
+                if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
+                {
+                    // Старым именем мог быть и каталожный слот («Дисциплина 3» — первый
+                    // rename), и уже переименованный («Затмени» → «Затмение»). Поэтому
+                    // сначала проверяем, что oldName сам по себе каталожный слот; если
+                    // нет — ищем в CaitiffDisciplineRenames, кто именно был переименован
+                    // В это имя, и обновляем маппинг под новое имя (иначе статус Шага 4.1
+                    // перестаёт находить слот и рисует пустую заглушку «○○○○○» вместо
+                    // закрашенных точек).
+                    string? catalogSlot = VampireAdvantagesCatalog.GetDisciplineSlots(draft.Clan).Contains(oldName)
+                        ? oldName
+                        : FindCatalogSlotForRenamedDiscipline(draft, oldName);
+                    if (catalogSlot != null)
+                    {
+                        if (draft.CaitiffHiddenCatalogSlots == null)
+                            draft.CaitiffHiddenCatalogSlots = new HashSet<string>(StringComparer.Ordinal);
+                        draft.CaitiffHiddenCatalogSlots.Add(catalogSlot);
+                        if (draft.CaitiffDisciplineRenames == null)
+                            draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
+                        draft.CaitiffDisciplineRenames[catalogSlot] = normalizedNew;
+                    }
+                }
+                BotLogger.Info(LogCategory.VtM,
+                    $"[Wizard] Caitiff rename '{oldName}'→'{normalizedNew}' (kept {value}) for {draft.PlayerName}#{draft.PlayerId}");
+                return Decision.Ok($"«{oldName}» → «{normalizedNew}» (сохранено значение {value}).");
+            }
+
+            /// <summary>
+            /// Для уже переименованной дисциплины Каитифа (например, «Затмени») найти,
+            /// какой каталожный слот («Дисциплина N») за ней закреплён. Используется
+            /// при повторном переименовании, чтобы корректно обновлять
+            /// <c>CaitiffDisciplineRenames</c> — иначе статус Шага 4.1 теряет
+            /// привязку и не рисует дот-строку.
+            /// </summary>
+            private static string? FindCatalogSlotForRenamedDiscipline(VampireCharacter draft, string currentName)
+            {
+                if (draft.CaitiffDisciplineRenames == null) return null;
+                foreach (var kv in draft.CaitiffDisciplineRenames)
+                {
+                    if (kv.Value == currentName) return kv.Key;
+                }
+                return null;
+            }
 
     /// <summary>
     /// Сделать первую букву заглавной, остальные строчные.
@@ -402,6 +439,8 @@ public static class VampireAdvantagesResolver
                 $"Пул фактов ({VampireAdvantagesCatalog.BackgroundPool}) уже исчерпан.");
 
         draft.Backgrounds[normalized] = 1;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Background add '{normalized}' rank=1 for {draft.PlayerName}#{draft.PlayerId} spent={TotalBackgroundSpent(draft)}/{VampireAdvantagesCatalog.BackgroundPool}");
         return Decision.Ok($"Факт «{normalized}» добавлен (ранг 1).");
     }
 
@@ -414,6 +453,8 @@ public static class VampireAdvantagesResolver
         var trimmed = name.Trim();
         if (draft.Backgrounds == null || !draft.Backgrounds.Remove(trimmed))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{trimmed}» не найден.");
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Background remove '{trimmed}' for {draft.PlayerName}#{draft.PlayerId} spent={TotalBackgroundSpent(draft)}/{VampireAdvantagesCatalog.BackgroundPool}");
         return Decision.Ok($"Факт «{trimmed}» удалён.");
     }
 
@@ -436,6 +477,8 @@ public static class VampireAdvantagesResolver
                 $"Факт «{normalizedNew}» уже есть.");
         draft.Backgrounds.Remove(oldName.Trim());
         draft.Backgrounds[normalizedNew] = rank;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Background rename '{oldName}'→'{normalizedNew}' (kept rank {rank}) for {draft.PlayerName}#{draft.PlayerId}");
         return Decision.Ok($"«{oldName}» → «{normalizedNew}».");
     }
 
@@ -456,6 +499,8 @@ public static class VampireAdvantagesResolver
                 $"Пул фактов ({VampireAdvantagesCatalog.BackgroundPool}) уже исчерпан.");
 
         draft.Backgrounds[trimmed] = rank + 1;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Background ++ '{trimmed}' {rank}→{rank + 1} for {draft.PlayerName}#{draft.PlayerId} spent={TotalBackgroundSpent(draft)}/{VampireAdvantagesCatalog.BackgroundPool}");
         return Decision.Ok($"Факт «{trimmed}» → ранг {rank + 1}.");
     }
 
@@ -472,6 +517,8 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.BelowMin,
                 "Удалить факт с рангом 1 можно только через «Удалить».");
         draft.Backgrounds[trimmed] = rank - 1;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Background -- '{trimmed}' {rank}→{rank - 1} for {draft.PlayerName}#{draft.PlayerId} spent={TotalBackgroundSpent(draft)}/{VampireAdvantagesCatalog.BackgroundPool}");
         return Decision.Ok($"Факт «{trimmed}» → ранг {rank - 1}.");
     }
 
@@ -535,6 +582,8 @@ public static class VampireAdvantagesResolver
                 $"Пул добродетелей ({VampireAdvantagesCatalog.VirtuePool}) уже исчерпан.");
 
         draft.Virtues[name] = current + 1;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Virtue ++ '{name}' {current}→{current + 1} for {draft.PlayerName}#{draft.PlayerId} spent={TotalVirtueSpent(draft)}/{VampireAdvantagesCatalog.VirtuePool}");
         return Decision.Ok($"«{name}» → {current + 1}.");
     }
 
@@ -550,6 +599,8 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.BelowMin,
                 $"«{name}» уже на базе {VampireAdvantagesCatalog.MinVirtue}.");
         draft.Virtues[name] = current - 1;
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Virtue -- '{name}' {current}→{current - 1} for {draft.PlayerName}#{draft.PlayerId} spent={TotalVirtueSpent(draft)}/{VampireAdvantagesCatalog.VirtuePool}");
         return Decision.Ok($"«{name}» → {current - 1}.");
     }
 
@@ -676,13 +727,17 @@ public static class VampireAdvantagesResolver
                     }
                 }
                 bool isRenamed = hidden != null && oldNameForThis != null && hidden.Contains(oldNameForThis);
-                if (isRenamed)
-                {
-                    int v = draft.Disciplines != null && draft.Disciplines.TryGetValue(slotName, out var val)
-                        ? val : 0;
-                    sb.Append("`").Append(PadRight(slotName, NameColumnWidth))
-                      .Append("` ").AppendLine(Dots(v, VampireAdvantagesCatalog.PerFieldCap));
-                }
+                                if (isRenamed)
+                                {
+                                    // Используем GetDisciplineValue — учитывает и Шаг 4.1 (Disciplines),
+                                    // и Шаг 5 (FreebieDisciplines). Раньше читалось напрямую из
+                                    // draft.Disciplines[slotName], и при наличии freebie-добавки
+                                    // дот-строка не досчитывала одну закрашенную точку
+                                    // (SelectMenu брал объединённое значение, статус-текст — нет).
+                                    int v = VampireAdvantagesResolver.GetDisciplineValue(draft, slotName);
+                                    sb.Append("`").Append(PadRight(slotName, NameColumnWidth))
+                                      .Append("` ").AppendLine(Dots(v, VampireAdvantagesCatalog.PerFieldCap));
+                                }
                 else
                 {
                     // Непереименованный каталожный слот — пустая заглушка.

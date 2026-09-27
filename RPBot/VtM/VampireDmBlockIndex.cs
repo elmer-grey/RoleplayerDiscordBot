@@ -26,6 +26,8 @@ namespace RPBot.VtM
         Clan,
         /// <summary>Сообщение-справка (HelpBundle) под листом.</summary>
         Help,
+        /// <summary>Блок «Опыт» — кнопки «Начислить»/«Потратить» с модалкой.</summary>
+        Experience,
     }
 
     /// <summary>

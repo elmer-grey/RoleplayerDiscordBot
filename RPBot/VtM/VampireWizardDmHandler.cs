@@ -22,6 +22,31 @@ namespace RPBot.VtM;
 /// </remarks>
 public static class VampireWizardDmHandler
 {
+    /// <summary>
+    /// Структурированный лог перехода/действия в визарде VtM. Пишется в
+    /// отдельный файл <c>VtM.log</c> (категория <see cref="LogCategory.VtM"/>)
+    /// и не дублируется в общий run.log. Формат: единая строка с префиксом
+    /// <c>[Wizard]</c>, временная метка ставится автоматически логгером.
+    ///
+    /// <para>В лог попадают: вход в шаг, изменение пула (дисциплины/фоны/
+    /// добродетели/свободные очки), сохранение черновика и финализация
+    /// персонажа. Этого хватает, чтобы по логу понять, на каком шаге и
+    /// сколько очков потратил игрок — то, чего раньше не хватало для
+    /// разбора крашей и регрессий визарда.</para>
+    /// </summary>
+    internal static void LogWizard(
+        VampireWizardSession session,
+        string action,
+        string details)
+    {
+        if (session == null) return;
+        var draft = session.Draft;
+        var player = draft != null ? $"{draft.PlayerName}#{draft.PlayerId}" : "?";
+        var clan = draft?.Clan ?? "?";
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] {action} | player={player} clan={clan} char={draft?.CharacterId} | {details}");
+    }
+
         /// <summary>
         /// Шаг 1 «Концепция» — единый построитель (text+components).
         /// Используется и для Render (delete+send), и для Modify (in-place).
@@ -52,6 +77,8 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.Concept;
             session.DmChannelId = dmChannel.Id;
 
+            LogWizard(session, "Step→Concept", $"name='{session.Draft?.CharacterName}'");
+
             var (text, components) = BuildConceptRender(session);
             await ReplaceAsync(dmChannel, session, text, components);
         }
@@ -75,6 +102,8 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.Attributes;
             session.DmChannelId = dmChannel.Id;
 
+            LogWizard(session, "Step→Attributes", $"priority={session.Draft?.AttributesPriority}");
+
             var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
             var components = VampireWizardComponents.BuildForAttributesStep(session.Draft);
             await ReplaceAsync(dmChannel, session, text, components);
@@ -94,6 +123,8 @@ public static class VampireWizardDmHandler
 
             session.Step = VampireWizardStep.Abilities;
             session.DmChannelId = dmChannel.Id;
+
+            LogWizard(session, "Step→Abilities", $"priority={session.Draft?.AbilitiesPriority}");
 
             var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
             var components = VampireWizardComponents.BuildForAbilitiesStep(session.Draft);
@@ -236,6 +267,9 @@ public static class VampireWizardDmHandler
             // не мозолил глаза и не блокировал ввод.
             await TryClearPendingTextAsync(session);
 
+            LogWizard(session, "Step→4.1 Disciplines",
+                $"selected='{session.DisciplineSelected}' spent={VampireAdvantagesResolver.TotalDisciplineSpent(session.Draft)}/{VampireAdvantagesCatalog.DisciplinePool}");
+
             var (text, components) = BuildDisciplinesRender(session);
             await ReplaceAsync(dmChannel, session, text, components);
         }
@@ -284,6 +318,9 @@ public static class VampireWizardDmHandler
             // Тот же фикс — на 4.2 не должно быть открытого ввода от 4.1.
             await TryClearPendingTextAsync(session);
 
+            LogWizard(session, "Step→4.2 Backgrounds",
+                $"selected='{session.BackgroundSelected}' spent={VampireAdvantagesResolver.TotalBackgroundSpent(session.Draft)}/{VampireAdvantagesCatalog.BackgroundPool}");
+
             var (text, components) = BuildBackgroundsRender(session);
             await ReplaceAsync(dmChannel, session, text, components);
         }
@@ -315,6 +352,9 @@ public static class VampireWizardDmHandler
             session.DmChannelId = dmChannel.Id;
             // 4.3 — добродетели. Текстового ввода здесь нет, чистим все хвосты.
             await TryClearPendingTextAsync(session);
+
+            LogWizard(session, "Step→4.3 Virtues",
+                $"selected='{session.VirtueSelected}' spent={VampireAdvantagesResolver.TotalVirtueSpent(session.Draft)}/{VampireAdvantagesCatalog.VirtuePool}");
 
             var (text, components) = BuildVirtuesRender(session);
             await ReplaceAsync(dmChannel, session, text, components);
@@ -389,6 +429,9 @@ public static class VampireWizardDmHandler
             session.Step = VampireWizardStep.FinishingTouches;
             // Шаг 5 не относится к Advantages: оставляем AdvantagesSubStep без изменений.
             session.DmChannelId = dmChannel.Id;
+
+            LogWizard(session, "Step→5 Finishing",
+                $"freebie_left={VampireFinishingResolver.RemainingFreebies(session.Draft)}");
 
                     var statusText = VampireFinishingResolver.BuildStatusMessage(session.Draft);
 
@@ -842,6 +885,9 @@ public static class VampireWizardDmHandler
 
             session.Step = VampireWizardStep.MeritsFlaws;
             session.DmChannelId = dmChannel.Id;
+
+            LogWizard(session, "Step→5.1 Merits/Flaws",
+                $"merits={session.Draft?.Merits?.Count ?? 0} flaws={session.Draft?.Flaws?.Count ?? 0}");
 
             var embed = VampireWizardComponents.BuildMeritsFlawsEmbed(session.Draft);
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(

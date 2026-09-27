@@ -100,9 +100,12 @@ internal sealed class VampireCharacterCommands
         var name = VampireCommandHelpers.GetString(command, "name");
         var userOpt = VampireCommandHelpers.GetUser(command, "user");
         var whereRaw = VampireCommandHelpers.GetString(command, "where");
-        var mode = string.Equals(whereRaw, "public", StringComparison.OrdinalIgnoreCase)
-            ? VampireShowResolver.Mode.Public
-            : VampireShowResolver.Mode.Dm;
+                // Баг fix 2026-09-27: для top-level /vampire_show (без where-параметра) по умолчанию
+                // публикуем лист в текущем канале (как и сказано в описании команды «без кнопок»).
+                // Для DM-варианта (/vampire_send) — Dm по умолчанию.
+                var mode = string.Equals(whereRaw, "dm", StringComparison.OrdinalIgnoreCase)
+                    ? VampireShowResolver.Mode.Dm
+                    : VampireShowResolver.Mode.Public;
 
         var mention = userOpt.HasValue && command.Channel is IGuildChannel gc
             ? $"<@{userOpt.Value.id}>"

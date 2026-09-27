@@ -96,13 +96,17 @@ internal sealed class VampireSheetButtonHandler
                 return;
             }
             case VampireSheetAction.Experience:
-                // Опыт — не блок, а панель кнопок сразу под листом,
-                // поэтому остаётся ephemeral.
-                await component.RespondAsync(
-                    "**Опыт** — выберите действие:",
-                    components: VampireExperienceComponents.Build(charId),
-                    ephemeral: true);
+            {
+                // Опыт — блок в личке (toggle, как Воля/Мораль). Показывает
+                // текущий запас и кнопки «Начислить»/«Потратить», которые
+                // открывают модалку. Повторное нажатие скрывает блок.
+                await DmBlockToggle.TryToggleAsync(
+                    component, storage, character, charId, DmBlockKind.Experience,
+                    _ => Task.FromResult<(Embed?, MessageComponent?)>(
+                        (VampireExperienceEmbed.Build(character),
+                         VampireExperienceComponents.Build(charId))));
                 return;
+            }
             case VampireSheetAction.Frenzy:
             {
                 await DmBlockToggle.TryToggleAsync(
@@ -128,7 +132,7 @@ internal sealed class VampireSheetButtonHandler
 
                 var index = new VampireDmBlockIndex(component.User.Id);
                 await index.LoadAsync();
-                var helpKey = $"help:{charId:N}";
+                var helpKey = charId.ToString("N");
                 var existing = index.Get(helpKey, DmBlockKind.Help);
                 if (existing != null)
                 {
@@ -141,7 +145,7 @@ internal sealed class VampireSheetButtonHandler
                     }
                     catch { /* игнор */ }
                     await index.ClearAsync(helpKey, DmBlockKind.Help);
-                    await component.RespondAsync("Скрыл справку.", ephemeral: true);
+                    await component.DeferAsync();
                     return;
                 }
 
@@ -151,7 +155,7 @@ internal sealed class VampireSheetButtonHandler
                     embed: VampireHelpEmbed.Build(firstSection.Key, character),
                     components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
                 await index.SetAsync(helpKey, DmBlockKind.Help, dm.Id, helpMsg.Id);
-                await component.RespondAsync("Открыл справку в личке.", ephemeral: true);
+                await component.DeferAsync();
                 return;
             }
             default:

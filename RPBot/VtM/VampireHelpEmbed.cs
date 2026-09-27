@@ -59,7 +59,7 @@ namespace RPBot.VtM
                         if (!string.IsNullOrEmpty(item.Description))
                         {
                             if (item.Description.Length > 200)
-                                sb.Append(" — ").Append(item.Description.Substring(0, 199)).Append("…");
+                                sb.Append(" — ").Append(TruncateAtWord(item.Description, 199)).Append("…");
                             else
                                 sb.Append(" — ").Append(item.Description);
                         }
@@ -71,6 +71,18 @@ namespace RPBot.VtM
             }
 
             return eb.Build();
+        }
+
+        /// <summary>
+        /// Обрезать строку по последнему пробелу, чтобы не рубить слово посередине.
+        /// Если пробела в пределах max нет — рубим ровно по max (фолбэк).
+        /// </summary>
+        private static string TruncateAtWord(string s, int max)
+        {
+            if (s.Length <= max) return s;
+            int cut = s.LastIndexOfAny(new[] { ' ', '\t', '\n', '\r' }, max - 1);
+            if (cut <= 0) return s.Substring(0, max);
+            return s.Substring(0, cut);
         }
     }
 }

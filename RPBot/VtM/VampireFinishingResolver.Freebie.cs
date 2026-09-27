@@ -160,6 +160,8 @@ public static partial class VampireFinishingResolver
             if (draft == null) throw new ArgumentNullException(nameof(draft));
             draft.Step5Finalized = true;
             draft.Step5FinalizedAt = DateTime.UtcNow;
+            BotLogger.Info(LogCategory.VtM,
+                $"[Wizard] Step5 finalized | player={draft.PlayerName}#{draft.PlayerId} clan={draft.Clan} char={draft.CharacterId} name='{draft.CharacterName}'");
         }
 
         /// <summary>Откатить подтверждение Шага 5 (для отмены игроком).</summary>

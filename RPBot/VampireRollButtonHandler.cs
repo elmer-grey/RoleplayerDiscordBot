@@ -27,6 +27,45 @@ namespace RPBot;
 public sealed class VampireRollButtonHandler
 {
     /// <summary>
+    /// TTL для кнопок после переброса/повтора: минута после действия.
+    /// После переброса за волю или повтора реестр пустеет — если игрок
+    /// не успеет нажать кнопки за это время, они автоматически снимаются.
+    /// Защищает от «приложение не отвечает»: нажатие после TTL найдёт
+    /// пустой реестр и кнопок на UI уже нет, чтобы на них кликать.
+    /// </summary>
+    private static readonly TimeSpan PostActionButtonTtl = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Запланировать автоснятие кнопок на текущем сообщении через
+    /// <see cref="PostActionButtonTtl"/>. Используется после действий,
+    /// которые перерисовывают сообщение (переброс за волю / повтор).
+    /// </summary>
+    private static void SchedulePostActionExpiry(SocketMessageComponent component)
+    {
+        if (component?.Message == null) return;
+        var message = component.Message;
+        var messageId = message.Id;
+        VampireRollMenuAutoRollback.ScheduleRollExpiry(
+            messageId,
+            component.User.Id,
+            async _ =>
+            {
+                try
+                {
+                    await message.ModifyAsync(msg => msg.Components = null);
+                }
+                catch
+                {
+                    // Сообщение удалено / бот потерял доступ — тихо игнорируем.
+                }
+                    // Привязка PNG → embed больше не нужна: игрок не сможет
+                    // нажать новую кнопку, а память освободим.
+                    VampireRollChannelPublisher.ForgetAttachment(messageId);
+                },
+                PostActionButtonTtl);
+        }
+
+    /// <summary>
     /// Главный диспетчер: префиксы customId из <see cref="VampireRollComponents"/>.
     /// </summary>
     public async Task<bool> HandleAsync(SocketMessageComponent component)
@@ -212,7 +251,14 @@ public sealed class VampireRollButtonHandler
         var rng = new SystemRandomAdapter();
         var newRegular = WillpowerReroll.RerollDice(snapshot.RegularDice, actualCount, rng);
 
-        // Списываем 1 пункт воли.
+        // Картинку кубов рисуем ДО долгих сетевых вызовов (Upsert + SendFiles),
+        // чтобы System.Drawing + PNG-кодирование не съели 3-секундное окно
+        // Discord на ответ. После BuildStrip остаются только сетевые await'ы —
+        // они уже под защитой DeferAsync (15-минутное окно).
+        var strip = VampireDiceImageProvider.BuildStrip(
+            newRegular, snapshot.HungerDice ?? Array.Empty<int>());
+
+        // Списываем 1 пункт воли и сохраняем.
         active.Character.WillpowerPoints -= 1;
         await active.Storage.UpsertAsync(active.Character);
 
@@ -230,16 +276,10 @@ public sealed class VampireRollButtonHandler
 
         // Снимаем picker, рисуем кнопки «🔁 Повторить + Готово»:
         // повторная попытка (V20 стр. 286) по-прежнему доступна,
-        // а переброс за волю повторно в этом броске уже невозможен (запись удалена).
-        // Без кнопки «Специализация»: после переброса новые действия недоступны,
-        // и индикатор специализации уже отображается в самом embed.
-        //
-        // Сразу под обновлённым embed'ом публикуем PNG-кубы нового результата —
-        // иначе пользователь не увидит, что изменилось после переброса.
-        // Склеиваем в один strip (regular + hunger), как в основном броске.
-        var strip = VampireDiceImageProvider.BuildStrip(
-            newRegular, snapshot.HungerDice ?? Array.Empty<int>());
-        var attachments = ToAttachmentList(strip);
+                // а переброс за волю повторно в этом броске уже невозможен (запись удалена).
+                // Без кнопки «Специализация»: после переброса новые действия недоступны,
+                // и индикатор специализации уже отображается в самом embed.
+                var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, embed,
             components: VampireRollComponents.BuildRepeatOnlyButtons(originalUserId),
@@ -248,6 +288,10 @@ public sealed class VampireRollButtonHandler
             $"Переброс за волю: −1 WP (осталось {active.Character.WillpowerPoints}).",
             ephemeral: true);
 #pragma warning restore CS0618
+
+        // Кнопки после переброса живут минуту — потом автоматически снимаются.
+        // Иначе игрок, отвлёкшийся после переброса, кликает в «приложение не отвечает».
+        SchedulePostActionExpiry(component);
         return true;
     }
 
@@ -366,8 +410,13 @@ public sealed class VampireRollButtonHandler
             hungerCount: snapshot.HungerCount,
             rng: new SystemRandomAdapter());
 
-        // Удаляем запись: 1 повтор = один бросок.
-        registry.Forget(originalUserId);
+                // Картинку рисуем ДО сетевых await'ов (ReplaceAsync + SendFilesAsync),
+                // чтобы System.Drawing + PNG не съели 3-секундное окно ответа Discord.
+                var strip = VampireDiceImageProvider.BuildStrip(
+                    repeat.NewRegularDice, repeat.NewHungerDice);
+
+                // Удаляем запись: 1 повтор = один бросок.
+                registry.Forget(originalUserId);
 
         // V20+V5: пересчёт через CountSuccessesHybrid (regular + hunger раздельно).
         int successes = VampireDicePool.CountSuccessesHybrid(
@@ -402,15 +451,9 @@ public sealed class VampireRollButtonHandler
         };
 
         // Оставляем «🎲 Переброс за волю + Готово»: переброс на новом пуле снова доступен,
-        // но ещё одна повторная попытка подряд уже не предлагается (рассказчик решает,
-        // продолжать ли рост сложности дальше через ещё один «Повторить»).
-        //
-        // Сразу под обновлённым embed'ом публикуем PNG-кубы нового результата —
-        // иначе пользователь не увидит, что изменилось после повтора.
-        // Склеиваем в один strip, как в основном броске.
-        var strip = VampireDiceImageProvider.BuildStrip(
-            repeat.NewRegularDice, repeat.NewHungerDice);
-        var attachments = ToAttachmentList(strip);
+                // но ещё одна повторная попытка подряд уже не предлагается (рассказчик решает,
+                // продолжать ли рост сложности дальше через ещё один «Повторить»).
+                var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, eb.Build(),
             components: VampireRollComponents.BuildRerollOnlyButtons(originalUserId),
@@ -418,6 +461,10 @@ public sealed class VampireRollButtonHandler
         await component.FollowupAsync(
             $"Повторная попытка: сложность {snapshot.Difficulty} → {repeat.NewDifficulty}.",
             ephemeral: true);
+
+        // Кнопки «Переброс / Готово» после повтора живут минуту — потом
+        // автоматически снимаются (см. SchedulePostActionExpiry).
+        SchedulePostActionExpiry(component);
         return true;
     }
 

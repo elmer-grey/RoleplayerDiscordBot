@@ -144,9 +144,12 @@ public class VampireRollRegistryTests
     }
 
     [Fact]
-    public void DefaultTtl_IsFifteenSeconds()
+    public void DefaultTtl_IsOneMinute()
     {
-        Assert.Equal(TimeSpan.FromSeconds(15), VampireRollRegistry.DefaultTtl);
+        // Согласование 2026-09-27: TTL снапшота увеличен с 15 с до 1 минуты,
+        // чтобы игрок успевал выбрать количество кубиков в SelectMenu
+        // и кнопки переброса не «отваливались» раньше времени.
+        Assert.Equal(TimeSpan.FromMinutes(1), VampireRollRegistry.DefaultTtl);
     }
 }
 

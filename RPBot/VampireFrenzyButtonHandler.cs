@@ -21,7 +21,7 @@ namespace RPBot
             _rng = rng ?? throw new ArgumentNullException(nameof(rng));
         }
 
-        public async Task HandleAsync(SocketMessageComponent component)
+        public async Task HandleAsync(SocketMessageComponent component, ulong guildId)
         {
             if (component == null) return;
             if (!VampireFrenzyComponents.TryParse(component.Data.CustomId,
@@ -30,57 +30,94 @@ namespace RPBot
                 return;
             }
 
-            var character = _storage.GetByCharacterId(characterId);
-            if (character == null)
+            // Поднимаем 3-сек окно до 15 минут: бросок + UpsertAsync +
+            // RequestDebounceAsync + Build embed могут не уложиться в срок,
+            // и Discord показывает «Приложение не отвечает».
+            bool deferred = false;
+            try
             {
-                await component.RespondAsync("❌ Персонаж не найден.", ephemeral: true);
-                return;
+                await component.DeferAsync(ephemeral: true);
+                deferred = true;
+            }
+            catch
+            {
+                // На случай уже ответившего interaction — продолжаем без deferral.
             }
 
-            if (component.User.Id != character.PlayerId)
+            try
             {
-                await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
-                return;
-            }
+                var character = _storage.GetByCharacterId(characterId);
+                if (character == null)
+                {
+                    if (!deferred) await component.RespondAsync("❌ Персонаж не найден.", ephemeral: true);
+                    return;
+                }
 
-            switch (action)
+                if (component.User.Id != character.PlayerId)
+                {
+                    if (!deferred) await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    return;
+                }
+
+                switch (action)
+                {
+                    case VampireFrenzyAction.RollFrenzy:
+                        await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Frenzy, 6, guildId, deferred).ConfigureAwait(false);
+                        break;
+                    case VampireFrenzyAction.RollRotschreck:
+                        await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, 6, guildId, deferred).ConfigureAwait(false);
+                        break;
+                    case VampireFrenzyAction.ClearAtavism:
+                        await HandleClearAtavism(component, character, guildId, deferred).ConfigureAwait(false);
+                        break;
+                    default:
+                        if (!deferred)
+                            await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
+                        break;
+                }
+            }
+            catch (Exception ex)
             {
-                case VampireFrenzyAction.RollFrenzy:
-                    await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Frenzy, 6).ConfigureAwait(false);
-                    break;
-                case VampireFrenzyAction.RollRotschreck:
-                    await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, 6).ConfigureAwait(false);
-                    break;
-                case VampireFrenzyAction.ClearAtavism:
-                    var guildIdForClear = component.GuildId ?? 0UL;
-                    await HandleClearAtavism(component, character, guildIdForClear).ConfigureAwait(false);
-                    break;
-                default:
-                    await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
-                    break;
+                BotLogger.Warn(LogCategory.Discord,
+                    $"VampireFrenzyButtonHandler failed: action={action} charId={characterId} ex={ex.GetType().Name}: {ex.Message}");
             }
         }
 
-        private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character, ulong guildId)
+        private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character, ulong guildId, bool deferred)
         {
             if ((character.ActiveAtavismEntries == null || character.ActiveAtavismEntries.Count == 0)
                 && (character.ActiveAtavisms == null || character.ActiveAtavisms.Count == 0))
             {
-                await component.RespondAsync("ℹ️ Нет активных атавизмов, которые можно удалить.", ephemeral: true).ConfigureAwait(false);
+                if (!deferred)
+                {
+                    await component.RespondAsync("ℹ️ Нет активных атавизмов, которые можно удалить.", ephemeral: true).ConfigureAwait(false);
+                }
                 return;
             }
             var removed = VampireFrenzyResolver.ClearLastAtavism(character);
             await _storage.UpsertAsync(character).ConfigureAwait(false);
             await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
-            await component.RespondAsync(
-                removed != null
-                    ? $"✅ Атавизм «{removed}» снят."
-                    : "✅ Последний атавизм снят.",
-                ephemeral: true).ConfigureAwait(false);
+            // После deferral Discord ждёт Followup (не RespondAsync).
+            if (deferred)
+            {
+                await component.FollowupAsync(
+                    removed != null
+                        ? $"✅ Атавизм «{removed}» снят."
+                        : "✅ Последний атавизм снят.",
+                    ephemeral: true).ConfigureAwait(false);
+            }
+            else
+            {
+                await component.RespondAsync(
+                    removed != null
+                        ? $"✅ Атавизм «{removed}» снят."
+                        : "✅ Последний атавизм снят.",
+                    ephemeral: true).ConfigureAwait(false);
+            }
         }
 
         private async Task HandleRoll(SocketMessageComponent component, VampireCharacter character,
-            VampireFrenzyResolver.FrenzyKind kind, int difficulty)
+            VampireFrenzyResolver.FrenzyKind kind, int difficulty, ulong guildId, bool deferred)
         {
             // Полная логика через VampireFrenzyResolver:
             //   • Пули: добродетель (Самоконтроль / Смелость), кэп 5.
@@ -104,7 +141,6 @@ namespace RPBot
 
             // Если что-то поменялось на персонаже (атавизм) — сохранить и
             // синхронизировать открытые DM-блоки (атавизм виден в листе/блоках).
-            var guildId = component.GuildId ?? 0UL;
             await _storage.UpsertAsync(character).ConfigureAwait(false);
             await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
 
@@ -128,7 +164,14 @@ namespace RPBot
             };
 
             var embed = VampireFrenzyEmbed.Build(character, status);
-            await component.RespondAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
+            if (deferred)
+            {
+                await component.FollowupAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
+            }
+            else
+            {
+                await component.RespondAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
+            }
         }
 
         /// <summary>Превью значений кубов для embed из фактического броска (без повторного rng).</summary>

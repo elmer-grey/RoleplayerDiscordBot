@@ -20,12 +20,13 @@ internal sealed class VampireMoralityCommands
             await component.RespondAsync("⚠️ Не удалось разобрать кнопку морали.", ephemeral: true);
             return;
         }
-        if (!component.GuildId.HasValue)
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("Кнопки морали работают только на сервере.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
@@ -49,8 +50,9 @@ internal sealed class VampireMoralityCommands
                 var removed = character.Derangements[^1];
                 character.Derangements.RemoveAt(character.Derangements.Count - 1);
                 await storage.UpsertAsync(character);
+                // В DM component.GuildId == null — используем резолвленную guildId.
                 await VampireSyncHelper.RequestDebounceAsync(
-                    component.GuildId!.Value, charId, component.User.Id);
+                    resolvedGuildId, charId, component.User.Id);
                 await component.RespondAsync($"✅ Удалено расстройство «{removed}».",
                     components: VampireMoralityComponents.Build(charId), ephemeral: true);
                 return;
@@ -63,7 +65,7 @@ internal sealed class VampireMoralityCommands
                 return;
 
             case MoralityAction.ConscienceCheck:
-                await HandleConscienceCheckAsync(component, storage, character, charId);
+                await HandleConscienceCheckAsync(component, storage, character, charId, resolvedGuildId);
                 return;
         }
     }
@@ -76,7 +78,8 @@ internal sealed class VampireMoralityCommands
         SocketMessageComponent component,
         VampireStorage storage,
         VampireCharacter character,
-        Guid charId)
+        Guid charId,
+        ulong resolvedGuildId)
     {
         var currentHumanity = VampireFinishingResolver.ComputeHumanity(character);
         var poolSize = VampireConscienceResolver.ConscienceDicePool(character, currentHumanity);
@@ -97,8 +100,9 @@ internal sealed class VampireMoralityCommands
 
         var applied = VampireMoralityResolver.ApplyConscience(character, apply);
         await storage.UpsertAsync(character);
+        // В DM component.GuildId == null — используем резолвленную guildId.
         await VampireSyncHelper.RequestDebounceAsync(
-            component.GuildId!.Value, charId, component.User.Id);
+            resolvedGuildId, charId, component.User.Id);
 
         var embed = VampireEmbeds.BuildConscienceCheckEmbed(character, poolSize, roll, conscienceResult, apply, applied);
 
@@ -116,12 +120,13 @@ internal sealed class VampireMoralityCommands
             await component.RespondAsync("⚠️ Не удалось разобрать выбор расстройства.", ephemeral: true);
             return;
         }
-        if (!component.GuildId.HasValue)
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId.Value);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("Мораль работает только на сервере.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId.Value);
         if (character == null)
         {
@@ -153,8 +158,9 @@ internal sealed class VampireMoralityCommands
         }
         character.Derangements.Add(picked);
         await storage.UpsertAsync(character);
+        // В DM component.GuildId == null — используем резолвленную guildId.
         await VampireSyncHelper.RequestDebounceAsync(
-            component.GuildId!.Value, charId.Value, component.User.Id);
+            resolvedGuildId, charId.Value, component.User.Id);
         await component.RespondAsync($"✅ Добавлено расстройство «{picked}».",
             components: VampireMoralityComponents.Build(charId.Value), ephemeral: true);
     }

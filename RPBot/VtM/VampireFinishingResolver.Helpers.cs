@@ -104,6 +104,7 @@ public static partial class VampireFinishingResolver
                     int next = Math.Max(0, newValue);
                     if (next <= 0) draft.Attributes.Remove(field);
                     else draft.Attributes[field] = next;
+                    LogFreebieChange(draft, target, field, next);
                     return true;
                 }
             case FreebieTarget.Ability:
@@ -119,6 +120,7 @@ public static partial class VampireFinishingResolver
                     int next = Math.Max(0, newValue);
                     if (next <= 0) draft.Attributes.Remove(field);
                     else draft.Attributes[field] = next;
+                    LogFreebieChange(draft, target, field, next);
                     return true;
                 }
             case FreebieTarget.Discipline:
@@ -126,26 +128,37 @@ public static partial class VampireFinishingResolver
                 // Иначе IsDisciplinesComplete (Шаг 4.1) сломается: он считает sum(Disciplines) == 3.
                 if (newValue <= 0) draft.FreebieDisciplines.Remove(field);
                 else draft.FreebieDisciplines[field] = newValue;
+                LogFreebieChange(draft, target, field, newValue);
                 return true;
             case FreebieTarget.Background:
                 // Freebie-бонус пишется ТОЛЬКО в FreebieBackgrounds, не в Backgrounds.
                 // Иначе IsBackgroundsComplete (Шаг 4.2) сломается: он считает sum(Backgrounds) == 5.
                 if (newValue <= 0) draft.FreebieBackgrounds.Remove(field);
                 else draft.FreebieBackgrounds[field] = newValue;
+                LogFreebieChange(draft, target, field, newValue);
                 return true;
             case FreebieTarget.Virtue:
                 if (newValue <= 0) draft.Virtues.Remove(field);
                 else draft.Virtues[field] = newValue;
+                LogFreebieChange(draft, target, field, newValue);
                 return true;
             case FreebieTarget.Humanity:
                 draft.HumanityBonus = newValue;
+                LogFreebieChange(draft, target, field, newValue);
                 return true;
             case FreebieTarget.Willpower:
                 draft.WillpowerBonus = newValue;
+                LogFreebieChange(draft, target, field, newValue);
                 return true;
         }
         error = $"Неизвестная цель: {target}";
         return false;
+    }
+
+    private static void LogFreebieChange(VampireCharacter draft, FreebieTarget target, string field, int newValue)
+    {
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Freebie {target} '{field}' → {newValue} for {draft?.PlayerName}#{draft?.PlayerId} clan={draft?.Clan} left={RemainingFreebies(draft)}");
     }
 
     /// <summary>Полный список строк «уже потрачено» для UI.</summary>

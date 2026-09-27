@@ -727,6 +727,67 @@ public class VampireAdvantagesTests
         Assert.Contains("Шаге 1", msg);
     }
 
+        [Fact]
+        public void Status_Caitiff_RenamedDiscipline_ReflectsFreebieBonus()
+        {
+            // Регрессия: при переименовании «Дисциплина 3» → «Затмение» через
+            // RenameCaitiffDiscipline в Disciplines["Затмение"] = 1. Затем в
+            // Шаге 5 игрок добавил freebie-очко — FreebieDisciplines["Затмение"] = 1.
+            // Дот-строка в статусе Шага 4.1 должна показывать объединённое
+            // значение (●●), как и SelectMenu. Раньше читалось напрямую из
+            // Disciplines, и точка от freebie не отображалась.
+            var d = NewDraft("Каитиф");
+            var ren = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 3", "Затмение");
+            Assert.True(ren.IsSuccess, ren.Message);
+
+            // Симулируем freebie-добавку (Шаг 5).
+            if (d.FreebieDisciplines == null) d.FreebieDisciplines = new System.Collections.Generic.Dictionary<string, int>(System.StringComparer.Ordinal);
+            d.FreebieDisciplines["Затмение"] = 1;
+
+            var msg = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(d);
+            var dotRow = msg.Split('\n')
+                .FirstOrDefault(l => l.Contains("Затмение"));
+            Assert.NotNull(dotRow);
+            // 2 закрашенных точки из 5 (● = U+25CF, ○ = U+25CB).
+            Assert.Contains("●●○○○", dotRow!);
+        }
+
+        [Fact]
+        public void Status_Caitiff_RenamedTwice_StillShowsDots()
+        {
+            // Регрессия: реальный сценарий — игрок сначала переименовал
+            // «Дисциплина 3» → «Затмени» (опечатка), увидел точку, потом
+            // решил исправить → ещё раз переименовал в «Затмение».
+            // CaitiffDisciplineRenames[oldName] обновлялся с ключом
+            // «Затмени», поэтому в статусе Шага 4.1 слот «Затмение»
+            // не находился и показывался как пустая заглушка «○○○○○»
+            // вместо «●○○○○». Фикс: при повторном переименовании
+            // резолвим каталожный слот через обратную ссылку в renames
+            // и обновляем маппинг под новое имя.
+            var d = NewDraft("Каитиф");
+            var r1 = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Дисциплина 3", "Затмени");
+            Assert.True(r1.IsSuccess, r1.Message);
+            var r2 = VampireAdvantagesResolver.RenameCaitiffDiscipline(d, "Затмени", "Затмение");
+            Assert.True(r2.IsSuccess, r2.Message);
+
+            // В SelectMenu «Затмени» больше нет — только «Затмение».
+            var selectable = VampireAdvantagesResolver.SelectableDisciplineSlots(d);
+            Assert.DoesNotContain("Затмени", selectable);
+            Assert.Contains("Затмение", selectable);
+
+            // В статус-сообщении Шага 4.1 строка «Затмение» должна иметь
+            // одну закрашенную точку (●○○○○), а не пустую заглушку.
+            var msg = VampireAdvantagesResolver.BuildDisciplinesStatusMessage(d);
+            var dotRow = msg.Split('\n')
+                .FirstOrDefault(l => l.Contains("Затмение"));
+            Assert.NotNull(dotRow);
+            Assert.Contains("●○○○○", dotRow!);
+
+            // CaitiffDisciplineRenames должна указывать напрямую
+            // от каталожного слота к финальному имени.
+            Assert.Equal("Затмение", d.CaitiffDisciplineRenames["Дисциплина 3"]);
+        }
+
     // ── Каталог: стандартные фоны VtM V20 (13 шт.) ────────────────────
 
     [Fact]

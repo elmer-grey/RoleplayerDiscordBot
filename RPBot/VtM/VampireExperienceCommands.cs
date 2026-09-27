@@ -19,12 +19,13 @@ internal sealed class VampireExperienceCommands
             await component.RespondAsync("⚠️ Не удалось разобрать кнопку опыта.", ephemeral: true);
             return;
         }
-        if (!component.GuildId.HasValue)
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("Кнопки опыта работают только на сервере.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
@@ -59,13 +60,23 @@ internal sealed class VampireExperienceCommands
             return;
         }
 
-        var guildId = modal.GuildId ?? (modal.User as SocketGuildUser)?.Guild.Id;
-        if (!guildId.HasValue)
+        // Модалка опыта открывается из блока в DM (лист с кнопками). modal.GuildId в DM
+        // равен null — резолвим гильду так же, как для кнопок.
+        ulong guildId;
+        if (modal.GuildId.HasValue)
         {
-            await modal.RespondAsync("Модалка доступна только на сервере.", ephemeral: true);
-            return;
+            guildId = modal.GuildId.Value;
         }
-        var storage = await VampireStorageCache.GetAsync(guildId.Value);
+        else
+        {
+            guildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(modal.User.Id, charId);
+            if (guildId == 0)
+            {
+                await modal.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: true);
+                return;
+            }
+        }
+        var storage = await VampireStorageCache.GetAsync(guildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {

@@ -52,7 +52,10 @@ internal static class DmBlockToggle
                 // Сообщение уже удалено / нет прав — не критично.
             }
             await index.ClearAsync(characterId.ToString("N"), kind);
-            await component.RespondAsync("Скрыл блок.", ephemeral: true);
+            // Отвечаем пустым defer'ом: Discord уведомлён, но пользователь
+            // не видит «Скрыл блок.» — этот текст дублировал то, что и так видно
+            // глазами (сообщение исчезло в DM).
+            await component.DeferAsync();
             return "closed";
         }
 
@@ -70,7 +73,8 @@ internal static class DmBlockToggle
         var msg2 = await dm.SendMessageAsync(embed: embed, components: components);
         await index.SetAsync(characterId.ToString("N"), kind, dm.Id, msg2.Id);
 
-        await component.RespondAsync("Открыл блок в личке.", ephemeral: true);
+        // Без текстового подтверждения — пользователь видит само сообщение в DM.
+        await component.DeferAsync();
         return "opened";
     }
 }

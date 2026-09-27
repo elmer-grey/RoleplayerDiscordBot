@@ -43,11 +43,12 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         builder.Add(new SlashCommandBuilder()
             .WithName("vampire_damage")
             .WithDescription(
-                "Рассчитать урон V20: база + max(0, успехи−1). " +
-                "Манёвр подставит базу и тип автоматически.")
+                "Рассчитать урон V20: pool = база_манёвра + max(0, успехи−1). " +
+                "`attack` — это кол-во успехов атаки (не кубиков). " +
+                "Точность манёвра — модификатор к броскам атаки, не к урону.")
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("attack")
-                .WithDescription("Успехи проверки атаки (≥0).")
+                .WithDescription("Успехи проверки атаки (≥0). Не число кубиков.")
                 .WithType(ApplicationCommandOptionType.Integer)
                 .WithRequired(true))
             .AddOption(new SlashCommandOptionBuilder()
@@ -91,7 +92,17 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         builder.Add(new SlashCommandBuilder()
             .WithName("vampire_combat_help")
-            .WithDescription("Справка по формуле боевой проверки, манёврам и таблицам VtM V20."));
+            .WithDescription(
+                "Справка по формуле боевой проверки, манёврам и таблицам VtM V20 " +
+                "(1/3 — фазы+формула+здоровье, 2/3 — манёвры, 3/3 — оружие и броня).")
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName("page")
+                .WithDescription("Страница справки (1..3). По умолчанию 1.")
+                .WithType(ApplicationCommandOptionType.Integer)
+                .WithRequired(false)
+                .AddChoice("1 — фазы, формула, здоровье", 1)
+                .AddChoice("2 — манёвры ближнего и дистанционного боя", 2)
+                .AddChoice("3 — оружие и броня", 3)));
 
         builder.Add(BuildChoiceCommand(
             "vampire_maneuver",
@@ -161,14 +172,16 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         if (!TryGetInt(command, "attack", out var attack))
         {
             await command.RespondAsync(
-                "Параметр `attack` должен быть целым числом.",
+                "Параметр `attack` должен быть целым числом " +
+                "(количество успехов проверки атаки, не число кубиков).",
                 ephemeral: true);
             return true;
         }
         if (attack < 0)
         {
             await command.RespondAsync(
-                "Параметр `attack` не может быть отрицательным.",
+                "Параметр `attack` не может быть отрицательным " +
+                "(это количество успехов проверки атаки).",
                 ephemeral: true);
             return true;
         }
@@ -352,13 +365,29 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         VampireCombatDamageResolver.Pool pool;
         try
         {
-            pool = VampireCombatDamageResolver.ComputePool(resolvedBase, attack);
-        }
-        catch (ArgumentOutOfRangeException ex)
-        {
-            await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: true);
-            return true;
-        }
+                    // Бонус манёвра «к пулу» (например, «Короткая очередь» = +2d10, V20 стр. 301 + 309).
+                    // Подмешивается на уровне ComputePool — это фиксированная добавка в d10,
+                    // а НЕ модификатор к броскам атаки (это поле Accuracy).
+                    var maneuverPoolBonus = resolvedManeuver?.DamagePoolBonus ?? 0;
+                    // Accuracy манёвра (например, +1 у «Короткой очереди», V20 стр. 309) —
+                    // модификатор к броскам **атаки**, не к урону. Бот сам прибавляет
+                    // его к введённым успехам атаки, чтобы игрок не считал вручную.
+                    // Поле Maneuver.Accuracy хранится как «грязное» смещение —
+                    // анализируем строку Stat/DamageFormula; чтобы не плодить поля,
+                    // пока читаем через рефлексию (приватный геттер), см.ниже.
+                    var maneuverAccuracy = 0;
+                    if (resolvedManeuver != null)
+                    {
+                        maneuverAccuracy = resolvedManeuver.Accuracy;
+                    }
+                    var effectiveAttack = Math.Max(0, attack + maneuverAccuracy);
+                    pool = VampireCombatDamageResolver.ComputePool(resolvedBase, effectiveAttack, maneuverPoolBonus);
+                }
+                catch (ArgumentOutOfRangeException ex)
+                {
+                    await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: true);
+                    return true;
+                }
 
         var rng = new SystemRandomAdapter();
         var dice = Enumerable.Range(0, pool.DamagePoolSize)
@@ -381,8 +410,13 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         eb.AddField(
             "Формула",
-            $"база ({pool.BaseManeuver}) + max(0, успехи−1) ({pool.ExcessSuccesses}) = **{pool.DamagePoolSize}**",
-            inline: false);
+                    $"база ({pool.BaseManeuver})" +
+                    (resolvedManeuver?.Accuracy is var acc and not 0
+                        ? $" + точность манёвра ({acc:+#;-#;0})"
+                        : "") +
+                    (pool.DamagePoolBonus > 0 ? $" + бонус манёвра ({pool.DamagePoolBonus})" : "") +
+                    $" + max(0, успехи−1) ({pool.ExcessSuccesses}) = **{pool.DamagePoolSize}**",
+                    inline: false);
 
         eb.AddField("Доп. успехи", pool.ExcessSuccesses.ToString(), inline: true);
 
@@ -509,10 +543,31 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
     private static async Task<bool> HandleHelpAsync(SocketSlashCommand command)
     {
-        var lines = VampireCombatDamageResolver.BuildHelpLines();
+        if (TryGetInt(command, "page", out var page))
+        {
+            if (page < 1) page = 1;
+            if (page > VampireCombatDamageResolver.HelpPageCount)
+                page = VampireCombatDamageResolver.HelpPageCount;
+        }
+        else
+        {
+            page = 1;
+        }
+        var eb = BuildHelpEmbed(page);
+        var components = BuildHelpNav(page);
+        await command.RespondAsync(embed: eb, components: components, ephemeral: true);
+        return true;
+    }
+
+    /// <summary>
+    /// Собрать embed одной страницы справки по боевой механике V20.
+    /// </summary>
+    public static Embed BuildHelpEmbed(int page)
+    {
+        var lines = VampireCombatDamageResolver.BuildHelpPage(page);
         var eb = new EmbedBuilder
         {
-            Title = "📖 Боевая механика VtM V20",
+            Title = VampireCombatDamageResolver.HelpPageTitle(page),
             Color = new Color(0x808080),
         };
         eb.Description = string.Join("\n", lines);
@@ -520,8 +575,26 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         {
             Text = "Источник: v20_p280-320.txt, стр. 300-312.",
         };
-        await command.RespondAsync(embed: eb.Build(), ephemeral: true);
-        return true;
+        return eb.Build();
+    }
+
+    /// <summary>
+    /// Кнопки ◀ / ▶ для переключения страниц справки.
+    /// CustomId вида <c>vcombat_help:{page}</c> обрабатывается
+    /// в <see cref="Program.HandleButtonExecuted"/>.
+    /// </summary>
+    public static MessageComponent BuildHelpNav(int page)
+    {
+        var prevPage = page <= 1 ? VampireCombatDamageResolver.HelpPageCount : page - 1;
+        var nextPage = page >= VampireCombatDamageResolver.HelpPageCount ? 1 : page + 1;
+        var b = new ComponentBuilder();
+        b.WithButton("◀ Назад", $"vcombat_help:{prevPage}", ButtonStyle.Secondary,
+            disabled: false);
+        b.WithButton($"{page}/{VampireCombatDamageResolver.HelpPageCount}",
+            "vcombat_help_cur", ButtonStyle.Secondary, disabled: true);
+        b.WithButton("▶ Вперёд", $"vcombat_help:{nextPage}", ButtonStyle.Secondary,
+            disabled: false);
+        return b.Build();
     }
 
     private static async Task<bool> HandleManeuverAsync(SocketSlashCommand command)

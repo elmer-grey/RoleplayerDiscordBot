@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -40,6 +41,36 @@ public static class VampireRollChannelPublisher
         _client = client;
         ChannelGetter = DefaultChannelGetter;
     }
+
+        /// <summary>
+        /// Карта «сообщение-embed» → «сообщение с PNG-кубами».
+        /// <para>При обновлении броска (переброс за волю / повтор) старое
+        /// PNG-сообщение удаляется, а новое записывается в карту вместо него —
+        /// иначе после каждого действия в канале висит «лента» картинок
+        /// предыдущих результатов, что мешает читать ленту бросков.</para>
+        /// </summary>
+        private static readonly ConcurrentDictionary<ulong, ulong> AttachmentsByRollMessageId = new();
+
+        /// <summary>
+        /// Регистрирует уже существующее сообщение с PNG для указанного
+        /// roll-сообщения (используется из <c>VampireRollSlashModule</c>
+        /// при первом броске, когда PNG публикуется отдельным каналом).
+        /// </summary>
+        public static void TrackAttachment(ulong rollMessageId, ulong attachmentMessageId)
+        {
+            if (rollMessageId == 0 || attachmentMessageId == 0) return;
+            AttachmentsByRollMessageId[rollMessageId] = attachmentMessageId;
+        }
+
+        /// <summary>
+        /// Забыть привязку PNG-сообщения к roll-сообщению. Вызывайте,
+        /// когда roll-сообщение окончательно «закрыто» (GOTO/Готово/TTL).
+        /// </summary>
+        public static void ForgetAttachment(ulong rollMessageId)
+        {
+            if (rollMessageId == 0) return;
+            AttachmentsByRollMessageId.TryRemove(rollMessageId, out _);
+        }
 
     private static ITextChannel? DefaultChannelGetter(ulong channelId)
     {
@@ -213,7 +244,16 @@ public static class VampireRollChannelPublisher
         {
             try
             {
-                await channel.SendFilesAsync(extraAttachments);
+                var attachmentMsg = await channel.SendFilesAsync(extraAttachments,
+                    messageReference: new MessageReference(
+                        msg.Id,
+                        failIfNotExists: false),
+                    allowedMentions: AllowedMentions.None);
+                // Запоминаем связь embed↔PNG, чтобы при следующем действии
+                // (переброс за волю / повтор) старое PNG-сообщение было удалено.
+                // Раньше (согласование 2026-09-27) эта связь не регистрировалась,
+                // и в ленте висели дубли картинок по каждому reroll.
+                TrackAttachment(msg.Id, attachmentMsg.Id);
             }
             catch (Exception)
             {
@@ -318,20 +358,44 @@ public static class VampireRollChannelPublisher
             try
             {
                 var channel = targetMessage.Channel as ITextChannel;
-                if (channel != null)
-                {
-                    await channel.SendFilesAsync(extraAttachments,
-                        messageReference: new MessageReference(
-                            targetMessage.Id,
-                            failIfNotExists: false),
-                        allowedMentions: AllowedMentions.None);
+                        if (channel == null) return true;
+
+                        // Удаляем прошлое PNG-сообщение для этого roll-сообщения,
+                        // чтобы в ленте не висела «гирлянда» картинок предыдущих
+                        // результатов (перебросы за волю / повторы). Делаем
+                        // best-effort: если уже удалено / бот потерял доступ —
+                        // тихо продолжаем.
+                        if (AttachmentsByRollMessageId.TryGetValue(targetMessage.Id, out var oldAttachmentId)
+                            && oldAttachmentId != 0 && oldAttachmentId != targetMessage.Id)
+                        {
+                            try
+                            {
+                                var old = await channel.GetMessageAsync(oldAttachmentId);
+                                if (old is IUserMessage oldMsg)
+                                    await oldMsg.DeleteAsync();
+                            }
+                            catch
+                            {
+                                // Не нашли / нет прав — едем дальше.
+                            }
+                            AttachmentsByRollMessageId.TryRemove(targetMessage.Id, out _);
+                        }
+
+                        var sent = await channel.SendFilesAsync(extraAttachments,
+                            messageReference: new MessageReference(
+                                targetMessage.Id,
+                                failIfNotExists: false),
+                            allowedMentions: AllowedMentions.None);
+
+                        // Запоминаем ID нового PNG — при следующем действии оно будет удалено.
+                        if (sent != null)
+                            AttachmentsByRollMessageId[targetMessage.Id] = sent.Id;
+                    }
+                    catch
+                    {
+                        // embed уже обновлён; PNG — best-effort.
+                    }
                 }
+                return true;
             }
-            catch
-            {
-                // embed уже обновлён; PNG — best-effort.
-            }
-        }
-        return true;
-    }
 }

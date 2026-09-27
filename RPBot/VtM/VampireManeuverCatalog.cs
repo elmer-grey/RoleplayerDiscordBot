@@ -53,11 +53,11 @@ public static class VampireManeuverCatalog
     {
         new("беглый_огонь",      "Беглый огонь",   RangedKind.Attack,   "Ловкость + Стрельба",     0, "Оружие",         DamageType.Lethal,
             "Пул делится на количество выстрелов, до предела скорострельности."),
-        new("короткая_очередь",  "Короткая очередь", RangedKind.Attack, "Ловкость + Стрельба",     2, "Оружие",         DamageType.Lethal,
-            "+2d10 к пулу, +1 к сложности, расход 3 патронов."),
-        new("длинная_очередь",   "Длинная очередь",  RangedKind.Attack, "Ловкость + Стрельба",     10, "Оружие",        DamageType.Lethal,
-            "+10d10 к пулу, +2 к сложности, расход ≥50% магазина."),
-        new("обстрел",           "Обстрел",        RangedKind.Attack,   "Ловкость + Стрельба",     10, "Особый",         DamageType.Lethal,
+        new("короткая_очередь",  "Короткая очередь", RangedKind.Attack, "Ловкость + Стрельба",     0, "Оружие",         DamageType.Lethal,
+                    "+2d10 к пулу, +1 к сложности, расход 3 патронов.", DamagePoolBonus: 2),
+        new("длинная_очередь",   "Длинная очередь",  RangedKind.Attack, "Ловкость + Стрельба",     0, "Оружие",        DamageType.Lethal,
+                    "+10d10 к пулу, +2 к сложности, расход ≥50% магазина.", DamagePoolBonus: 10),
+        new("обстрел",           "Обстрел",        RangedKind.Attack,   "Ловкость + Стрельба",     0, "Особый",         DamageType.Lethal,
             "+10d10 к пулу, +2 к сложности. Пул делится между целями, минимум 1d10 каждой."),
         new("наведение",         "Наведение",      RangedKind.Support,  "Ловкость + Стрельба",     0, "—",              DamageType.None,
             "Целый ход. +1d10 на следующий выстрел (макс Восприятие); с оптикой — первый выстрел +3d10."),
@@ -107,24 +107,41 @@ public static class VampireManeuverCatalog
             "Если вонзить в сердце, может парализовать вампира. Сл. 9, нужно нанести 3 повреждения."),
     };
 
-    /// <summary>Таблица дистанционного оружия (V20, стр. 311).</summary>
+    /// <summary>Таблица дистанционного оружия (V20, стр. 311).
+    /// Значения <c>Range</c> — оптимальная дистанция (м), <c>MaxRange</c> —
+        /// предельная (×2). До правки Bug #17 поля были перепутаны местами.
+        /// Эталон — V20 Core, стр. 311 (таблица «Дистанционное оружие»).</summary>
+        ///
+        /// Шпаргалка по стр. 311:
+        ///   Тип                Урон    Дист.    Скор.  Боезапас
+        ///   Лёгкий револьвер    4      12 (×2=24)   3     6
+        ///   Тяжёлый револьвер   6      35 (×2=70)   2     6
+        ///   Лёгкий пист-сам.   4      20 (×2=40)   4    15+1
+        ///   Тяжёлый пист-сам.  5      25 (×2=50)   3    13+1
+        ///   Винтовка           8     200 (×2=400)  3    13+1
+        ///   Лёгкий ПП          4      20 (×2=40)   3    17+1
+        ///   Тяжёлый ПП         4      50 (×2=100)  3    30+1
+        ///   Автомат            7     150 (×2=300)  5    30+1
+        ///   Дробовик           8      20 (×2=40)   1     5+1
+        ///   Самозар. дробовик  8      20 (×2=40)   3     6+1
+        ///   Арбалет            5      20 (×2=40)   1     1
     public static readonly IReadOnlyList<Weapon> RangedWeapons = new Weapon[]
     {
-        Weapon.CreateRanged("легкий_револьвер",        "Лёгкий револьвер (Смит-Вессон М36, .38)",          4, 12, 2, 3,  6,  "ВК", DamageType.Lethal,
+        Weapon.CreateRanged("легкий_револьвер",        "Лёгкий револьвер (Смит-Вессон М36, .38)",          4, 12, 24, 3,  6,  "ВК", DamageType.Lethal,
             "Смертным — тяжёлые; вампирам — лёгкие, кроме выстрела в голову."),
-        Weapon.CreateRanged("тяжелый_револьвер",       "Тяжёлый револьвер (Ругер Редхок, .44)",             6, 35, 7, 2,  6,  "ПК", DamageType.Lethal),
-        Weapon.CreateRanged("легкий_саморез_пистолет", "Лёгкий самозарядный пистолет (HK USP, 9мм)",        4, 20, 4, 4,  15, "ВК", DamageType.Lethal),
-        Weapon.CreateRanged("тяжелый_саморез_пистолет","Тяжёлый самозарядный пистолет (Springfield XD, .45)",5, 25, 5, 3,  13, "ПК", DamageType.Lethal),
-        Weapon.CreateRanged("винтовка",                "Винтовка (Beretta Tikka T3, .30-06)",                8, 200, 40,1,  3,  "Н", DamageType.Lethal),
-        Weapon.CreateRanged("легкий_пп",               "Лёгкий пистолет-пулемёт (Glock 18, 9мм)",           4, 20, 4, 3,  17, "ПК", DamageType.Lethal,
+        Weapon.CreateRanged("тяжелый_револьвер",       "Тяжёлый револьвер (Ругер Редхок, .44)",             6, 35, 70, 2,  6,  "ПК", DamageType.Lethal),
+        Weapon.CreateRanged("легкий_саморез_пистолет", "Лёгкий самозарядный пистолет (HK USP, 9мм)",        4, 20, 40, 4,  15, "ВК", DamageType.Lethal),
+        Weapon.CreateRanged("тяжелый_саморез_пистолет","Тяжёлый самозарядный пистолет (Springfield XD, .45)",5, 25, 50, 3,  13, "ПК", DamageType.Lethal),
+        Weapon.CreateRanged("винтовка",                "Винтовка (Beretta Tikka T3, .30-06)",                8, 200, 400, 3, 13,  "Н", DamageType.Lethal),
+        Weapon.CreateRanged("легкий_пп",               "Лёгкий пистолет-пулемёт (Glock 18, 9мм)",           4, 20, 40, 3,  17, "ПК", DamageType.Lethal,
             "Поддерживает очереди и обстрел."),
-        Weapon.CreateRanged("тяжелый_пп",              "Тяжёлый пистолет-пулемёт (HK MP5, 9мм)",            4, 50, 10,3,  30, "ПП", DamageType.Lethal,
+        Weapon.CreateRanged("тяжелый_пп",              "Тяжёлый пистолет-пулемёт (HK MP5, 9мм)",            4, 50, 100, 3, 30, "ПП", DamageType.Lethal,
             "Поддерживает очереди и обстрел."),
-        Weapon.CreateRanged("автомат",                 "Автомат (FN SCAR, 5.56 НАТО)",                      7, 150, 30,3,  30, "Н",  DamageType.Lethal,
+        Weapon.CreateRanged("автомат",                 "Автомат (FN SCAR, 5.56 НАТО)",                      7, 150, 300, 5, 30, "Н",  DamageType.Lethal,
             "Поддерживает очереди и обстрел."),
-        Weapon.CreateRanged("дробовик",                "Дробовик (Remington 870, 12-й калибр)",             8, 20,  4, 1,  5,  "ПП", DamageType.Lethal),
-        Weapon.CreateRanged("саморез_дробовик",        "Самозарядный дробовик (Benelli M4, 12-й калибр)",   8, 20,  4, 3,  6,  "ПП", DamageType.Lethal),
-        Weapon.CreateRanged("арбалет",                 "Арбалет",                                            5, 20,  4, 1,  1,  "ПП", DamageType.Lethal,
+        Weapon.CreateRanged("дробовик",                "Дробовик (Remington 870, 12-й калибр)",             8, 20, 40, 1,  5,  "ПП", DamageType.Lethal),
+        Weapon.CreateRanged("саморез_дробовик",        "Самозарядный дробовик (Benelli M4, 12-й калибр)",   8, 20, 40, 3,  6,  "ПП", DamageType.Lethal),
+        Weapon.CreateRanged("арбалет",                 "Арбалет",                                            5, 20, 40, 1,  1,  "ПП", DamageType.Lethal,
             "Перезаряжается 5 ходов. Стрелой можно пронзить сердце вампира. В голову/сердце — лёгкие, иначе тоже лёгкие; смертным — всегда тяжёлые."),
     };
 
@@ -210,7 +227,13 @@ public sealed record Maneuver(
     int Accuracy,
     string DamageFormula,
     DamageType DamageKind,
-    string? Notes = null)
+    string? Notes = null,
+    /// <summary>
+    /// Фиксированная добавка к пулу урона в d10 (V20 стр. 301 + 309).
+    /// Например, «Короткая очередь» = +2d10, «Длинная очередь» = +10d10.
+    /// По умолчанию 0 — обычные манёвры без бонуса к пулу.
+    /// </summary>
+    int DamagePoolBonus = 0)
 {
     /// <summary>Ищет манёвр по ключу в коллекции.</summary>
     public static Maneuver? Find(IReadOnlyList<Maneuver> list, string key)
@@ -306,10 +329,26 @@ public sealed record Weapon
         };
 
     /// <summary>Создать запись дистанционного оружия.</summary>
+    /// <remarks>
+    /// Bug #17: <c>maxRange</c> должен быть ≥ <c>range</c> — оптимальная
+    /// дистанция не может быть больше предельной. Раньше поля в каталоге
+    /// были перепутаны (напр. винтовка .30-06 — 200/40), и игрок видел
+    /// абсурдное «Дистанция 200 м (макс 40)». Если параметры пришли
+    /// в обратном порядке, метод логирует предупреждение и автоматически
+    /// их меняет, чтобы старые тестовые данные не падали.
+    /// </remarks>
     public static Weapon CreateRanged(
         string key, string name, int damageBase, int range, int maxRange,
         int rateOfFire, int magazine, string concealment, DamageType damageType, string? notes = null)
-        => new()
+    {
+        if (maxRange < range)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[VampireManeuverCatalog] Weapon '{name}' (key='{key}'): " +
+                $"maxRange={maxRange} < range={range}. Меняю местами (V20 стр. 311).");
+            (range, maxRange) = (maxRange, range);
+        }
+        return new()
         {
             Key = key,
             Name = name,
@@ -324,4 +363,5 @@ public sealed record Weapon
             Magazine = magazine,
             Notes = notes,
         };
+    }
 }

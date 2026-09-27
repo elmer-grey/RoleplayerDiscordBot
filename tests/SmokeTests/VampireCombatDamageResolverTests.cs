@@ -141,4 +141,63 @@ public class VampireCombatDamageResolverTests
         Assert.Contains("Револьвер", joined, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("брони", joined, StringComparison.OrdinalIgnoreCase);
     }
+
+    // ─── BuildHelpPage — пагинация /vampire_combat_help ──────────────
+    // Bug #15: один embed превышал лимит 4096 символов; разбили на 3 страницы.
+
+    [Fact]
+    public void HelpPageCount_IsThree()
+    {
+        Assert.Equal(3, VampireCombatDamageResolver.HelpPageCount);
+    }
+
+    [Fact]
+    public void BuildHelpPage_Page1_HasFormulaAndHealth()
+    {
+        var lines = VampireCombatDamageResolver.BuildHelpPage(1);
+        var joined = string.Join("\n", lines);
+        Assert.Contains("формула урона", joined, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Здоровье", joined, StringComparison.OrdinalIgnoreCase);
+        // На странице 1 нет оружия/брони.
+        Assert.DoesNotContain("Револьвер", joined, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("брони", joined, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildHelpPage_Page2_HasManeuvers()
+    {
+        var lines = VampireCombatDamageResolver.BuildHelpPage(2);
+        var joined = string.Join("\n", lines);
+        Assert.Contains("Укус", joined, StringComparison.Ordinal);
+        Assert.Contains("Парирование", joined, StringComparison.Ordinal);
+        Assert.Contains("Длинная очередь", joined, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHelpPage_Page3_HasArmorAndWeapons()
+    {
+        var lines = VampireCombatDamageResolver.BuildHelpPage(3);
+        var joined = string.Join("\n", lines);
+        Assert.Contains("брони", joined, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Револьвер", joined, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildHelpPage_OutOfRange_Clamped()
+    {
+        var p0 = VampireCombatDamageResolver.BuildHelpPage(0);
+        var pNeg = VampireCombatDamageResolver.BuildHelpPage(-5);
+        var pBig = VampireCombatDamageResolver.BuildHelpPage(99);
+
+        Assert.Equal(p0, pNeg);
+        Assert.Equal(VampireCombatDamageResolver.BuildHelpPage(1), pNeg);
+        Assert.Equal(VampireCombatDamageResolver.BuildHelpPage(3), pBig);
+    }
+
+    [Fact]
+    public void HelpPageTitle_EncodesPageNumber()
+    {
+        Assert.Contains("1/3", VampireCombatDamageResolver.HelpPageTitle(1));
+        Assert.Contains("3/3", VampireCombatDamageResolver.HelpPageTitle(3));
+    }
 }

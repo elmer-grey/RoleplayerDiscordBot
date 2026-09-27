@@ -27,12 +27,13 @@ public sealed class VampireDescriptionCommands
             await component.RespondAsync("⚠️ Не удалось разобрать кнопку описания.", ephemeral: true);
             return;
         }
-        if (!component.GuildId.HasValue)
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
+        if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("Кнопки работают только на сервере.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
             return;
         }
-        var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
+        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {

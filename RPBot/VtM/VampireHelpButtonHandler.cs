@@ -22,43 +22,71 @@ namespace RPBot.VtM
                 return;
             }
 
-            switch (action)
+            // Поднимаем 3-сек окно до 15 минут: иначе тяжёлый Build (читает JSON,
+            // реестр, draft) + UpdateAsync не укладываются в срок — Discord показывает
+            // «Приложение не отвечает», хотя handler штатно отрабатывает.
+            bool deferred = false;
+            try
             {
-                case "select":
+                await component.DeferAsync(ephemeral: true);
+                deferred = true;
+            }
+            catch
+            {
+                // Уже ответили/обработали — продолжаем без deferral.
+            }
+
+            try
+            {
+                switch (action)
                 {
-                    var v = component.Data?.Values;
-                                    if (v != null)
+                    case "select":
                     {
-                                        foreach (var chosenRaw in v)
-                                        {
-                                            if (!string.IsNullOrEmpty(chosenRaw)
-                                                && chosenRaw.StartsWith(VampireHelpComponents.Prefix + ":"))
-                                            {
-                                                sectionKey = chosenRaw.Substring((VampireHelpComponents.Prefix + ":").Length);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    await RenderAsync(component, sectionKey, storage);
-                                    return;
-                                }
-                case "nav":
-                    await RenderAsync(component, sectionKey, storage);
-                    return;
-                case "close":
-                    try { await component.Message.DeleteAsync(); }
-                    catch { /* Удалено / нет прав — игнор. */ }
-                    return;
-                default:
-                    await component.RespondAsync($"⚠️ Неизвестное действие: {action}", ephemeral: true);
-                    return;
+                        var v = component.Data?.Values;
+                        if (v != null)
+                        {
+                            foreach (var chosenRaw in v)
+                            {
+                            if (!string.IsNullOrEmpty(chosenRaw)
+                                && chosenRaw.StartsWith(VampireHelpComponents.Prefix + ":"))
+                            {
+                                sectionKey = chosenRaw.Substring((VampireHelpComponents.Prefix + ":").Length);
+                                break;
+                            }
+                            }
+                        }
+                        await RenderAsync(component, sectionKey, storage, deferred);
+                        return;
+                    }
+                    case "nav":
+                        await RenderAsync(component, sectionKey, storage, deferred);
+                        return;
+                    case "close":
+                        try { await component.Message.DeleteAsync(); }
+                        catch { /* Удалено / нет прав — игнор. */ }
+                        return;
+                    default:
+                        await component.RespondAsync($"⚠️ Неизвестное действие: {action}", ephemeral: true);
+                        return;
+                }
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Discord,
+                    $"vtm_help handler failed: action={action} section={sectionKey} ex={ex.GetType().Name}: {ex.Message}");
+                if (!deferred)
+                {
+                    try { await component.RespondAsync("⚠️ Не удалось обработать кнопку.", ephemeral: true); }
+                    catch { /* best-effort */ }
+                }
             }
         }
 
         private static async Task RenderAsync(
                         SocketMessageComponent component,
                         string sectionKey,
-                        VampireStorage storage)
+                        VampireStorage storage,
+                        bool deferred)
         {
                         var character = TryFindCharacter(component, storage);
                         var embed = VampireHelpEmbed.Build(sectionKey, character);
@@ -73,16 +101,20 @@ namespace RPBot.VtM
                         // — это вызывает COMPONENT_CUSTOM_ID_DUPLICATED у Discord.
                         if (!prevIsCurrent)
                             cb.WithButton("◀ Назад",
-                                VampireHelpComponents.BuildNavId(prev),
-                                ButtonStyle.Secondary);
+                            VampireHelpComponents.BuildNavId(prev),
+                            ButtonStyle.Secondary);
                         if (!nextIsCurrent)
                             cb.WithButton("Вперёд ▶",
-                                VampireHelpComponents.BuildNavId(next),
-                                ButtonStyle.Secondary);
+                            VampireHelpComponents.BuildNavId(next),
+                            ButtonStyle.Secondary);
                         cb.WithButton("Закрыть",
                             $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
                             ButtonStyle.Danger);
 
+            // Не создаём новое сообщение при каждом нажатии: используем UpdateAsync
+            // (обновляет то же сообщение, к которому привязаны кнопки — даже ephemeral).
+            // Раньше FollowupAsync создавал новое ephemeral-сообщение на каждый клик,
+            // и пользователь видел «справка плодит сообщения, но старое не закрывается».
             try
             {
                 await component.UpdateAsync(m =>
@@ -93,6 +125,7 @@ namespace RPBot.VtM
             }
             catch
             {
+                // Фолбэк: исходное сообщение недоступно (например, удалено).
                 await component.RespondAsync(embed: embed, components: cb.Build(), ephemeral: true);
             }
         }

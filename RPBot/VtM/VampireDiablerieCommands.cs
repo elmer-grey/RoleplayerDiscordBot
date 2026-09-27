@@ -40,19 +40,36 @@ internal sealed class VampireDiablerieCommands
             return;
         }
 
-        var genRaw = VampireCommandHelpers.GetString(command, "gen");
-        var humRaw = VampireCommandHelpers.GetString(command, "hum");
-        if (!int.TryParse(genRaw, out var attackerGen))
+        // gen/hum — Integer-опции, поэтому GetString() вернёт null
+        // (раньше команда ругалась «gen должен быть целым числом 3..15»
+        // даже при корректном вводе). Используем TryGetInt.
+        if (!VampireCommandHelpers.TryGetInt(command, "gen", out var attackerGen))
         {
             await command.RespondAsync(
                 "`gen` должен быть целым числом 3..15 (поколение атакующего).",
                 ephemeral: true);
             return;
         }
-        if (!int.TryParse(humRaw, out var attackerHum))
+        if (attackerGen < 3 || attackerGen > 15)
+        {
+            await command.RespondAsync(
+                "`gen` должен быть в диапазоне 3..15 (поколение атакующего). " +
+                $"Получено: {attackerGen}.",
+                ephemeral: true);
+            return;
+        }
+        if (!VampireCommandHelpers.TryGetInt(command, "hum", out var attackerHum))
         {
             await command.RespondAsync(
                 "`hum` должен быть целым числом 1..10 (Человечность или Path атакующего).",
+                ephemeral: true);
+            return;
+        }
+        if (attackerHum < 1 || attackerHum > 10)
+        {
+            await command.RespondAsync(
+                "`hum` должен быть в диапазоне 1..10 (Человечность или Path атакующего). " +
+                $"Получено: {attackerHum}.",
                 ephemeral: true);
             return;
         }
@@ -64,8 +81,21 @@ internal sealed class VampireDiablerieCommands
               || successRaw == "1"
               || string.Equals(successRaw, "yes", StringComparison.OrdinalIgnoreCase);
 
-        var victimGen = await VampireCommandHelpers.TryReadVictimGenerationAsync(guildId.Value, victimOpt.Value.id)
-                        ?? Math.Max(3, attackerGen - 1);
+        var victimGenStored = await VampireCommandHelpers.TryReadVictimGenerationAsync(guildId.Value, victimOpt.Value.id);
+        int victimGen;
+        if (victimGenStored is { } stored)
+        {
+            victimGen = stored;
+        }
+        else
+        {
+            // Жертва без листа персонажа (например, бот, NPC, мастер).
+            // По V20 стр. 311 диаблери выгодно, когда жертва старше
+            // (меньшее поколение). Принимаем минимально допустимое
+            // расхождение: поколение жертвы = поколение атакующего − 1,
+            // но не ниже 3 (третье поколение — старейшины).
+            victimGen = Math.Max(3, attackerGen - 1);
+        }
 
         VampireDiablerieResolver.Result result;
         try
@@ -90,6 +120,17 @@ internal sealed class VampireDiablerieCommands
         eb.AddField("Атакующий", $"<@{attackerOpt.Value.id}>", inline: true);
         eb.AddField("Жертва", $"<@{victimOpt.Value.id}>", inline: true);
         eb.AddField("Поколение жертвы", $"{victimGen}-е", inline: true);
+
+        if (victimGenStored is null)
+        {
+            eb.AddField(
+                "ℹ️ Замечание",
+                "У жертвы нет листа персонажа — поколение взято по " +
+                "умолчанию (на 1 меньше поколения атакующего, мин. 3-е). " +
+                "Если в реальности жертва старше/младше — рассказчик применит " +
+                "итог вручную.",
+                inline: false);
+        }
 
         if (success)
         {
@@ -120,6 +161,17 @@ internal sealed class VampireDiablerieCommands
 
         var noteText = string.Join("\n• ", new[] { string.Empty }.Concat(result.Notes));
         eb.AddField("Заметки", VampireEmbeds.TruncateField(noteText), inline: false);
+        eb.AddField(
+            "Как это работает (V20 стр. 310–311)",
+            "• **Поколение атакующего падает**, если жертва старше (меньшее число). " +
+            "Чем больше разница, тем сильнее падение.\n" +
+            "• **Чёрные полосы в ауре** появляются у диаблериста на N лет = числу «съеденных» поколений. " +
+            "Читается Ясновидением.\n" +
+            "• **Проверка эйфории** — бросок Воли против сложности, чтобы не «подсесть» на чужую кровь. " +
+            "При провале — навязчивое желание повторить.\n" +
+            "• **Человечность** падает минимум на 1, плюс по решению ST — проверка совести за сам акт.\n" +
+            "• Эта команда **не меняет листы** — это справочный расчёт. Рассказчик применяет итог вручную.",
+            inline: false);
         eb.Footer = new EmbedFooterBuilder
         {
             Text = "Vampire: the Masquerade V20, стр. 310-311. Применить изменения — в листах вручную.",

@@ -4305,20 +4305,27 @@ await Task.CompletedTask;
                                 // и при следующих рестартах этот блок будет пропускаться.
                                 if (!_eventAnnouncementStore.IsRemigratedOnce())
                                 {
-                                    _ = Task.Run(async () =>
+                                    var remigrator = _eventOpsRemigrator;
+                                    var client = _client;
+                                    if (remigrator is not null && client is not null)
                                     {
-                                        try
+                                        var rMig = remigrator;
+                                        var cl = client;
+                                        _ = Task.Run(async () =>
                                         {
-                                            // Дать шлюзу Discord догнать загрузку кэша каналов/сообщений
-                                            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                                            await _eventOpsRemigrator!.RunAsync(_client!, CancellationToken.None).ConfigureAwait(false);
-                                        }
-                                        catch (Exception ex)
-                                        {
-                                            BotLogger.Error(LogCategory.Discord,
-                                                $"[EventOpsRemigrate] фоновый запуск упал: {ex.GetType().Name}: {ex.Message}");
-                                        }
-                                    });
+                                            try
+                                            {
+                                                // Дать шлюзу Discord догнать загрузку кэша каналов/сообщений
+                                                await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                                                await rMig.RunAsync(cl, CancellationToken.None).ConfigureAwait(false);
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                BotLogger.Error(LogCategory.Discord,
+                                                    $"[EventOpsRemigrate] фоновый запуск упал: {ex.GetType().Name}: {ex.Message}");
+                                            }
+                                        });
+                                    }
                                 }
                             }
                             catch (Exception ex)
@@ -4519,9 +4526,11 @@ await Task.CompletedTask;
                     await _vampireCommands!.HandleExperienceModalAsync(modal);
                     // Перепланировать debounce для конкретного чарника модалки —
                     // чтобы лист/блоки в DM обновились после начисления/траты.
+                    var modalCustomId = modal.Data.CustomId ?? string.Empty;
                     if (modal.GuildId.HasValue &&
-                        VampireExperienceModal.TryParse(modal.Data.CustomId, out _, out var modalCharId) &&
-                        modalCharId != Guid.Empty)
+                        VampireExperienceModal.TryParse(modalCustomId, out _, out var modalCharId) &&
+                        modalCharId != Guid.Empty &&
+                        modal.User is not null)
                     {
                         await QueueVampireDebounceForCharacterAsync(
                             modal.GuildId.Value, modalCharId, modal.User.Id);
@@ -5749,7 +5758,6 @@ await Task.CompletedTask;
 
                                                             // Для Inc/Dec берём активный факт из сессии; для Remove/Rename — из arg.
                                                             string? bgName = null;
-                                                            bool opensTextInput = false;
                                                             switch (action)
                                                             {
                                                                 case VampireWizardAction.BackgroundInc:
@@ -6577,17 +6585,20 @@ await Task.CompletedTask;
                                                                                                                     {
                                                                                                                         VampireFinishingResolver.ConfirmStep5(session.Draft);
                                                                                                                     }
-                                                                                                                    // Запись на диск не нужна — следующий ModifyFinishingStepAsync
-                                                                                                                    // вызывает UpsertDraftAsync внутри себя (см. WizardDmHandler).
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                        await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                                                                                    }
-                                                                                                                    catch (Exception ex)
-                                                                                                                    {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при заморозке Шага 5: {ex.Message}");
-                                                                                                                    }
+                                                                                                                    // Заморозка шага 5 → отправляем НОВОЕ сообщение с замороженным
+                                                                                                                                                                                                                                        // черновиком (как итог создания персонажа) и удаляем старое
+                                                                                                                                                                                                                                        // сообщение Шага 5.2, чтобы оно не висело над результатом.
+                                                                                                                                                                                                                                        // ReplaceAsync задан дизайном визарда именно для таких
+                                                                                                                                                                                                                                        // «финальных» перерисовок (см. VampireWizardDmHandler.RenderFinishingStepAsync).
+                                                                                                                                                                                                                                        try
+                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                                                                                                                                                                            await VampireWizardDmHandler.RenderFinishingStepAsync(dm, session);
+                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                        catch (Exception ex)
+                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при заморозке Шага 5: {ex.Message}");
+                                                                                                                                                                                                                                        }
                                                                                                                     // Удаляем диалог подтверждения, чтобы он не висел.
                                                                                                                     try { await component.Message.DeleteAsync(); }
                                                                                                                     catch (Exception delEx)
@@ -7077,10 +7088,50 @@ await Task.CompletedTask;
                                         if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal))
                                         {
                                             var helpUser = component.User;
-                                            if (helpUser is SocketGuildUser sgu
-                                                && await VampireStorageCache.GetAsync(sgu.Guild.Id) is { } helpStorage)
+                                            // В guild-канале берём storage напрямую по GuildId.
+                                            // В DM (компонент сразу после создания персонажа) у
+                                            // SocketUser нет Guild-контекста — перебираем все
+                                            // гильды бота и берём ту, где у пользователя есть
+                                            // активный персонаж; иначе handler молча выходил и
+                                            // SelectMenu зависал («Приложение не отвечает»).
+                                            VampireStorage? helpStorage = null;
+                                            if (component.GuildId.HasValue
+                                                && await VampireStorageCache.GetAsync(component.GuildId.Value) is { } guildStorage)
+                                            {
+                                                helpStorage = guildStorage;
+                                            }
+                                            else if (_client is not null && helpUser is not null)
+                                            {
+                                                foreach (var sg in _client.Guilds)
+                                                {
+                                                    if (sg.GetUser(helpUser.Id) is null) continue;
+                                                    var cand = await VampireStorageCache.GetAsync(sg.Id);
+                                                    if (cand?.GetByPlayerId(helpUser.Id) is null) continue;
+                                                    helpStorage = cand;
+                                                    break;
+                                                }
+                                            }
+                                            if (helpStorage is not null)
                                             {
                                                 await VampireHelpButtonHandler.HandleAsync(component, helpStorage);
+                                            }
+                                            else
+                                            {
+                                                // Не нашли ни одной гильды с активным персонажем игрока —
+                                                // handler не вызывался бы и Discord показал бы «Приложение
+                                                // не отвечает». Отвечаем пользователю сами с подсказкой,
+                                                // разной для сервера и DM.
+                                                string fallbackText = component.GuildId.HasValue
+                                                    ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
+                                                      "Открой /vampire_show здесь ещё раз — кнопка справки появится под листом."
+                                                    : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
+                                                      "Открой /vampire_show в гильдии, где есть твой чарник, " +
+                                                      "или попроси мастера прислать лист через /vampire_send.";
+                                                try
+                                                {
+                                                    await component.RespondAsync(fallbackText, ephemeral: true);
+                                                }
+                                                catch { /* best-effort */ }
                                             }
                                             await QueueVampireDebounceForGuildAsync(component);
                                             return;
@@ -7135,19 +7186,50 @@ await Task.CompletedTask;
                     }
                     if (cid.StartsWith(VampireFrenzyComponents.Prefix, StringComparison.Ordinal))
                     {
-                        if (component.GuildId.HasValue)
+                        // В DM component.GuildId == null: резолвим гильду по characterId
+                        // через helper (active registry → перебор storage-кэша).
+                        if (!VampireFrenzyComponents.TryParse(component.Data.CustomId,
+                                out _, out var frenzyCharId, out _))
                         {
-                            var storage = await VampireStorageCache.GetAsync(component.GuildId.Value);
-                            var rng = new SystemRandomAdapter();
-                            await new VampireFrenzyButtonHandler(storage, rng).HandleAsync(component);
+                            await component.RespondAsync("⚠️ Не удалось разобрать кнопку ярости.", ephemeral: true);
                             await QueueVampireDebounceForGuildAsync(component);
+                            return;
                         }
+                        var frenzyGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, frenzyCharId);
+                        if (frenzyGuildId == 0)
+                        {
+                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
+                            await QueueVampireDebounceForGuildAsync(component);
+                            return;
+                        }
+                        var storage = await VampireStorageCache.GetAsync(frenzyGuildId);
+                        var rng = new SystemRandomAdapter();
+                        await new VampireFrenzyButtonHandler(storage, rng).HandleAsync(component, frenzyGuildId);
+                        await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
                     if (cid.StartsWith(VampireDescriptionComponents.Prefix + ":", StringComparison.Ordinal))
                     {
                         await vampire.HandleDescriptionButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
+                        return;
+                    }
+                    if (cid.StartsWith("vcombat_help:", StringComparison.Ordinal))
+                    {
+                        var pageStr = component.Data.CustomId.Substring("vcombat_help:".Length);
+                        if (!int.TryParse(pageStr, out var helpPage))
+                            helpPage = 1;
+                        if (helpPage < 1) helpPage = 1;
+                        if (helpPage > VampireCombatDamageResolver.HelpPageCount)
+                            helpPage = VampireCombatDamageResolver.HelpPageCount;
+                        // Используем UpdateAsync, а не RespondAsync: иначе каждый
+                        // клик «◀ / ▶» плодит новое ephemeral-сообщение, и в ленте
+                        // висит «гирлянда» страниц справки (баг 2026-09-27).
+                        await component.UpdateAsync(msg =>
+                        {
+                            msg.Embed = VampireCombatSlashModule.BuildHelpEmbed(helpPage);
+                            msg.Components = VampireCombatSlashModule.BuildHelpNav(helpPage);
+                        });
                         return;
                     }
                     if (cid.StartsWith(VampireRollComponents.RerollPrefix, StringComparison.Ordinal) ||
@@ -8310,7 +8392,7 @@ private static async Task TryDeleteAskMessageAsync(
             var name = command?.Data?.Name ?? "<null>";
             try
             {
-                switch (command.Data.Name)
+                switch (command!.Data!.Name)
                 {
                     case "stop_q":
                         await StopQueue(command);
@@ -8417,12 +8499,13 @@ private static async Task TryDeleteAskMessageAsync(
             {
                 // Пишем в общий логгер (категория Predict подходит — она уже используется для всех
                 // нештатных ситуаций взаимодействий) и дублируем в Cmd, чтобы было видно в обоих фильтрах.
-                try { await PredictionErrorLogger.LogAsync("OnSlashCommandExecuted", ex, $"cmd={name} user={command.User?.Id} guild={command.GuildId}").ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("OnSlashCommandExecuted", ex, $"cmd={name} user={command?.User?.Id} guild={command?.GuildId}").ConfigureAwait(false); } catch { }
                 BotLogger.Error(LogCategory.Cmd, $"[SlashCommand:{name}] {ex.GetType().Name}: {ex.Message}");
 
                 // Пытаемся ответить пользователю, чтобы Discord не показывал «Приложение не отвечает».
                 // RespondAsync можно вызвать только один раз — поэтому пробуем и через Respond, и через Followup.
                 // Если уже был Defer — Respond упадёт, тогда Followup.
+                if (command is null) return;
                 try
                 {
                     if (!command.HasResponded)

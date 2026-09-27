@@ -363,8 +363,11 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 {
                     // Сообщение удалено / бот потерял доступ — тихо игнорируем.
                 }
-            });
-    }
+                    // Забываем привязку PNG → embed, чтобы не утекала память,
+                    // если игрок больше не нажмёт «Переброс за волю».
+                    VampireRollChannelPublisher.ForgetAttachment(botMessage.Id);
+                });
+        }
 
     /// <summary>
     /// Сборка embed'а основного броска (гибрид V20+V5).

@@ -60,12 +60,10 @@ public static class VampireSheetEmbed
         // Полное описание с фото показывается отдельным embed'ом по кнопке «Описание»:
         // см. <see cref="VampireDescriptionEmbed"/>.
 
-        if (!string.IsNullOrWhiteSpace(character.AvatarUrl) &&
-            Uri.TryCreate(character.AvatarUrl, UriKind.Absolute, out var uri) &&
-            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-        {
-            eb.ThumbnailUrl = character.AvatarUrl;
-        }
+        // В основном листе аватар НЕ показываем — он «съедает» ширину embed
+                // (Discord сжимает текстовые блоки до узкой колонки справа от картинки).
+                // Полное описание с фото показывается отдельным embed'ом по кнопке
+                // «Описание» (см. <see cref="VampireDescriptionEmbed"/>).
 
         eb.Author = new EmbedAuthorBuilder
         {

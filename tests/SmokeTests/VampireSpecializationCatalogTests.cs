@@ -27,7 +27,7 @@ public class VampireSpecializationCatalogTests : IsolatedDataTestBase
     }
 
     [Fact]
-    public void Json_HasSchemaVersion_One()
+    public void Json_HasSchemaVersion_Two()
     {
         var asm = typeof(VampireSpecializationCatalog).Assembly;
         using var stream = asm.GetManifestResourceStream("RPBot.Resources.specialization_examples.v20.json");
@@ -37,7 +37,7 @@ public class VampireSpecializationCatalogTests : IsolatedDataTestBase
         Assert.Equal(System.Text.Json.JsonValueKind.Object, root.ValueKind);
         Assert.True(root.TryGetProperty("schema_version", out var v),
             "JSON верхнего уровня должен содержать schema_version.");
-        Assert.Equal(1, v.GetInt32());
+        Assert.Equal(2, v.GetInt32());
         Assert.True(root.TryGetProperty("examples", out var examples));
         Assert.Equal(System.Text.Json.JsonValueKind.Array, examples.ValueKind);
         Assert.True(examples.GetArrayLength() >= 6,
