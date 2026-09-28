@@ -205,11 +205,15 @@ public static class VampireFrenzyResolver
 
         if (successes <= 0)
         {
+            // Полный провал — Зверь вырывается, аккумулятор сбрасывается,
+            // выбирается атавизм (Гангрел).
             outcome = FrenzyRollOutcome.Unleashed;
             atavism = PickAtavism(character, rng, rollAtavism, atavismPicker, kind);
+            total = 0;
         }
         else if (total >= FullSuppressThreshold)
         {
+            // Накопленных успехов хватило — Зверь подавлен полностью.
             outcome = FrenzyRollOutcome.FullySuppressed;
         }
         else
@@ -217,6 +221,10 @@ public static class VampireFrenzyResolver
             outcome = FrenzyRollOutcome.PartiallyContained;
             rounds = successes;
         }
+
+        // 4. Сохраняем аккумулятор и краткую сводку на персонаже, чтобы
+        // повторные попытки в этом ходу суммировались.
+        SetAccumulated(character, kind, total);
 
         return new FrenzyRollResult(outcome, pool, dice, successes, difficulty, total, rounds, atavism);
     }
@@ -300,6 +308,42 @@ public static class VampireFrenzyResolver
             removedName ??= lastName;
         }
         return removedName;
+    }
+
+    /// <summary>
+    /// Получить текущий аккумулятор успехов по нужному виду ярости.
+    /// </summary>
+    public static int GetAccumulated(VampireCharacter character, FrenzyKind kind) => kind switch
+    {
+        FrenzyKind.Frenzy => character?.FrenzyAccumulatedSuccesses ?? 0,
+        FrenzyKind.Rötschreck => character?.RötschreckAccumulatedSuccesses ?? 0,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Установить аккумулятор (используется резолвером после броска и
+    /// UI/рассказчиком при начале нового хода / снятии приступа).
+    /// </summary>
+    public static void SetAccumulated(VampireCharacter character, FrenzyKind kind, int value)
+    {
+        if (character == null) return;
+        var clamped = Math.Max(0, value);
+        switch (kind)
+        {
+            case FrenzyKind.Frenzy: character.FrenzyAccumulatedSuccesses = clamped; break;
+            case FrenzyKind.Rötschreck: character.RötschreckAccumulatedSuccesses = clamped; break;
+        }
+    }
+
+    /// <summary>
+    /// Обнулить оба аккумулятора — рассказчик вызывает при начале нового хода
+    /// или после того, как Зверь был подавлен полностью.
+    /// </summary>
+    public static void ResetAccumulators(VampireCharacter character)
+    {
+        if (character == null) return;
+        character.FrenzyAccumulatedSuccesses = 0;
+        character.RötschreckAccumulatedSuccesses = 0;
     }
 
     private static bool IsBrujah(string? clan)

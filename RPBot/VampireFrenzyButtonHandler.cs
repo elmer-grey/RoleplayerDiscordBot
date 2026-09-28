@@ -124,53 +124,48 @@ namespace RPBot
             //   • Бруха: сложность +2 (кэп 10) через ComputeDifficulty.
             //   • Инстинкты → автопровал.
             //   • Гангрел: при провале автоматически выбирается атавизм.
-            //   • Учитывается accumulatedSuccesses (для повторных попыток в том же ходу).
+            //   • Учитывается accumulatedSuccesses (для повторных попыток в том же ходу) —
+            //     хранится на персонаже (FrenzyAccumulatedSuccesses / RötschreckAccumulatedSuccesses).
             var computedDifficulty = VampireFrenzyResolver.ComputeDifficulty(
                 kind: kind,
                 stimulusComplexity: difficulty,
                 conscience: character.Virtues?.TryGetValue(VampireParameterCatalog.VirtueConscience, out var cons) == true ? cons : 1,
                 clan: character.Clan ?? "");
 
+            var accumulated = VampireFrenzyResolver.GetAccumulated(character, kind);
+
             var result = VampireFrenzyResolver.Roll(
                 character: character,
                 kind: kind,
                 difficulty: computedDifficulty,
-                accumulatedSuccesses: 0,
+                accumulatedSuccesses: accumulated,
                 rng: _rng,
                 rollAtavism: true);
 
-            // Если что-то поменялось на персонаже (атавизм) — сохранить и
+            // Сохраняем краткую сводку на персонаже — она пойдёт в embed блока ярости
+            // и в DM-уведомление без полного дубля статуса.
+            character.LastFrenzyRollSummary = result.Describe();
+
+            // Если что-то поменялось на персонаже (атавизм, аккумулятор) — сохранить и
             // синхронизировать открытые DM-блоки (атавизм виден в листе/блоках).
             await _storage.UpsertAsync(character).ConfigureAwait(false);
             await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
 
+            // В DM шлём КОРОТКОЕ уведомление: одна строка результата, без полного
+            // дубля статуса, который уже показывается в блоке ярости на листе.
+            var brief = result.Describe();
             var dicePreview = FormatDiceRoll(result);
-            var status = result.Outcome switch
-            {
-                VampireFrenzyResolver.FrenzyRollOutcome.FullySuppressed =>
-                    $"🟢 **Полное подавление** — накоплено {result.AccumulatedSuccesses}/{VampireFrenzyResolver.FullSuppressThreshold}.\n" +
-                    $"Сложность {result.Difficulty}, пул {result.PoolSize}, кубы: {dicePreview}.",
-                VampireFrenzyResolver.FrenzyRollOutcome.PartiallyContained =>
-                    $"🟡 **Частичное сдерживание** — {result.RoundsContained} ход(а) (накоплено {result.AccumulatedSuccesses}/{VampireFrenzyResolver.FullSuppressThreshold}).\n" +
-                    $"Сложность {result.Difficulty}, пул {result.PoolSize}, кубы: {dicePreview}.",
-                VampireFrenzyResolver.FrenzyRollOutcome.Unleashed when VampireFrenzyResolver.IsInstinctDriven(character) =>
-                    $"🐾 **Инстинкты** — Зверь не знает самоконтроля. Бросок невозможен.",
-                VampireFrenzyResolver.FrenzyRollOutcome.Unleashed when !string.IsNullOrEmpty(result.ActiveAtavism) =>
-                    $"🔴 **Зверь вырывается** — атавизм Гангрела: _{result.ActiveAtavism}_.\n" +
-                    $"Сложность {result.Difficulty}, пул {result.PoolSize}, кубы: {dicePreview}.",
-                _ =>
-                    $"🔴 **Зверь вырывается** — {result.Successes} успехов против сложности {result.Difficulty}.\n" +
-                    $"Пул {result.PoolSize}, кубы: {dicePreview}.",
-            };
-
-            var embed = VampireFrenzyEmbed.Build(character, status);
             if (deferred)
             {
-                await component.FollowupAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
+                await component.FollowupAsync(
+                    $"{brief}\nКубы: {dicePreview}",
+                    ephemeral: true).ConfigureAwait(false);
             }
             else
             {
-                await component.RespondAsync(embed: embed, ephemeral: true).ConfigureAwait(false);
+                await component.RespondAsync(
+                    $"{brief}\nКубы: {dicePreview}",
+                    ephemeral: true).ConfigureAwait(false);
             }
         }
 

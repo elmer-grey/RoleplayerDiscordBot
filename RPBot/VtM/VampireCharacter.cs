@@ -431,6 +431,30 @@ public sealed class VampireCharacter
                 [JsonPropertyName("activeAtavismEntries")]
                 public List<AtavismEntry> ActiveAtavismEntries { get; set; } = new();
 
+                /// <summary>
+                /// Накопленные успехи по текущей попытке сдерживания Ярости (V20 стр. 322).
+                /// Суммируется между бросками в одном ходу, пока не достигнет
+                /// <see cref="VampireFrenzyResolver.FullSuppressThreshold"/> (5). При входе
+                /// в новый ход рассказчик обнуляет (или при провале, при котором Зверь
+                /// вырвался, аккумулятор сбрасывается в 0).
+                /// </summary>
+                [JsonPropertyName("frenzyAccumulatedSuccesses")]
+                public int FrenzyAccumulatedSuccesses { get; set; }
+
+                /// <summary>
+                /// Накопленные успехи по текущей попытке сдерживания Ротшрека (V20 стр. 324).
+                /// Аналогично <see cref="FrenzyAccumulatedSuccesses"/>.
+                /// </summary>
+                [JsonPropertyName("rotschreckAccumulatedSuccesses")]
+                public int RötschreckAccumulatedSuccesses { get; set; }
+
+                /// <summary>
+                /// Краткое описание последнего броска сдерживания (для краткого ответа в DM,
+                /// без полного дублирования embed'а блока ярости).
+                /// </summary>
+                [JsonPropertyName("lastFrenzyRollSummary")]
+                public string? LastFrenzyRollSummary { get; set; }
+
     /// <summary>
     /// Сумма значений по всем ключам (для команды "/rollVH параметр1 параметр2 hunger=N").
     /// </summary>

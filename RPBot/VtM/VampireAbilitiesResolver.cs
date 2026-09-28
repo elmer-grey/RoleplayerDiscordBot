@@ -439,7 +439,8 @@ public static class VampireAbilitiesResolver
         _ => 0,
     };
 
-    private static void SetAbilityValue(VampireAbilities abs, string name, int value)
+    /// <summary>Установить значение способности по русскому имени (используется визардом и резолвером опыта).</summary>
+    public static void SetAbilityValue(VampireAbilities abs, string name, int value)
     {
         if (value < 0) value = 0;
         switch (name)

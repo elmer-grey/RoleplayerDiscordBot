@@ -42,13 +42,26 @@ namespace RPBot.VtM
                 value: BuildRotschreckBlock(character),
                 inline: true);
 
+            // Накопленные успехи по обеим попыткам сдерживания (V20 стр. 322-324).
+            var accFrenzy = VampireFrenzyResolver.GetAccumulated(character, VampireFrenzyResolver.FrenzyKind.Frenzy);
+            var accRotschreck = VampireFrenzyResolver.GetAccumulated(character, VampireFrenzyResolver.FrenzyKind.Rötschreck);
+            eb.AddField(
+                name: "🎯 Накопленные успехи",
+                value: $"Ярость: **{accFrenzy}/{VampireFrenzyResolver.FullSuppressThreshold}**\n" +
+                       $"Ротшрек: **{accRotschreck}/{VampireFrenzyResolver.FullSuppressThreshold}**",
+                inline: false);
+
             eb.AddField(
                 name: "🐾 Атавизмы",
                 value: BuildAtavismBlock(character),
                 inline: false);
 
-            if (!string.IsNullOrWhiteSpace(statusLine))
-                eb.AddField(name: "📜 Последний бросок", value: VampireEmbeds.TruncateField(statusLine), inline: false);
+            // Если есть сохранённая сводка последнего броска — показываем её.
+            var lastSummary = !string.IsNullOrWhiteSpace(statusLine)
+                ? statusLine
+                : character.LastFrenzyRollSummary;
+            if (!string.IsNullOrWhiteSpace(lastSummary))
+                eb.AddField(name: "📜 Последний бросок", value: VampireEmbeds.TruncateField(lastSummary), inline: false);
 
             eb.WithFooter("V20 стр. 322-325 • #42 «Зверь в ярости»");
             return eb.Build();

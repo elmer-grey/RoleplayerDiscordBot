@@ -455,7 +455,8 @@ public static class VampireAttributesResolver
         _ => 0,
     };
 
-    private static void SetAttributeValue(VampireAttributes attrs, string name, int value)
+    /// <summary>Установить значение атрибута по русскому имени (используется визардом и резолвером опыта).</summary>
+    public static void SetAttributeValue(VampireAttributes attrs, string name, int value)
     {
         if (value < 0) value = 0;
         switch (name)

@@ -214,6 +214,67 @@ public class VampireFrenzyResolverTests
     }
 
     [Fact]
+    public void Roll_SavesAccumulatedToCharacter()
+    {
+        var c = Make(selfControl: 3);
+        var fake = new FixedDiceRandom(new[] { 7, 8, 3 }); // 2 успеха
+
+        VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 6, 0, fake);
+
+        Assert.Equal(2, VampireFrenzyResolver.GetAccumulated(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+        Assert.Equal(0, VampireFrenzyResolver.GetAccumulated(c, VampireFrenzyResolver.FrenzyKind.Rötschreck));
+    }
+
+    [Fact]
+    public void Roll_AccumulatesBetweenCalls_UntilFive()
+    {
+        var c = Make(selfControl: 3);
+
+        // 1-й бросок: 2 успеха (7, 8, 3). Аккумулятор = 2.
+        VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 6, 0,
+            new FixedDiceRandom(new[] { 7, 8, 3 }));
+        Assert.Equal(2, c.FrenzyAccumulatedSuccesses);
+
+        // 2-й бросок: ещё 3 успеха (7, 8, 9). Аккумулятор 2 + 3 = 5 → FullySuppressed.
+        var second = VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 6,
+            c.FrenzyAccumulatedSuccesses,
+            new FixedDiceRandom(new[] { 7, 8, 9 }));
+        Assert.Equal(VampireFrenzyResolver.FrenzyRollOutcome.FullySuppressed, second.Outcome);
+        Assert.Equal(5, c.FrenzyAccumulatedSuccesses);
+    }
+
+    [Fact]
+    public void Roll_FailedAttempt_ResetsAccumulator()
+    {
+        var c = Make(clan: "Вентру", selfControl: 3);
+
+        // 1-й бросок: 2 успеха. Аккумулятор = 2.
+        VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 6, 0,
+            new FixedDiceRandom(new[] { 7, 8, 3 }));
+        Assert.Equal(2, c.FrenzyAccumulatedSuccesses);
+
+        // 2-й бросок: 0 успехов (все 1). Аккумулятор сбрасывается в 0.
+        var second = VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 6,
+            c.FrenzyAccumulatedSuccesses,
+            new FixedDiceRandom(new[] { 1, 1, 1 }));
+        Assert.Equal(VampireFrenzyResolver.FrenzyRollOutcome.Unleashed, second.Outcome);
+        Assert.Equal(0, c.FrenzyAccumulatedSuccesses);
+    }
+
+    [Fact]
+    public void ResetAccumulators_ClearsBoth()
+    {
+        var c = Make();
+        c.FrenzyAccumulatedSuccesses = 4;
+        c.RötschreckAccumulatedSuccesses = 3;
+
+        VampireFrenzyResolver.ResetAccumulators(c);
+
+        Assert.Equal(0, c.FrenzyAccumulatedSuccesses);
+        Assert.Equal(0, c.RötschreckAccumulatedSuccesses);
+    }
+
+    [Fact]
     public void FrenzyRollResult_Describe_HasExpectedSubstrings()
     {
         var noDice = System.Array.Empty<int>();
