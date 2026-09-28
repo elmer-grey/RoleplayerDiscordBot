@@ -111,22 +111,41 @@ namespace RPBot.VtM
                             $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
                             ButtonStyle.Danger);
 
-            // Не создаём новое сообщение при каждом нажатии: используем UpdateAsync
-            // (обновляет то же сообщение, к которому привязаны кнопки — даже ephemeral).
-            // Раньше FollowupAsync создавал новое ephemeral-сообщение на каждый клик,
-            // и пользователь видел «справка плодит сообщения, но старое не закрывается».
+            // Не создаём новое сообщение при каждом нажатии: правим
+            // то же сообщение, к которому привязаны кнопки.
+            //   • Если мы НЕ делали DeferAsync (deferred=false) — это первичный
+            //     ответ, и нам доступен UpdateAsync (он же edit исходного).
+            //   • Если уже сделали DeferAsync — UpdateAsync бросает
+            //     'Cannot update twice' (лог 2026-09-28 15:07:
+            //     vtm_help handler failed action=nav section=virtues). В этом
+            //     случае правим через ModifyOriginalResponseAsync (follow-up
+            //     edit — допустим после defer).
+            // Раньше код всегда звал UpdateAsync, что и приводило к падению
+            // при deferred=true.
             try
             {
-                await component.UpdateAsync(m =>
+                if (deferred)
                 {
-                    m.Embed = embed;
-                    m.Components = cb.Build();
-                });
+                    await component.ModifyOriginalResponseAsync(m =>
+                    {
+                        m.Embed = embed;
+                        m.Components = cb.Build();
+                    });
+                }
+                else
+                {
+                    await component.UpdateAsync(m =>
+                    {
+                        m.Embed = embed;
+                        m.Components = cb.Build();
+                    });
+                }
             }
             catch
             {
                 // Фолбэк: исходное сообщение недоступно (например, удалено).
-                await component.RespondAsync(embed: embed, components: cb.Build(), ephemeral: true);
+                try { await component.FollowupAsync(embed: embed, components: cb.Build(), ephemeral: true); }
+                catch { /* token expired / unknown interaction */ }
             }
         }
 
