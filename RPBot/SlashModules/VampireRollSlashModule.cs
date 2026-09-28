@@ -62,6 +62,15 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithRequired(false)
                     .WithAutocomplete(true))
                 .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("специализация")
+                    .WithDescription(
+                        "Специализация: «10» удваивается в этой области. " +
+                        "Подставится автоматически из активного листа по выбранному навыку/характеристике; " +
+                        "можно ввести свою (ad-hoc) или пустую — без специализации.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)
+                    .WithAutocomplete(true))
+                .AddOption(new SlashCommandOptionBuilder()
                     .WithName("дисциплина")
                     .WithDescription(
                         "Дисциплина, увеличивающая пул. Уровень берётся из листа.")
@@ -101,12 +110,6 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("ярлык")
                     .WithDescription("Свободная подпись (например, «Подкрасться»).")
-                    .WithType(ApplicationCommandOptionType.String)
-                    .WithRequired(false))
-                .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("специализация")
-                    .WithDescription(
-                        "Специализация ad-hoc (свободный текст). 10 = 2 успеха.")
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false))
         };
@@ -176,7 +179,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         var ability = TryGetString(command, "навык")?.Trim();
         var discipline = TryGetString(command, "дисциплина")?.Trim();
-        var adHocSpecialization = TryGetString(command, "специализация")?.Trim();
+        var adHocSpecialization = ResolveSpecialization(
+            TryGetString(command, "специализация")?.Trim());
         TryGetInt(command, "бонус", out var bonus);
         TryGetInt(command, "сложность", out var difficulty);
         if (difficulty == 0) difficulty = 6;
@@ -218,7 +222,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 abilityName: ability,
                 disciplineName: discipline,
                 bonusDice: bonus,
-                difficulty: difficulty);
+                difficulty: difficulty,
+                adHocSpecialization: adHocSpecialization);
         }
         catch (ArgumentException ex)
         {
@@ -497,6 +502,36 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     {
         var opt = command.Data.Options.FirstOrDefault(o => o.Name == key);
         return opt?.Value as string;
+    }
+
+    /// <summary>
+    /// Раскодировать значение поля «специализация» из <c>/vampire_roll</c>.
+    /// <para>Поддерживаемые маркеры:</para>
+    /// <list type="bullet">
+    ///   <item><c>null</c> / пусто / «(без специализации)» → <c>null</c> (без специализации).</item>
+    ///   <item><c>*</c> / «Из листа (auto)» → <c>null</c>; <see cref="RollContext.BuildPool"/> сам возьмёт
+    ///         специализацию из активного листа по выбранному навыку/характеристике.</item>
+    ///   <item><c>auto:KEY:VALUE</c> → <c>VALUE</c> (специализация по ключу из автокомплита).</item>
+    ///   <item>Любая другая строка → используется как ad-hoc (свободный текст).</item>
+    /// </list>
+    /// </summary>
+    private static string? ResolveSpecialization(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim();
+        if (s == "*") return null; // auto: взять из листа
+        if (s.StartsWith("auto:", StringComparison.Ordinal))
+        {
+            // Формат: auto:KEY:VALUE — VALUE может содержать ':', поэтому
+            // режем строго по первым двум ':'.
+            var firstColon = s.IndexOf(':');
+            var secondColon = s.IndexOf(':', firstColon + 1);
+            if (secondColon > 0 && secondColon < s.Length - 1)
+                return s.Substring(secondColon + 1).Trim();
+            // Битый маркер — fallback на null (без специализации).
+            return null;
+        }
+        return s;
     }
 }
 

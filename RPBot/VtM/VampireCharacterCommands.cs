@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
+using RPBot.SlashModules;
 using RPBot.VtM;
 
 namespace RPBot;
@@ -331,8 +332,44 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
+        // Защита от «возрождения» старой сессии после рестарта бота.
+        // Если у игрока уже есть привязанный активный лист персонажа на этом
+        // гилде (или, что эквивалентно, восстановленная сессия в шаге Completed)
+        // — повторно в визард его тащить нельзя: он и так в игре, плюс визард
+        // видел бы шаг 5.1 «с нуля» (см. лог Cmd.log за сегодня).
+        if (RollContext.ActiveCharacterLookup is { } activeLookup)
+        {
+            var active = await activeLookup(guildId.Value, command.User.Id);
+            if (active?.Character != null)
+            {
+                BotLogger.Info(LogCategory.Cmd,
+                    $"[VampireCreate] Отказ: у пользователя {command.User.Id} уже есть активный лист " +
+                    $"«{active.Character.CharacterName}» на гилде {guildId.Value}.");
+                await RespondOrFollowupAsync(command, deferSucceeded,
+                    $"У тебя уже есть готовый персонаж «{active.Character.CharacterName}». " +
+                    "Используй `/vampire_show`, чтобы посмотреть лист, или `/vampire_unbind`, " +
+                    "чтобы отвязать и создать нового.",
+                    ephemeral: true);
+                return;
+            }
+        }
+
         var existing = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
-        var isFreshStart = existing == null;
+        // Восстановленная сессия, которая уже завершена (Completed) — это
+        // рудимент после рестарта бота. Если у пользователя больше нет
+        // активного листа (например, /vampire_unbind его отвязал), то имеет
+        // смысл сбросить зависшую Completed-сессию и начать заново.
+        // Если же активный лист есть — мы уже ушли в «Отказ» выше.
+        var wasCompletedAndGhost = existing != null
+            && existing.Step == VampireWizardStep.Completed;
+        var isFreshStart = existing == null || wasCompletedAndGhost;
+        if (wasCompletedAndGhost)
+        {
+            BotLogger.Info(LogCategory.Cmd,
+                $"[VampireCreate] Сессия в шаге Completed для {command.User.Id} на гилде {guildId.Value} " +
+                "сброшена — пользователь снова зашёл в визард без активного листа.");
+            existing = null;
+        }
         if (isFreshStart)
         {
             existing = new VampireWizardSession

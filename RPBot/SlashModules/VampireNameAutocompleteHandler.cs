@@ -57,11 +57,13 @@ public static class VampireNameAutocompleteHandler
     };
 
     /// <summary>
-    /// Возвращает до 25 подсказок имён персонажей.
+    /// Возвращает до 25 подсказок имён персонажей. Async-версия: не блокирует
+    /// поток на I/O в <see cref="VampireStorageCache.GetAsync"/>, что раньше
+    /// приводило к Discord TimeoutException при медленном диске / блокировке файла.
     /// </summary>
     /// <param name="guildId">ID гильдии, в которой ищем персонажей.</param>
     /// <param name="userInput">То, что пользователь набрал на момент вызова.</param>
-    public static IReadOnlyList<AutocompleteResult> Suggest(ulong guildId, string? userInput)
+    public static async Task<IReadOnlyList<AutocompleteResult>> SuggestAsync(ulong guildId, string? userInput)
     {
         // Хранилище может быть ещё не загружено в кеш, но это редкий случай
         // (первый вызов команды после старта бота). В этом случае возвращаем
@@ -70,7 +72,18 @@ public static class VampireNameAutocompleteHandler
         if (!_cacheContainsGuild(guildId))
             return Array.Empty<AutocompleteResult>();
 
-        var storage = _getStorage(guildId);
+        VampireStorage? storage;
+        try
+        {
+            // Раньше: .GetAwaiter().GetResult() — синхронный wait блокировал
+            // пул потоков и приводил к таймаутам. Теперь настоящий async —
+            // если I/O случится (промах кеша), он не съест 3-секундный лимит.
+            storage = await VampireStorageCache.GetAsync(guildId);
+        }
+        catch
+        {
+            return Array.Empty<AutocompleteResult>();
+        }
         if (storage == null)
             return Array.Empty<AutocompleteResult>();
 
@@ -100,6 +113,15 @@ public static class VampireNameAutocompleteHandler
             .ToList();
     }
 
+    /// <summary>
+    /// Синхронная обёртка — оставлена для совместимости с уже существующими
+    /// вызовами вне Discord AutocompleteExecuted (например, при старте бота).
+    /// Внутри Discord-потока НЕ использовать — именно sync-over-async был
+    /// причиной TimeoutException (Cmd.log за 2026-09-28).
+    /// </summary>
+    public static IReadOnlyList<AutocompleteResult> Suggest(ulong guildId, string? userInput)
+        => SuggestAsync(guildId, userInput).GetAwaiter().GetResult();
+
     private static AutocompleteResult Result(VampireCharacter c)
     {
         // Discord режет autocomplete до 100 символов на name.
@@ -116,6 +138,7 @@ public static class VampireNameAutocompleteHandler
     /// </summary>
     public static async Task HandleAsync(SocketAutocompleteInteraction interaction)
     {
+        var startUtc = DateTime.UtcNow;
         try
         {
             if (interaction == null || interaction.Data == null) return;
@@ -129,16 +152,27 @@ public static class VampireNameAutocompleteHandler
             // guildId может быть null в DM, но наши команды серверные —
             // если null, всё равно попробуем, fallback на пустой список.
             ulong guildId = interaction.GuildId ?? 0;
-            var results = Suggest(guildId, focused.Value?.ToString() ?? "");
+            // Раньше тут был VampireStorageCache.GetAsync(...).GetAwaiter().GetResult()
+            // — синхронное ожидание Task'а блокировало поток и приводило к
+            // TimeoutException в Discord (3-секундный лимит autocomplete).
+            // Теперь настоящий await: если в кеше нет, возвращаем пустой список,
+            // а пользователь дойдёт через /vampire_list.
+            var results = await SuggestAsync(guildId, focused.Value?.ToString() ?? "");
             // Discord принимает IResponder, RespondAsync работает.
             await interaction.RespondAsync(results);
+
+            var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
+            BotLogger.Info(LogCategory.Cmd,
+                $"[Autocomplete:vampire_name] OK cmd={commandName} field={focused.Name} " +
+                $"input='{focused.Value}' suggested={results.Count} elapsed={elapsed:F0}ms");
         }
         catch (Exception ex)
         {
+            var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
             // Autocomplete не должен ронять бота — тихо игнорируем.
             BotLogger.Error(
                 LogCategory.Cmd,
-                $"[VampireNameAutocomplete] {ex.GetType().Name}: {ex.Message}");
+                $"[VampireNameAutocomplete] {ex.GetType().Name}: {ex.Message} elapsed={elapsed:F0}ms");
         }
     }
 
@@ -161,23 +195,7 @@ public static class VampireNameAutocompleteHandler
     {
         var cache = _getCacheDict();
         if (cache == null) return false;
-            return cache.Contains(guildId);
-    }
-
-    private static VampireStorage? _getStorage(ulong guildId)
-    {
-        try
-        {
-            // Используем публичный GetAsync — он сначала проверяет кеш,
-            // и только при промахе грузит с диска. Поскольку мы уже
-            // убедились через _cacheContainsGuild, что запись есть,
-            // GetAsync вернёт её синхронно (без I/O).
-            return VampireStorageCache.GetAsync(guildId).GetAwaiter().GetResult();
-        }
-        catch
-        {
-            return null;
-        }
+        return cache.Contains(guildId);
     }
 
     private static System.Collections.IDictionary? _getCacheDict()

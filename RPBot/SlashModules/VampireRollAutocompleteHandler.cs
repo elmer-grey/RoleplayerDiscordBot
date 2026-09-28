@@ -104,6 +104,7 @@ public static class VampireRollAutocompleteHandler
                     .Concat(VampireParameterCatalog.Skills)
                     .Concat(VampireParameterCatalog.Knowledges)
                     .ToArray()),
+            ("vampire_roll", "специализация") => BuildSpecializationCandidates(),
             ("vampire_roll", "дисциплина") => WrapDisciplines(disciplines),
             ("vampire_damage", "манёвр") => BuildManeuverCandidates(),
             ("vampire_damage", "оружие") => BuildWeaponCandidates(),
@@ -113,6 +114,79 @@ public static class VampireRollAutocompleteHandler
             _ => null,
         };
     }
+
+    /// <summary>
+    /// Подсказки для поля «специализация» в <c>/vampire_roll</c>. Логика:
+    /// <list type="number">
+    ///   <item>Если игрок уже выбрал «навык» или «характеристику» — вернуть
+    ///         только те специализации активного листа, которые относятся
+    ///         к этому параметру (фильтр по ключу <c>Specializations</c>).</item>
+    ///   <item>Если параметр ещё не выбран — вернуть все специализации персонажа,
+    ///         сгруппированные по названию параметра.</item>
+    ///   <item>Если активного чарника нет — пустой список (нечего подсказывать).</item>
+    /// </list>
+    /// <para>Первая подсказка всегда — «(без специализации)» с пустым value,
+    /// чтобы игрок мог явно отключить специализацию.</para>
+    /// </summary>
+    private static IReadOnlyList<ChoiceCandidate> BuildSpecializationCandidates()
+    {
+        var results = new List<ChoiceCandidate>();
+        // Явная опция «без специализации» — важна для случаев, когда в листе
+        // есть специализация, но в этом броске игрок бьёт по другой теме.
+        results.Add(new ChoiceCandidate("(без специализации)", ""));
+        results.Add(new ChoiceCandidate("⭐ Из листа (auto)", "*"));
+
+        var specs = _currentSpecializations;
+        if (specs == null || specs.Count == 0)
+            return results;
+
+        var filterByAbility = _currentFocusedAbility;
+        var filterByCharacteristic = _currentFocusedCharacteristic;
+
+        IEnumerable<KeyValuePair<string, string>> filtered = specs;
+        if (!string.IsNullOrWhiteSpace(filterByAbility))
+            filtered = specs.Where(kv =>
+                string.Equals(kv.Key, filterByAbility, StringComparison.OrdinalIgnoreCase));
+        else if (!string.IsNullOrWhiteSpace(filterByCharacteristic))
+            filtered = specs.Where(kv =>
+                string.Equals(kv.Key, filterByCharacteristic, StringComparison.OrdinalIgnoreCase));
+
+        var matched = filtered.ToList();
+        if (matched.Count == 0)
+        {
+            // Ничего не подошло под фильтр — покажем все специализации листа
+            // как запасной вариант (например, игрок ещё не выбрал навык).
+            matched = specs.ToList();
+        }
+
+        foreach (var kv in matched.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var label = $"{kv.Key}: {kv.Value}";
+            var value = $"auto:{kv.Key}:{kv.Value}";
+            results.Add(new ChoiceCandidate(Truncate(label, 100), value));
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// Текущий список специализаций активного чарника (заполняется перед
+    /// вызовом <see cref="Suggest"/> в <see cref="HandleAsync"/>).
+    /// <c>null</c> — активного чарника нет.
+    /// </summary>
+    private static IReadOnlyList<KeyValuePair<string, string>>? _currentSpecializations;
+
+    /// <summary>Имя выбранной характеристики (для фильтра подсказок).</summary>
+    private static string? _currentFocusedCharacteristic;
+
+    /// <summary>Имя выбранного навыка (для фильтра подсказок).</summary>
+    private static string? _currentFocusedAbility;
+
+    /// <summary>
+    /// Усечение строки до <paramref name="max"/> символов (для совместимости
+    /// со старыми рантаймами без <c>string[..max]</c>).
+    /// </summary>
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s.Substring(0, max);
 
     /// <summary>
     /// Подсказки для поля «дисциплина». Если активный чарник известен и у него
@@ -200,6 +274,7 @@ public static class VampireRollAutocompleteHandler
     /// </summary>
     public static async Task HandleAsync(SocketAutocompleteInteraction interaction)
     {
+        var startUtc = DateTime.UtcNow;
         try
         {
             if (interaction?.Data?.CommandName is not (
@@ -210,51 +285,102 @@ public static class VampireRollAutocompleteHandler
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
 
+            // Сбрасываем контекст специализаций и заполняем заново —
+            // на случай если ранее поле специализации уже запрашивалось.
+            _currentSpecializations = null;
+            _currentFocusedCharacteristic = null;
+            _currentFocusedAbility = null;
+
             // Если запрашивают дисциплины для /vampire_roll — попробуем подсмотреть
             // активного чарника и отфильтровать подсказки по нему.
             IReadOnlyList<string>? disciplines = null;
             if (interaction.Data.CommandName == "vampire_roll"
-                && focused.Name == "дисциплина"
                 && interaction.GuildId.HasValue)
             {
-                disciplines = await TryResolveActiveDisciplinesAsync(
+                var active = await TryResolveActiveAsync(
                     interaction.GuildId.Value, interaction.User.Id);
+
+                // Для поля «специализация» нужен словарь специализаций листа,
+                // плюс значения уже выбранных полей (фильтр подсказок).
+                if (focused.Name == "специализация")
+                {
+                    if (active != null)
+                    {
+                        var dict = active.Character?.Specializations;
+                        if (dict != null && dict.Count > 0)
+                            _currentSpecializations = dict.ToList();
+                    }
+                    _currentFocusedCharacteristic = TryGetOptionString(
+                        interaction, "характеристика");
+                    _currentFocusedAbility = TryGetOptionString(
+                        interaction, "навык");
+                }
+
+                // Дисциплины фильтруем только когда запрашивают это поле.
+                if (focused.Name == "дисциплина")
+                    disciplines = TryResolveActiveDisciplines(active);
             }
 
             var results = Suggest(
                 interaction.Data.CommandName, focused.Name,
                 focused.Value?.ToString() ?? "", disciplines);
             await interaction.RespondAsync(results);
+
+            var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
+            BotLogger.Info(LogCategory.Cmd,
+                $"[Autocomplete:vampire_roll] OK cmd={interaction.Data.CommandName} " +
+                $"field={focused.Name} input='{focused.Value}' " +
+                $"suggested={results.Count} elapsed={elapsed:F0}ms");
         }
         catch (Exception ex)
         {
             // Автокомплит не должен ронять бота — просто молча игнорируем.
+            var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
             BotLogger.Error(
                 LogCategory.Cmd,
-                $"[Autocomplete] {ex.GetType().Name}: {ex.Message}");
+                $"[Autocomplete:vampire_roll] {ex.GetType().Name}: {ex.Message} elapsed={elapsed:F0}ms");
         }
     }
 
     /// <summary>
-    /// Попробовать получить список дисциплин активного чарника. Если активного
-    /// персонажа нет (или lookup не зарегистрирован) — возвращаем <c>null</c>,
-    /// и подсказки покажут весь каталог.
+    /// Попробовать получить активного чарника. <c>null</c> если lookup не
+    /// зарегистрирован или персонаж не забинден.
     /// </summary>
-    private static async Task<IReadOnlyList<string>?> TryResolveActiveDisciplinesAsync(
+    private static async Task<VampireActiveContext?> TryResolveActiveAsync(
         ulong guildId, ulong userId)
     {
         try
         {
             var lookup = RollContext.ActiveCharacterLookup;
             if (lookup == null) return null;
-            var active = await lookup(guildId, userId);
-            var d = active?.Character?.Disciplines;
-            if (d == null || d.Count == 0) return null;
-            return d.Keys.ToList();
+            return await lookup(guildId, userId);
         }
         catch
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Достать уже выбранное значение опции (не focused) — для фильтрации
+    /// подсказок по контексту команды.
+    /// </summary>
+    private static string? TryGetOptionString(
+        SocketAutocompleteInteraction interaction, string optionName)
+    {
+        var opt = interaction.Data.Options
+            .FirstOrDefault(o => string.Equals(o.Name, optionName, StringComparison.OrdinalIgnoreCase));
+        return opt?.Value?.ToString();
+    }
+
+    /// <summary>
+    /// Попробовать получить список дисциплин активного чарника.
+    /// </summary>
+    private static IReadOnlyList<string>? TryResolveActiveDisciplines(
+        VampireActiveContext? active)
+    {
+        var d = active?.Character?.Disciplines;
+        if (d == null || d.Count == 0) return null;
+        return d.Keys.ToList();
     }
 }

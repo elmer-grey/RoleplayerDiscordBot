@@ -165,35 +165,60 @@ public sealed class VampireRollButtonHandler
     /// </summary>
     private async Task<bool> HandleMenuAsync(SocketMessageComponent component, ulong originalUserId, string customId)
     {
+        BotLogger.Info(LogCategory.VtM,
+            $"[WillpowerReroll] Старт: user={component.User.Id} messageId={component.Message.Id} " +
+            $"customId='{customId}'");
+
         if (!Authorizes(component, originalUserId))
+        {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Отказ: чужой бросок. component.User={component.User.Id} " +
+                $"owner={originalUserId}.");
             return await ReplyNotYoursAsync(component, "Это не твой бросок.");
+        }
 
         // Ack до любых долгих операций (Discord ждёт ответа ≤3 сек).
         try
         {
             await component.DeferAsync(ephemeral: true);
+            BotLogger.Info(LogCategory.VtM, "[WillpowerReroll] DeferAsync OK.");
         }
         catch (Discord.Net.HttpException dex) when (dex.HttpCode == HttpStatusCode.NotFound)
         {
-            // Токен истёк — продолжаем.
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] DeferAsync 404 (токен истёк): {dex.Message}. Продолжаем.");
+        }
+        catch (Exception dex)
+        {
+            BotLogger.Error(LogCategory.VtM, $"[WillpowerReroll] DeferAsync упал: {dex}");
+            return true;
         }
         await Task.Yield();
 
         var value = component.Data.Values?.FirstOrDefault();
         if (!VampireRollComponents.TryParseRerollMenuValue(value, out var requestedCount))
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Не удалось разобрать выбор: value='{value}'.");
             await component.FollowupAsync("Не удалось разобрать выбор количества кубиков.", ephemeral: true);
             return true;
         }
+        BotLogger.Info(LogCategory.VtM,
+            $"[WillpowerReroll] Запрошено кубиков: {requestedCount} (regularCount в снапшоте будет проверен ниже).");
 
         var registry = RollContext.Registry;
         if (registry == null)
         {
+            BotLogger.Error(LogCategory.VtM,
+                "[WillpowerReroll] Отказ: RollContext.Registry == null.");
             await component.FollowupAsync("Реестр бросков не инициализирован.", ephemeral: true);
             return true;
         }
         if (!registry.TryGet(originalUserId, out var snapshot) || snapshot == null)
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Снапшот не найден для user={originalUserId}. Скорее всего, " +
+                "истёк TTL или игрок уже сделал переброс в этом броске.");
             await component.FollowupAsync(
                 "Снапшот броска истёк или отсутствует. Кидай заново через /vampire_roll.",
                 ephemeral: true);
@@ -201,11 +226,18 @@ public sealed class VampireRollButtonHandler
         }
         if (snapshot.MessageId != component.Message.Id)
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Снапшот от другого сообщения: snapshot.MessageId={snapshot.MessageId} " +
+                $"component.MessageId={component.Message.Id}.");
             await component.FollowupAsync(
                 "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /vampire_roll.",
                 ephemeral: true);
             return true;
         }
+
+        BotLogger.Info(LogCategory.VtM,
+            $"[WillpowerReroll] Снапшот валиден: regularCount={snapshot.RegularCount} " +
+            $"hungerCount={snapshot.HungerDice?.Length ?? 0} spec={snapshot.Specialization}.");
 
         // Пользователь успел выбрать число кубиков — отменяем 15-секундный
         // автооткат picker'а, чтобы он не «дёргал» сообщение после переброса.
@@ -214,6 +246,10 @@ public sealed class VampireRollButtonHandler
         var activeLookup = RollContext.ActiveCharacterLookup;
         if (activeLookup == null || component.GuildId == null)
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Отказ: нет активного чарника или гилда. " +
+                $"lookup={(activeLookup == null ? "null" : "ok")} " +
+                $"guildId={(component.GuildId?.ToString() ?? "null")}.");
             await component.FollowupAsync(
                 "Переброс за волю требует активного чарника на сервере. " +
                 "Сначала используй /vampire_bind в канале.",
@@ -224,6 +260,9 @@ public sealed class VampireRollButtonHandler
         var active = await activeLookup(component.GuildId.Value, originalUserId);
         if (active == null)
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Отказ: lookup не нашёл активного персонажа. " +
+                $"guild={component.GuildId} user={originalUserId}.");
             await component.FollowupAsync(
                 "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
                 ephemeral: true);
@@ -237,6 +276,9 @@ public sealed class VampireRollButtonHandler
 #pragma warning disable CS0618
         if (active.Character.WillpowerPoints < 1)
         {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[WillpowerReroll] Отказ: не хватает WP. user={originalUserId} " +
+                $"wp={active.Character.WillpowerPoints}.");
             await component.FollowupAsync(
                 "Не хватает пунктов воли (нужен ≥ 1). " +
                 $"Сейчас {active.Character.WillpowerPoints}.",
@@ -247,9 +289,21 @@ public sealed class VampireRollButtonHandler
         // V20+V5: перебрасываются худшие regular-кубы (V5-разбиение),
         // hunger не трогаем; специализация (V20) применяется к regular.
         var actualCount = WillpowerReroll.ActualRerollCount(snapshot.RegularCount, requestedCount);
+        if (actualCount < requestedCount)
+        {
+            BotLogger.Info(LogCategory.VtM,
+                $"[WillpowerReroll] Запрошено {requestedCount}, доступно {snapshot.RegularCount}. " +
+                $"Перебрасываем {actualCount} (все доступные).");
+        }
 
         var rng = new SystemRandomAdapter();
         var newRegular = WillpowerReroll.RerollDice(snapshot.RegularDice, actualCount, rng);
+
+        // Пересчитаем успехи ДО переброса — для лога и сравнения «до/после».
+        int successesBefore = VampireDicePool.CountSuccessesHybrid(
+            snapshot.RegularDice ?? Array.Empty<int>(),
+            snapshot.HungerDice ?? Array.Empty<int>(),
+            snapshot.Specialization);
 
         // Картинку кубов рисуем ДО долгих сетевых вызовов (Upsert + SendFiles),
         // чтобы System.Drawing + PNG-кодирование не съели 3-секундное окно
@@ -259,6 +313,7 @@ public sealed class VampireRollButtonHandler
             newRegular, snapshot.HungerDice ?? Array.Empty<int>());
 
         // Списываем 1 пункт воли и сохраняем.
+        var wpBefore = active.Character.WillpowerPoints;
         active.Character.WillpowerPoints -= 1;
         await active.Storage.UpsertAsync(active.Character);
 
@@ -273,6 +328,12 @@ public sealed class VampireRollButtonHandler
             : "";
         var embed = BuildRerollEmbed(newRegular, snapshot.HungerDice, snapshot.Specialization,
             actualCount, newSuccesses, active.Character.WillpowerPoints, labelSuffix);
+
+        BotLogger.Info(LogCategory.VtM,
+            $"[WillpowerReroll] Переброс выполнен: user={originalUserId} " +
+            $"requested={requestedCount} actual={actualCount} " +
+            $"successesBefore={successesBefore} successesAfter={newSuccesses} " +
+            $"wpBefore={wpBefore} wpAfter={active.Character.WillpowerPoints}.");
 
         // Снимаем picker, рисуем кнопки «🔁 Повторить + Готово»:
         // повторная попытка (V20 стр. 286) по-прежнему доступна,
