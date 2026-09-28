@@ -354,6 +354,33 @@ internal sealed class VampireCharacterCommands
             }
         }
 
+        // Страховка: если ActiveCharacterLookup не настроен или не вернул запись,
+        // проверим напрямую через VampireStorage. Если у пользователя уже есть
+        // готовый лист в хранилище — не должны пускать в визард с шага 5.1.
+        try
+        {
+            var directStorage = await VampireStorageCache.GetAsync(guildId.Value);
+            var existingChar = directStorage.GetByPlayerId(command.User.Id);
+            if (existingChar != null)
+            {
+                BotLogger.Info(LogCategory.Cmd,
+                    $"[VampireCreate] Отказ (страховка): у пользователя {command.User.Id} уже есть " +
+                    $"лист «{existingChar.CharacterName}» в VampireStorage на гилде {guildId.Value}.");
+                await RespondOrFollowupAsync(command, deferSucceeded,
+                    $"У тебя уже есть готовый персонаж «{existingChar.CharacterName}». " +
+                    "Используй `/vampire_show`, чтобы посмотреть лист, или `/vampire_unbind`, " +
+                    "чтобы отвязать и создать нового.",
+                    ephemeral: true);
+                return;
+            }
+        }
+        catch (Exception storageEx)
+        {
+            BotLogger.Warn(LogCategory.Cmd,
+                $"[VampireCreate] Страховочная проверка VampireStorage не удалась: " +
+                $"{storageEx.GetType().Name}: {storageEx.Message}");
+        }
+
         var existing = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
         // Восстановленная сессия, которая уже завершена (Completed) — это
         // рудимент после рестарта бота. Если у пользователя больше нет
