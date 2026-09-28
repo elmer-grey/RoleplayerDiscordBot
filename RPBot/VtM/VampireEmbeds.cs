@@ -56,19 +56,25 @@ internal static class VampireEmbeds
             sb.Append("📉 **Человечность:** ")
               .Append(applied.OldHumanity).Append(" → ").Append(applied.NewHumanity)
               .Append(" (").Append(totalDelta).Append(")\n");
+            // Поясняем на человеческом, без внутреннего жаргона
+            // (-1 от -1 HumanityBonus, -1 от -1 Совести — игрок не понимал,
+            // что это значит; баг 15). Теперь явно: «бонус Человечности
+            // потерян X» / «Совесть снижена на Y».
             if (applied.AppliedConscienceLoss > 0 && applied.AppliedHumanityLoss > 0)
             {
-                sb.Append("    _−").Append(applied.AppliedHumanityLoss)
-                  .Append(" от −1 HumanityBonus, −").Append(applied.AppliedConscienceLoss)
-                  .Append(" от −1 Совести (формула)_\n");
+                sb.Append("    _бонус Человечности: −").Append(applied.AppliedHumanityLoss)
+                  .Append(", Совесть: −").Append(applied.AppliedConscienceLoss)
+                  .Append(" (формула компенсирована)_\n");
             }
             else if (applied.AppliedHumanityLoss > 0)
             {
-                sb.Append("    _−").Append(applied.AppliedHumanityLoss).Append(" от −1 HumanityBonus_\n");
+                sb.Append("    _бонус Человечности: −").Append(applied.AppliedHumanityLoss)
+                  .Append("_\n");
             }
             else if (applied.AppliedConscienceLoss > 0)
             {
-                sb.Append("    _−").Append(applied.AppliedConscienceLoss).Append(" от −1 Совести_\n");
+                sb.Append("    _Совесть: −").Append(applied.AppliedConscienceLoss)
+                  .Append("_\n");
             }
         }
         if (applied.OldConscience != applied.NewConscience)

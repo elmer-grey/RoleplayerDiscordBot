@@ -161,10 +161,11 @@ public class CatalogUpdaterTests : IsolatedDataTestBase
 
         var result = Run(path, resource);
 
-        // embedded тоже = 1 → UpToDate.
-        Assert.Equal(CatalogUpdater.UpgradeResult.UpToDate, result);
-        Assert.Contains("legacy", File.ReadAllText(path));
-    }
+            // embedded = 2 (после fix(vtm) баг 18 — Мегаломания), disk = 1 →
+            // схема устарела, должен пересеяться. Тест ниже проверит именно это.
+            Assert.Equal(CatalogUpdater.UpgradeResult.Upgraded, result);
+            Assert.DoesNotContain("legacy", File.ReadAllText(path));
+        }
 
     [Fact]
     public void UpgradeIfStaleAsync_BrokenJson_TreatedAsZero_Upgrades()

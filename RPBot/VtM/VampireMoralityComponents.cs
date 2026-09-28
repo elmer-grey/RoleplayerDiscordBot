@@ -40,16 +40,14 @@ namespace RPBot.VtM
 
             // Discord ограничивает 5 элементов в ActionRow.
             // Базовая раскладка: 3 кнопки (Conscience / Add / Remove). При показе
-            // SelectMenu расстройств — 2 кнопки (без Add, потому что SelectMenu его и открывает).
+            // SelectMenu расстройств — раньше тут оставались «Проверка совести»
+            // и «Удалить последнее», но они дублировали кнопки основного блока
+            // «Мораль» под листом (баг 16). Поэтому в режиме выбора расстройства
+            // показываем ТОЛЬКО SelectMenu — выбор пункта добавит расстройство
+            // и сразу вернёт управление в основной блок.
             if (withDerangementMenu)
             {
-                var cb = new ComponentBuilder()
-                    .WithButton("Проверка совести",
-                        BuildId(MoralityAction.ConscienceCheck, characterId),
-                        ButtonStyle.Success)
-                    .WithButton("Удалить последнее",
-                        BuildId(MoralityAction.RemoveLastDerangement, characterId),
-                        ButtonStyle.Secondary);
+                var cb = new ComponentBuilder();
 
                 var menu = new SelectMenuBuilder()
                     .WithCustomId(BuildSelectId(characterId))

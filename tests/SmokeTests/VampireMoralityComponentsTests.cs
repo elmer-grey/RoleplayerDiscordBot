@@ -23,15 +23,17 @@ public class VampireMoralityComponentsTests
     {
         var c = new VampireCharacter { CharacterId = Guid.NewGuid() };
         var mc = VampireMoralityComponents.Build(c.CharacterId, withDerangementMenu: true);
-        // Discord.Net при наличии SelectMenu выносит его в отдельный ActionRow.
-        Assert.Equal(2, mc.Components.Count);
-        var rows = mc.Components.OfType<ActionRowComponent>().ToList();
-        Assert.Equal(2, rows.Count);
-        // С меню расстройств: 2 кнопки (Conscience / Remove) + SelectMenu.
-        Assert.Equal(2, rows[0].Components.OfType<ButtonComponent>().Count());
-        var select = Assert.Single(rows[1].Components.OfType<SelectMenuComponent>());
-        Assert.Equal(10, select.Options.Count);
-    }
+            // Поведение изменилось после fix(vtm) баг 16: в режиме выбора
+            // расстройства показываем ТОЛЬКО SelectMenu, без дубль-кнопок
+            // «Проверка совести» / «Удалить последнее» (они в основном блоке).
+            Assert.Single(mc.Components);
+            var rows = mc.Components.OfType<ActionRowComponent>().ToList();
+            Assert.Single(rows);
+            // Только SelectMenu, кнопок нет.
+            Assert.Empty(rows[0].Components.OfType<ButtonComponent>());
+            var select = Assert.Single(rows[0].Components.OfType<SelectMenuComponent>());
+            Assert.Equal(10, select.Options.Count);
+        }
 
     [Fact]
     public void Build_EmptyGuid_Throws()

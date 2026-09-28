@@ -17,15 +17,24 @@ namespace RPBot.VtM
             if (c == null) return "Персонажа нет.";
 
             var sb = new StringBuilder();
+
+            // Число Человечности/Пути — один источник истины (V20 стр. 333:
+            // Чел. = Совесть + Самоконтроль + freebie). Раньше значение
+            // показывалось только в ветке Path (c.PathRating > 0), а для
+            // чистой Человечности блок оставался пустым — игрок не видел
+            // актуальное число и рассинхрон с основным листом (баг 13).
+            var humanity = VampireFinishingResolver.ComputeHumanity(c);
+
             if (string.IsNullOrEmpty(c.Path))
             {
-                sb.AppendLine("**Человечность/Путь:** _Человечность_");
+                sb.Append("**Человечность:** ").Append(humanity).AppendLine();
             }
             else
             {
                 sb.Append("**Человечность/Путь:** _").Append(c.Path).AppendLine("_");
-                if (c.PathRating > 0)
-                    sb.Append("**Значение:** ").Append(c.PathRating).AppendLine();
+                sb.Append("**Значение:** ").Append(humanity)
+                  .Append(" / ").Append(c.PathRating > 0 ? c.PathRating : 10)
+                  .AppendLine();
             }
 
             var derangements = c.Derangements?

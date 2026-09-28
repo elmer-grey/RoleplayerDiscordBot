@@ -307,9 +307,19 @@ public static class VampireRollChannelPublisher
         Embed embed,
         MessageComponent? components = null)
     {
-        if (!component.GuildId.HasValue) return false;
+        // Лист с кнопками публикуется В DM (через /vampire_send), а не на
+        // сервере. component.GuildId у таких нажатий == null, поэтому раньше
+        // мы всегда возвращали false и fallback уходил в DM через
+        // component.RespondAsync(ephemeral:true) — то есть проверка совести
+        // уходила в ЛС игрока, а не в публичный канал VtM-бросков.
+        // Теперь резолвим гильду через переданный guildId (вызывающий код
+        // уже получил его из customId/VampireActiveRegistry), а если он
+        // неизвестен — пробуем component.GuildId как раньше.
+        ulong guildId = _pendingGuildId.HasValue ? _pendingGuildId.Value : component.GuildId.GetValueOrDefault();
+        _pendingGuildId = null;
+        if (guildId == 0) return false;
 
-        var cfg = ConfigGetter(component.GuildId.Value);
+        var cfg = ConfigGetter(guildId);
         if (cfg == null || cfg.VtMRollChannelID == 0UL) return false;
 
         var channel = ChannelGetter(cfg.VtMRollChannelID);
@@ -318,6 +328,28 @@ public static class VampireRollChannelPublisher
         await channel.SendMessageAsync(embed: embed, components: components);
         return true;
     }
+
+    /// <summary>
+    /// «Контекст» для следующего вызова <see cref="PublishAsync(SocketMessageComponent, Embed, MessageComponent?)"/>.
+    /// Используется обработчиками кнопок DM-листа, где <c>component.GuildId</c>
+    /// равен null и нужен guildId, полученный из customId/VampireActiveRegistry.
+    /// </summary>
+    /// <remarks>
+    /// <para>Однократный thread-local: после первого <c>PublishAsync</c>
+    /// сбрасывается. Это позволяет корректно работать с async-кодом
+    /// (без async-local явной передачи).</para>
+    /// <para>Перед вызовом из обработчика кнопки в DM установите
+    /// <see cref="SetPendingGuildId"/>, после вызова <c>PublishAsync</c>
+    /// слот автоматически очищается.</para>
+    /// </remarks>
+    [ThreadStatic]
+    private static ulong? _pendingGuildId;
+
+    /// <summary>
+    /// Задать guildId для следующего <see cref="PublishAsync(SocketMessageComponent, Embed, MessageComponent?)"/>
+    /// из кнопки DM-листа.
+    /// </summary>
+    public static void SetPendingGuildId(ulong guildId) => _pendingGuildId = guildId;
 
     /// <summary>
     /// Обновить embed + кнопки в существующем сообщении, и (если есть
