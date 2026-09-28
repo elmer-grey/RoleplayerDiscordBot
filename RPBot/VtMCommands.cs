@@ -2826,12 +2826,15 @@ public sealed class VampireCommands
 
         await storage.UpsertAsync(character);
         // В DM component.GuildId == null — используем уже резолвленную guildId.
-        await VampireSyncHelper.RequestDebounceAsync(
+        // Раньше был RequestDebounceAsync (1.5 с) — из-за этого embed блока
+        // «Здоровье» в DM не успевал обновиться к моменту ответа (баг 8),
+        // а тоггл-кнопка «Здоровье» в основном листе могла породить дубль
+        // блока (баг 10). Используем немедленную синхронизацию.
+        await VampireSyncHelper.RequestImmediateSyncAsync(
             resolvedGuildId, charId, component.User.Id);
         var status = h.IsDead ? "☠️ Персонаж мёртв." : h.IsDestroyed ? "💀 Небоеспособен." : "✅ Состояние обновлено.";
         await component.RespondEphemeralAsync(
-            $"{status}\n{VampireHealthEmbed.Build(character).Description}",
-            components: VampireHealthComponents.Build(charId));
+            $"{status}\n{VampireHealthEmbed.Build(character).Description}");
     }
 }
 
