@@ -64,9 +64,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("специализация")
                     .WithDescription(
-                        "Специализация: «10» удваивается в этой области. " +
-                        "Подставится автоматически из активного листа по выбранному навыку/характеристике; " +
-                        "можно ввести свою (ad-hoc) или пустую — без специализации.")
+                        "Специализация V20: «10» удваивается. " +
+                        "Подставится из листа или введи свою.")
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)
                     .WithAutocomplete(true))

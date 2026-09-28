@@ -43,9 +43,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         builder.Add(new SlashCommandBuilder()
             .WithName("vampire_damage")
             .WithDescription(
-                "Рассчитать урон V20: pool = база_манёвра + max(0, успехи−1). " +
-                "`attack` — это кол-во успехов атаки (не кубиков). " +
-                "Точность манёвра — модификатор к броскам атаки, не к урону.")
+                "Рассчитать урон V20: база_манёвра + max(0, успехи−1). " +
+                "attack — успехи атаки (не кубики).")
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("attack")
                 .WithDescription("Успехи проверки атаки (≥0). Не число кубиков.")
@@ -70,8 +69,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("base")
                 .WithDescription(
-                    "База манёвра/оружия вручную (если манёвр не указан). " +
-                    "Напр.: 4 для револьвера .38, «Сила+1» для ножа.")
+                    "База манёвра/оружия вручную (если манёвр не указан).")
                 .WithType(ApplicationCommandOptionType.Integer)
                 .WithRequired(false))
             .AddOption(new SlashCommandOptionBuilder()
@@ -93,8 +91,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         builder.Add(new SlashCommandBuilder()
             .WithName("vampire_combat_help")
             .WithDescription(
-                "Справка по формуле боевой проверки, манёврам и таблицам VtM V20 " +
-                "(1/3 — фазы+формула+здоровье, 2/3 — манёвры, 3/3 — оружие и броня).")
+                "Справка по боевой проверке, манёврам и таблицам VtM V20 " +
+                "(3 страницы).")
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("page")
                 .WithDescription("Страница справки (1..3). По умолчанию 1.")
