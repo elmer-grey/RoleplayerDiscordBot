@@ -129,6 +129,19 @@ public static class VampireHelpBackgroundsCatalog
     }
 
     /// <summary>
+    /// Сбросить статический кеш каталога. Используется в изолированных тестах
+    /// (см. IsolatedDataTestBase), которые меняют RPBOT_DATA_DIR между прогонами.
+    /// </summary>
+    public static void ResetForTests()
+    {
+        lock (_gate)
+        {
+            _cache = null;
+            _loadedFrom = string.Empty;
+        }
+    }
+
+    /// <summary>
     /// Собрать секцию для отображения в справке. Используется
     /// <see cref="VampireHelpBundleBuilder"/> и общим embed-каталогом.
     /// </summary>

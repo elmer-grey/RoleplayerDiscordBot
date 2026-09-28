@@ -125,6 +125,19 @@ public static class VampireHelpWillpowerHealthCatalog
         }
     }
 
+    /// <summary>
+    /// Сбросить статический кеш каталога. Используется в изолированных тестах
+    /// (см. IsolatedDataTestBase), которые меняют RPBOT_DATA_DIR между прогонами.
+    /// </summary>
+    public static void ResetForTests()
+    {
+        lock (_gate)
+        {
+            _cache = null;
+            _loadedFrom = "";
+        }
+    }
+
     private static VampireHelpItem BuildItem(ItemEntry e)
     {
         IReadOnlyDictionary<int, string>? levels = null;

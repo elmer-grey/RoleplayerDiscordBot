@@ -185,6 +185,21 @@ public static class VampireHelpArchetypeCatalog
         }
     }
 
+    /// <summary>
+    /// Сбрасывает статический кеш каталога. Используется в изолированных
+    /// тестах (<see cref="RPBot.IsolatedDataTestBase"/>), которые меняют
+    /// переменную окружения <c>RPBOT_DATA_DIR</c> между прогонами: без сброса
+    /// кеш продолжает возвращать данные из старого каталога.
+    /// </summary>
+    public static void ResetForTests()
+    {
+        lock (_gate)
+        {
+            _cache = null;
+            _loadedFrom = "";
+        }
+    }
+
     /// <summary>Тема раздела («Архетипы / Натура / Маска»). Пустая строка при ошибке загрузки.</summary>
     public static string GetTopic()
         => LoadDocument().Topic ?? "";
