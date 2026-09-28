@@ -60,4 +60,34 @@ public static class VampireSyncHelper
                 $"[vtm-debounce-helper] {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
     }
+
+    /// <summary>
+    /// Немедленная (без debounce) синхронизация листа и DM-блоков персонажа.
+    /// Используется в местах, где игрок ожидает мгновенной обратной связи
+    /// (например, кнопки «Сопротивление/Восстановление воли», «+/- здоровье»):
+    /// раньше debounce 1.5 сек оставлял впечатление «кнопка нажата — embed не
+    /// обновился», и игрок успевал нажать ещё раз и получить дубль блока.
+    /// <para>Ошибки сети проглатываются — следующий клик попробует снова.</para>
+    /// </summary>
+    public static async Task RequestImmediateSyncAsync(
+        ulong guildId, Guid characterId, ulong userId)
+    {
+        if (characterId == Guid.Empty) return;
+        if (_accessor == null) return;
+
+        try
+        {
+            var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
+            var displayIndex = new VampireDisplayIndex(guildId);
+            await displayIndex.LoadAsync().ConfigureAwait(false);
+            var service = new VampireSyncService(storage, displayIndex, _accessor);
+            await service.SyncAllAsync(characterId, userId, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            try { BotLogger.Warn(LogCategory.Discord,
+                $"[vtm-immediate-sync] {ex.GetType().Name}: {ex.Message}"); } catch { }
+        }
+    }
 }

@@ -2723,12 +2723,15 @@ public sealed class VampireCommands
                 }
                 character.WillpowerPoints = current - 1;
                 await storage.UpsertAsync(character);
-                // В DM component.GuildId == null — используем уже резолвленную guildId.
-                await VampireSyncHelper.RequestDebounceAsync(
+                // Раньше использовался RequestDebounceAsync (1.5 с задержка) — из-за
+                // неё embed блока «Воля» успевал отстать от ephemeral-ответа, и игрок
+                // видел «Потрачено, остаток 4/5», а в embed всё ещё 5/5 (баг 5).
+                // Сейчас синхронизируем лист и DM-блоки СРАЗУ, без debounce —
+                // игрок увидит обновлённый блок вместе с ephemeral-подтверждением.
+                await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
-                    $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.",
-                    components: VampireWillpowerComponents.Build(charId));
+                    $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.");
                 return;
 
             case WillpowerAction.RestoreOne:
@@ -2740,11 +2743,10 @@ public sealed class VampireCommands
                 }
                 character.WillpowerPoints = current + 1;
                 await storage.UpsertAsync(character);
-                await VampireSyncHelper.RequestDebounceAsync(
+                await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
                 await component.RespondEphemeralAsync(
-                    $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.",
-                    components: VampireWillpowerComponents.Build(charId));
+                    $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.");
                 return;
 
             default:
