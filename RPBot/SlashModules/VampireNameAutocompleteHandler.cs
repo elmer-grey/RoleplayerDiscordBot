@@ -45,6 +45,26 @@ public static class VampireNameAutocompleteHandler
     /// </summary>
     private static readonly string[] NameFields = { "name" };
 
+    // Кеш уже собранного списка имён на гильдию. Пересобирается при Bind/Unbind
+    // и UpsertAsync через InvalidateGuildCache; между этими событиями — O(1) lookup.
+    // Ключ — guildId. Значение — снимок имён, отсортированный без учёта регистра.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, string[]> _nameCache = new();
+
+    /// <summary>
+    /// Сбросить кеш имён для гильдии. Вызывайте после Bind/Unbind/Upsert/Forget,
+    /// иначе пользователь увидит устаревший autocomplete (или не увидит нового
+    /// персонажа). Безопасно звать из любого потока.
+    /// </summary>
+    public static void InvalidateGuildCache(ulong guildId)
+    {
+        _nameCache.TryRemove(guildId, out _);
+    }
+
+    /// <summary>
+    /// Сбросить весь кеш. Используется в тестах и при полной перезагрузке.
+    /// </summary>
+    public static void InvalidateAllCaches() => _nameCache.Clear();
+
     /// <summary>
     /// Команды, для которых поле <c>name</c> означает имя персонажа.
     /// </summary>
@@ -87,30 +107,49 @@ public static class VampireNameAutocompleteHandler
         if (storage == null)
             return Array.Empty<AutocompleteResult>();
 
-        var all = storage.ListAll();
         var input = (userInput ?? string.Empty).Trim();
+
+        // Один раз собрали список имён — кладём в per-guild кеш. На следующем
+        // keystroke возвращаем готовый массив. Инвалидация — через InvalidateGuildCache
+        // из мест, где состав персонажей меняется (Bind/Unbind/Upsert/Forget).
+        var names = _nameCache.GetOrAdd(guildId, _ =>
+            storage.ListAll()
+                .Select(c => c.CharacterName ?? "")
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToArray());
 
         // Без ввода — возвращаем до 25 имён по алфавиту. Discord по умолчанию
         // фильтрует свой серверный фильтр, но мы и так ограничены 25-ю.
         if (input.Length == 0)
         {
-            return all
-                .OrderBy(c => c.CharacterName ?? "", StringComparer.OrdinalIgnoreCase)
+            return names
                 .Take(DiscordAutocompleteLimit)
-                .Select(c => Result(c))
+                .Select(n => new AutocompleteResult(n, n))
                 .ToList();
         }
 
         // С вводом — приоритет по префиксу (то, что пользователь ищет),
         // потом всё остальное по алфавиту. Это согласуется с логикой
         // /vampire_list [prefix] и FindByCharacterNameSubstring.
-        return all
-            .Where(c => !string.IsNullOrEmpty(c.CharacterName))
-            .OrderBy(c => c.CharacterName!.StartsWith(input, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(c => c.CharacterName, StringComparer.OrdinalIgnoreCase)
-            .Take(DiscordAutocompleteLimit)
-            .Select(c => Result(c))
-            .ToList();
+        var prefixHits = new List<string>(DiscordAutocompleteLimit);
+        var otherHits = new List<string>(DiscordAutocompleteLimit);
+        foreach (var n in names)
+        {
+            if (n.StartsWith(input, StringComparison.OrdinalIgnoreCase))
+            {
+                if (prefixHits.Count < DiscordAutocompleteLimit) prefixHits.Add(n);
+            }
+            else if (otherHits.Count < DiscordAutocompleteLimit)
+            {
+                otherHits.Add(n);
+            }
+            if (prefixHits.Count >= DiscordAutocompleteLimit && otherHits.Count >= DiscordAutocompleteLimit)
+                break;
+        }
+        var ordered = prefixHits.Concat(otherHits).Take(DiscordAutocompleteLimit);
+        return ordered.Select(n => new AutocompleteResult(n, n)).ToList();
     }
 
     /// <summary>
@@ -121,15 +160,6 @@ public static class VampireNameAutocompleteHandler
     /// </summary>
     public static IReadOnlyList<AutocompleteResult> Suggest(ulong guildId, string? userInput)
         => SuggestAsync(guildId, userInput).GetAwaiter().GetResult();
-
-    private static AutocompleteResult Result(VampireCharacter c)
-    {
-        // Discord режет autocomplete до 100 символов на name.
-        // CharacterName в норме короткий, но защитимся на всякий случай.
-        var name = c.CharacterName ?? "";
-        if (name.Length > 100) name = name[..100];
-        return new AutocompleteResult(name, name);
-    }
 
     /// <summary>
     /// Полный обработчик события <see cref="DiscordSocketClient.AutocompleteExecuted"/>.

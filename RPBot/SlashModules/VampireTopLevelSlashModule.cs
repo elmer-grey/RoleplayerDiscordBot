@@ -120,7 +120,8 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                                 .WithAutocomplete(true)
                                 .WithRequired(true)),
 
-                        // /vampire_list [prefix] — список всех персонажей (или по префиксу).
+                        // /vampire_list [prefix] [all] — список привязанных персонажей
+                        // (или по префиксу). С `all:true` — также показывает отвязанных.
                         // Альтернатива autocomplete для /vampire_show name: работает мгновенно
                         // и показывает полный список (autocomplete обрезается Discord'ом до 25).
                         new SlashCommandBuilder()
@@ -130,6 +131,11 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                                 .WithName("prefix")
                                 .WithDescription("Начало имени (например, «драк» найдёт всех, чьи имена начинаются с «драк»).")
                                 .WithType(ApplicationCommandOptionType.String)
+                                .WithRequired(false))
+                            .AddOption(new SlashCommandOptionBuilder()
+                                .WithName("all")
+                                .WithDescription("Показывать также отвязанных персонажей (по умолчанию — только привязанных к игрокам).")
+                                .WithType(ApplicationCommandOptionType.Boolean)
                                 .WithRequired(false)),
 
             // /vampire_diablerie @attacker @victim gen:N hum:M [success:true|false]

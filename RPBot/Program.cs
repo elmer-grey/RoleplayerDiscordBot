@@ -1016,6 +1016,11 @@ private void SaveServerConfigs()
             VampireRollChannelPublisher.Configure(_client);
             _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
             VampireSyncHelper.Bind(_vampireMessageAccessor);
+            // Подвязываем кеш автокомплита имён VtM-персонажей к событиям
+            // изменения хранилища (Bind/Unbind/Upsert). Сам hook зовётся
+            // из VampireStorage после записи на диск.
+            VampireStorage.InvalidatedHook = guildId =>
+                RPBot.SlashModules.VampireNameAutocompleteHandler.InvalidateGuildCache(guildId);
             _commandService = new CommandService();
 
     // Load persisted DM event-notification subscriptions BEFORE EventAnnouncer,
@@ -7085,6 +7090,13 @@ await Task.CompletedTask;
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
+                    // Кнопки выбора, которые /vampire_create показывает, когда у игрока
+                    // уже есть драфт или готовые персонажи (см. SendCreateChoiceMenuAsync).
+                    if (cid.StartsWith(VampireCharacterCommands.CreateChoice.Prefix + ":", StringComparison.Ordinal))
+                    {
+                        await HandleCreateChoiceButtonAsync(component);
+                        return;
+                    }
                                         if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal))
                                         {
                                             var helpUser = component.User;
@@ -7332,6 +7344,327 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         BotLogger.Warn(LogCategory.Discord,
             $"Не удалось отправить подсказку аватарки: {ex.GetType().Name}: {ex.Message}");
     }
+}
+
+/// <summary>
+/// Обработка кнопок из меню выбора, которое показывает <c>/vampire_create</c>,
+/// если у игрока уже есть драфт или готовые персонажи.
+/// <para>Поддерживаемые действия:</para>
+/// <list type="bullet">
+///   <item><c>continue</c> — открыть DM визарда и продолжить с текущего шага.</item>
+///   <item><c>new</c> — сбросить текущий драфт и открыть визард с шага 1.</item>
+///   <item><c>rerender:{guid}</c> — удалить все сообщения листа/блоков указанного
+///         готового персонажа и отправить свежий лист в DM.</item>
+/// </list>
+/// </summary>
+private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent component)
+{
+    var cid = component.Data.CustomId;
+    if (!VampireCharacterCommands.CreateChoice.TryParse(cid, out var action, out var characterId))
+    {
+        try { await component.RespondAsync("⚠️ Не удалось разобрать кнопку выбора.", ephemeral: true); }
+        catch { /* best-effort */ }
+        return;
+    }
+
+    var guildIdOpt = component.GuildId;
+    if (!guildIdOpt.HasValue)
+    {
+        try { await component.RespondAsync("⚠️ Команда доступна только на сервере.", ephemeral: true); }
+        catch { }
+        return;
+    }
+    var guildId = guildIdOpt.Value;
+
+    // Удаляем само сообщение с кнопками, чтобы не висело после выбора.
+    try { await component.Message.DeleteAsync(); }
+    catch { /* уже удалено / нет прав */ }
+
+    var userId = component.User.Id;
+
+    try
+    {
+        switch (action)
+        {
+            case VampireCharacterCommands.CreateChoice.ActionContinue:
+            {
+                var session = VampireWizardRegistry.Instance.Get(guildId, userId);
+                if (session == null || session.Draft == null)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "❌ Не найден драфт для продолжения. Нажми /vampire_create ещё раз.",
+                        flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                var guild = (component.Channel as SocketGuildChannel)?.Guild;
+                var user = guild?.GetUser(userId);
+                if (user == null)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                IDMChannel? dm;
+                try
+                {
+                    dm = await user.CreateDMChannelAsync();
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] CreateDMChannelAsync failed: {ex.Message}");
+                    return;
+                }
+                if (dm == null) return;
+                session.DmChannelId = dm.Id;
+                session.DmChannelCache = dm;
+                try
+                {
+                    await VampireWizardDmHandler.RenderCurrentStepAsync(dm, session);
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] RenderCurrentStep failed: {ex.Message}");
+                }
+                return;
+            }
+            case VampireCharacterCommands.CreateChoice.ActionNew:
+            {
+                // Сбрасываем текущий драфт и запускаем визард с шага 1.
+                // Логика минимальна: создать свежую сессию и открыть DM.
+                var guild = (component.Channel as SocketGuildChannel)?.Guild;
+                var user = guild?.GetUser(userId);
+                if (user == null)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                IDMChannel? dm;
+                try { dm = await user.CreateDMChannelAsync(); }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] CreateDMChannelAsync (new) failed: {ex.Message}");
+                    return;
+                }
+                if (dm == null) return;
+
+                // Подчищаем возможные устаревшие экраны визарда в DM, чтобы не пухли.
+                try { await _CleanupOrphanedWizardScreensInDmAsync(dm); }
+                catch { }
+
+                var fresh = new VampireWizardSession
+                {
+                    Step = VampireWizardStep.Concept,
+                    Draft = new VampireCharacter
+                    {
+                        CharacterId = Guid.NewGuid(),
+                        PlayerId = user.Id,
+                        PlayerName = user.Username,
+                        Generation = 13,
+                        Hunger = 1,
+                    },
+                    DmChannelId = dm.Id,
+                    DmChannelCache = dm,
+                };
+                VampireWizardRegistry.Instance.Set(guildId, userId, fresh);
+
+                try
+                {
+                    await VampireWizardDmHandler.RenderCurrentStepAsync(dm, fresh);
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] RenderCurrentStep (new) failed: {ex.Message}");
+                }
+                return;
+            }
+            case VampireCharacterCommands.CreateChoice.ActionRerender:
+            {
+                if (characterId == Guid.Empty)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "⚠️ Не указан персонаж для перерендера.", flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                var storage = await VampireStorageCache.GetAsync(guildId);
+                var ch = storage.GetByCharacterId(characterId);
+                if (ch == null)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "❌ Персонаж не найден в хранилище. Возможно, его уже удалили.",
+                        flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                var displayIndex = new VampireDisplayIndex(guildId);
+                await displayIndex.LoadAsync();
+
+                // 1. Удалить все ранее зарегистрированные сообщения этого персонажа.
+                await _DeleteAllCharacterMessagesAsync(guildId, characterId);
+
+                // 2. Открыть DM и отправить свежий лист.
+                var guild2 = (component.Channel as SocketGuildChannel)?.Guild;
+                var user2 = guild2?.GetUser(userId);
+                if (user2 == null)
+                {
+                    try { await component.Channel.SendMessageAsync(
+                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    return;
+                }
+                IDMChannel? dm;
+                try { dm = await user2.CreateDMChannelAsync(); }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] CreateDMChannelAsync (rerender) failed: {ex.Message}");
+                    return;
+                }
+                if (dm == null) return;
+
+                // Прямой путь: шлём embed листа + регистрируем сообщение в индексе,
+                // а VampireSyncService подтянется при следующем изменении.
+                try
+                {
+                    var embed = VampireSheetEmbed.Build(ch);
+                    var components = VampireSheetComponents.Build(
+                        ch,
+                        showActiveToggle: true,
+                        isActive: VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId) == ch.CharacterId,
+                        showExperienceButton: true,
+                        showFrenzyButton: true,
+                        guildId: guildId);
+                    var sent = await dm.SendMessageAsync(embed: embed, components: components);
+                    await displayIndex.RegisterAsync(
+                        ch.CharacterId.ToString("N"),
+                        dm.Id, sent.Id,
+                        RPBot.VtM.SheetMessageKind.DmSheetWithButtons);
+                    // Публичный лист в канал — отдельный шаг, не делаем здесь, чтобы
+                    // не дублировать embed в общем канале без явного запроса.
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[vtm-create-choice] Rerender send failed: {ex.GetType().Name}: {ex.Message}");
+                }
+                return;
+            }
+            default:
+            {
+                try { await component.Channel.SendMessageAsync(
+                    $"⚠️ Неизвестное действие: {action}", flags: MessageFlags.Ephemeral); } catch { }
+                return;
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Error(LogCategory.Discord,
+            $"[vtm-create-choice] handler failed: {ex.GetType().Name}: {ex.Message}");
+        try
+        {
+            await component.Channel.SendMessageAsync(
+                "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.",
+                flags: MessageFlags.Ephemeral);
+        }
+        catch { }
+    }
+}
+
+/// <summary>
+/// Удалить все сообщения листа указанного персонажа и забыть записи в индексе.
+/// Используется для «Перерендерить готового».
+/// </summary>
+private async Task _DeleteAllCharacterMessagesAsync(ulong guildId, Guid characterId)
+{
+    if (characterId == Guid.Empty) return;
+    var displayIndex = new VampireDisplayIndex(guildId);
+    try { await displayIndex.LoadAsync(); }
+    catch (Exception ex)
+    {
+        BotLogger.Warn(LogCategory.Discord,
+            $"[vtm-create-choice] display index load failed: {ex.Message}");
+        return;
+    }
+
+    var msgs = displayIndex.GetMessages(characterId.ToString("N"));
+    if (msgs == null || msgs.Count == 0) return;
+
+    var accessor = _TryGetVampireAccessor();
+    if (accessor == null) return;
+
+    foreach (var refr in msgs)
+    {
+        try
+        {
+            var handle = await accessor.TryGetHandleAsync(refr.ChannelId, refr.MessageId);
+            if (handle != null)
+            {
+                try { await accessor.DeleteAsync(handle.Value); }
+                catch (MessageNotFoundException) { /* ok */ }
+            }
+            await displayIndex.UnregisterAsync(refr.ChannelId, refr.MessageId);
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[vtm-create-choice] delete failed for {refr.ChannelId}/{refr.MessageId}: {ex.Message}");
+        }
+    }
+    await displayIndex.ForgetAsync(characterId.ToString("N"));
+}
+
+private static IDiscordMessageAccessor? _TryGetVampireAccessor()
+{
+    try
+    {
+        var field = typeof(VampireSyncHelper).GetField(
+            "_accessor",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        return field?.GetValue(null) as IDiscordMessageAccessor;
+    }
+    catch
+    {
+        return null;
+    }
+}
+
+/// <summary>
+/// Удалить устаревшие экраны визарда в DM (embed'ы бота с заголовком «Шаг N…»).
+/// Зеркало <c>CleanupOrphanedWizardScreensAsync</c> в <c>VampireCharacterCommands</c>.
+/// </summary>
+private static async Task _CleanupOrphanedWizardScreensInDmAsync(IDMChannel dm)
+{
+    if (dm == null) return;
+    System.Collections.Generic.IEnumerable<IMessage> recent;
+    try { recent = await dm.GetMessagesAsync(limit: 20).FlattenAsync().ConfigureAwait(false); }
+    catch { return; }
+    int removed = 0;
+    foreach (var msg in recent)
+    {
+        try
+        {
+            if (msg.Author.IsBot != true) continue;
+            if (msg is not IUserMessage um) continue;
+            if (um.Embeds == null || um.Embeds.Count == 0) continue;
+            bool isWizard = false;
+            foreach (var embed in um.Embeds)
+            {
+                var t = embed.Title;
+                if (!string.IsNullOrEmpty(t) && t.StartsWith("Шаг ", StringComparison.Ordinal))
+                { isWizard = true; break; }
+            }
+            if (!isWizard) continue;
+            await um.DeleteAsync();
+            removed++;
+        }
+        catch { /* skip */ }
+    }
+    if (removed > 0)
+        BotLogger.Info(LogCategory.VtM,
+            $"[vtm-create-choice] Очищено {removed} устаревших экранов визарда в DM.");
 }
 
 private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage message)

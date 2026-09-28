@@ -61,6 +61,19 @@ namespace RPBot.VtM
         /// <summary>Путь к JSON-файлу. Для диагностики и тестов.</summary>
         public string FilePath => _filePath;
 
+        /// <summary>
+        /// Глобальный callback, который вызывается после успешных
+        /// <see cref="UpsertAsync"/>, <see cref="BindAsync"/>, <see cref="UnbindAsync"/>
+        /// (и любых других операций, меняющих состав/имена персонажей).
+        /// Принимает guildId — этого достаточно, чтобы сбросить per-guild кеш
+        /// автокомплита (VampireNameAutocompleteHandler.InvalidateGuildCache).
+        /// <para>Используется, чтобы не тащить ссылку на
+        /// <c>SlashModules.VampireNameAutocompleteHandler</c> прямо в
+        /// <c>VampireStorage</c> (потенциальная циклическая зависимость
+        /// между namespace'ами).</para>
+        /// </summary>
+        public static Action<ulong>? InvalidatedHook;
+
         /// <summary>Загрузить всех персонажей гильдии с диска.</summary>
         /// <remarks>
         /// Поддерживает два формата:
@@ -325,6 +338,11 @@ namespace RPBot.VtM
                 _byCharacterIdPlayerName[character.CharacterId] = character.PlayerName ?? "";
 
                 _characters[character.CharacterId] = character;
+
+                // Состав/имена могли поменяться — per-guild кеш автокомплита
+                // имён нужно сбросить. Делаем best effort.
+                try { InvalidatedHook?.Invoke(GuildId); } catch { }
+
                 return isNew;
             }
             finally
@@ -547,6 +565,8 @@ namespace RPBot.VtM
                 var json = JsonSerializer.Serialize(_characters, _json);
                 await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
 
+                try { InvalidatedHook?.Invoke(GuildId); } catch { /* кеш — best effort */ }
+
                 return new BindResult(BindResultKind.Ok, ch, userId, "привязано");
             }
             finally
@@ -597,6 +617,8 @@ namespace RPBot.VtM
 
                 var json = JsonSerializer.Serialize(_characters, _json);
                 await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+
+                try { InvalidatedHook?.Invoke(GuildId); } catch { /* кеш — best effort */ }
 
                 return new BindResult(BindResultKind.Ok, ch, 0, $"снято (был <@{old}>)");
             }

@@ -43,17 +43,16 @@ internal sealed class VampireCharacterCommands
             await command.RespondAsync("Укажите имя персонажа.", ephemeral: true);
             return;
         }
-        if (!userOpt.HasValue)
-        {
-            await command.RespondAsync("Укажите пользователя (`user`).", ephemeral: true);
-            return;
-        }
+
+        // «user» помечен как опциональный (по умолчанию — вызывающий). Если
+        // не передан или Discord не отдал IUser — подставляем самого автора команды.
+        ulong targetUserId = userOpt.HasValue ? userOpt.Value.id : command.User.Id;
 
         var storage = await VampireStorageCache.GetAsync(guildId.Value);
-        var result = await storage.BindAsync(name, userOpt.Value.id);
+        var result = await storage.BindAsync(name, targetUserId);
 
         await command.RespondAsync(
-            embed: VampireCommandHelpers.BindResultToEmbed(result, userOpt.Value.id),
+            embed: VampireCommandHelpers.BindResultToEmbed(result, targetUserId),
             ephemeral: true);
     }
 
@@ -78,6 +77,18 @@ internal sealed class VampireCharacterCommands
         var storage = await VampireStorageCache.GetAsync(guildId.Value);
         var result = await storage.UnbindAsync(name);
 
+        // Если персонаж существовал (Ok или AlreadyBoundToSame) — попробуем удалить
+        // все сообщения с его листом и блоками, чтобы после unbind у бывшего игрока
+        // и в публичном канале не висели «осиротевшие» embed'ы. Делаем best effort:
+        // ошибки Discord (MessageNotFoundException и прочие) глотаем, в лог пишем warn.
+        if (result.Character != null
+            && (result.Kind == VampireStorage.BindResultKind.Ok
+                || result.Kind == VampireStorage.BindResultKind.AlreadyBoundToSame))
+        {
+            await TryDeleteCharacterMessagesAsync(
+                guildId.Value, result.Character.CharacterId);
+        }
+
         string text = result.Kind switch
         {
             VampireStorage.BindResultKind.Ok => $"✅ «{name}» отвязан. {result.Message}",
@@ -86,6 +97,107 @@ internal sealed class VampireCharacterCommands
             _ => $"❓ Неизвестный исход: {result.Message}",
         };
         await command.RespondAsync(text, ephemeral: true);
+    }
+
+    /// <summary>
+    /// Пройтись по <see cref="VampireDisplayIndex"/> для гильдии и удалить все
+    /// сообщения, относящиеся к указанному персонажу. После — забыть записи
+    /// персонажа в индексе. Доступ к Discord идёт через
+    /// <see cref="VampireSyncHelper"/> (статический accessor), чтобы не
+    /// тянуть зависимость через конструктор <see cref="VampireCharacterCommands"/>.
+    /// <para>Все ошибки глотаются: цель — гигиена, а не драма. В логе пишется
+    /// количество удалённых/пропущенных сообщений.</para>
+    /// </summary>
+    private static async Task TryDeleteCharacterMessagesAsync(ulong guildId, Guid characterId)
+    {
+        if (characterId == Guid.Empty) return;
+        var displayIndex = new VampireDisplayIndex(guildId);
+        try
+        {
+            await displayIndex.LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[vtm-unbind] LoadAsync display index failed for {characterId}: " +
+                $"{ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        var messages = displayIndex.GetMessages(characterId.ToString("N"));
+        if (messages == null || messages.Count == 0)
+        {
+            BotLogger.Info(LogCategory.Discord,
+                $"[vtm-unbind] Нет зарегистрированных сообщений для {characterId} — очистка не требуется.");
+            return;
+        }
+
+        var accessor = _TryGetAccessor();
+        if (accessor == null)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                "[vtm-unbind] Discord accessor не привязан (VampireSyncHelper.Bind не звался). " +
+                $"Очищу только индекс для {characterId}.");
+            await displayIndex.ForgetAsync(characterId.ToString("N"));
+            return;
+        }
+
+        int deleted = 0, missing = 0, errors = 0;
+        foreach (var refr in messages)
+        {
+            try
+            {
+                var handle = await accessor.TryGetHandleAsync(refr.ChannelId, refr.MessageId, CancellationToken.None);
+                if (handle == null)
+                {
+                    missing++;
+                    await displayIndex.UnregisterAsync(refr.ChannelId, refr.MessageId);
+                    continue;
+                }
+                try
+                {
+                    await accessor.DeleteAsync(handle.Value, CancellationToken.None);
+                    deleted++;
+                }
+                catch (MessageNotFoundException)
+                {
+                    missing++;
+                }
+                await displayIndex.UnregisterAsync(refr.ChannelId, refr.MessageId);
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                BotLogger.Warn(LogCategory.Discord,
+                    $"[vtm-unbind] Delete failed for {refr.ChannelId}/{refr.MessageId}: " +
+                    $"{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        await displayIndex.ForgetAsync(characterId.ToString("N"));
+        BotLogger.Info(LogCategory.Discord,
+            $"[vtm-unbind] Очистка сообщений для {characterId}: deleted={deleted}, missing={missing}, errors={errors}");
+    }
+
+    /// <summary>
+    /// Достать accessor через рефлексию (VampireSyncHelper._accessor — приватное
+    /// статическое поле). Это позволяет <see cref="VampireCharacterCommands"/>
+    /// оставаться без конструкторных зависимостей, но при этом пользоваться
+    /// тем же экземпляром <see cref="DiscordSocketMessageAccessor"/>, что и остальной код.
+    /// </summary>
+    private static IDiscordMessageAccessor? _TryGetAccessor()
+    {
+        try
+        {
+            var field = typeof(VampireSyncHelper).GetField(
+                "_accessor",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            return field?.GetValue(null) as IDiscordMessageAccessor;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary><c>/vampire_show</c> (DM-вариант; top-level <c>/vampire_show</c> показывает в канале).</summary>
@@ -174,8 +286,9 @@ internal sealed class VampireCharacterCommands
         await SendSheetToDmAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 
-            /// <summary><c>/vampire_list [prefix]</c> — список всех персонажей на сервере.
+            /// <summary><c>/vampire_list [prefix] [all]</c> — список привязанных персонажей на сервере.
             /// Опциональный аргумент <c>prefix</c> фильтрует по началу имени (case-insensitive).
+            /// С <c>all:true</c> — также показывает отвязанных (полезно ST для очистки хвостов).
             /// Это альтернатива substring-поиску в <c>/vampire_show name</c> — здесь
             /// результат полный, детерминированный и не зависит от таймаутов Discord autocomplete.</summary>
             public async Task HandleListAsync(SocketSlashCommand command)
@@ -188,14 +301,23 @@ internal sealed class VampireCharacterCommands
                 }
 
                 var prefix = VampireCommandHelpers.GetString(command, "prefix");
+                var showAllOpt = command.Data.Options
+                    .FirstOrDefault(o => string.Equals(o.Name, "all", StringComparison.OrdinalIgnoreCase));
+                var showAll = showAllOpt?.Value is bool b && b;
                 var storage = await VampireStorageCache.GetAsync(guildId.Value);
                 var all = storage.ListAll();
 
                 IEnumerable<VampireCharacter> filtered = all;
+                if (!showAll)
+                {
+                    // По умолчанию показываем только привязанных — иначе отвязанные
+                    // «хвосты» после /vampire_unbind захламляют список.
+                    filtered = filtered.Where(c => c.PlayerId != 0);
+                }
                 if (!string.IsNullOrWhiteSpace(prefix))
                 {
                     var p = prefix.Trim();
-                    filtered = all.Where(c =>
+                    filtered = filtered.Where(c =>
                         c.CharacterName != null
                         && c.CharacterName.StartsWith(p, StringComparison.OrdinalIgnoreCase));
                 }
@@ -207,7 +329,9 @@ internal sealed class VampireCharacterCommands
                 if (list.Count == 0)
                 {
                     var msg = string.IsNullOrWhiteSpace(prefix)
-                        ? "На этом сервере пока нет персонажей."
+                        ? (showAll
+                            ? "На этом сервере пока нет персонажей."
+                            : "Нет привязанных персонажей. Передай `all:true`, чтобы увидеть отвязанных.")
                         : $"По префиксу «{prefix}» персонажи не найдены.";
                     await command.RespondAsync(msg, ephemeral: true);
                     return;
@@ -230,9 +354,13 @@ internal sealed class VampireCharacterCommands
                 if (hidden > 0)
                     body += $"\n\n_…и ещё {hidden}. Уточните префикс, чтобы сузить._";
 
-                var header = string.IsNullOrWhiteSpace(prefix)
-                    ? $"📜 Персонажи на этом сервере ({list.Count}):"
-                    : $"📜 Персонажи по префиксу «{prefix}» ({list.Count}):";
+                string header;
+                if (!string.IsNullOrWhiteSpace(prefix))
+                    header = $"📜 Персонажи по префиксу «{prefix}» ({list.Count}):";
+                else if (showAll)
+                    header = $"📜 Все персонажи на этом сервере ({list.Count}):";
+                else
+                    header = $"📜 Привязанные персонажи ({list.Count}):";
 
                 var eb = new EmbedBuilder
                 {
@@ -332,6 +460,55 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
+        // ── Меню выбора: продолжить / новый / перерендерить готового ─────
+        // Раньше при наличии драфта или готового персонажа /vampire_create
+        // сразу слал в визард либо отказывал текстом. Теперь — embed с
+        // тремя рядами кнопок:
+        //   • «Продолжить создание» (только если есть драфт).
+        //   • «Создать нового» (всегда; если драфт уже есть, добавляем
+        //     предупреждение, что текущий драфт будет потерян).
+        //   • «Перерендеровать готового <имя>» (по кнопке на каждого
+        //     привязанного персонажа игрока на этом гилде).
+        // Если ничего нет (ни драфта, ни готового) — молча идём дальше
+        // по старой логике (открываем DM визарда).
+        var wizardSession = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
+        // Зачищаем зависшую Completed-сессию, как и раньше — она не считается
+        // «настоящим» драфтом для кнопки «Продолжить создание».
+        bool hasDraft = wizardSession != null
+            && wizardSession.Step != VampireWizardStep.Completed
+            && wizardSession.Draft != null
+            && !string.IsNullOrWhiteSpace(wizardSession.Draft.CharacterName ?? "")
+                ? true
+                : (wizardSession != null
+                   && wizardSession.Step != VampireWizardStep.Completed);
+        // Готовые (привязанные) персонажи игрока на этом гилде.
+        List<VampireCharacter> readyCharacters = new();
+        try
+        {
+            var directStorage0 = await VampireStorageCache.GetAsync(guildId.Value);
+            // Ищем всех персонажей этого игрока (по PlayerId), даже если
+            // несколько — для тестов/создания нескольких героев.
+            readyCharacters = directStorage0
+                .ListAll()
+                .Where(c => c.PlayerId == command.User.Id)
+                .OrderBy(c => c.CharacterName ?? "", StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex0)
+        {
+            BotLogger.Warn(LogCategory.Cmd,
+                $"[VampireCreate] Не удалось получить список готовых персонажей: " +
+                $"{ex0.GetType().Name}: {ex0.Message}");
+        }
+
+        if (hasDraft || readyCharacters.Count > 0)
+        {
+            await SendCreateChoiceMenuAsync(
+                command, deferSucceeded, guildId.Value, user,
+                hasDraft, readyCharacters);
+            return;
+        }
+
         // Защита от «возрождения» старой сессии после рестарта бота.
         // Если у игрока уже есть привязанный активный лист персонажа на этом
         // гилде (или, что эквивалентно, восстановленная сессия в шаге Completed)
@@ -381,7 +558,7 @@ internal sealed class VampireCharacterCommands
                 $"{storageEx.GetType().Name}: {storageEx.Message}");
         }
 
-        var existing = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
+        var existing = wizardSession;
         // Восстановленная сессия, которая уже завершена (Completed) — это
         // рудимент после рестарта бота. Если у пользователя больше нет
         // активного листа (например, /vampire_unbind его отвязал), то имеет
@@ -505,6 +682,141 @@ internal sealed class VampireCharacterCommands
         await RespondOrFollowupAsync(command, deferSucceeded,
             "📨 Продолжение создания персонажа — в личных сообщениях с ботом.",
             ephemeral: true);
+    }
+
+    /// <summary>
+    /// <summary>
+    /// Префикс customId для кнопок меню выбора, которое <see cref="HandleCreateAsync"/>
+    /// показывает, если у пользователя уже есть драфт или готовые персонажи.
+    /// Обрабатываются в <c>Program.cs</c> (там же, где и остальные кнопки VtM).
+    /// </summary>
+    public static class CreateChoice
+    {
+        public const string Prefix = "vtm_create_choice";
+
+        public const string ActionContinue = "continue";
+        public const string ActionNew = "new";
+        public const string ActionRerender = "rerender";
+
+        public static string BuildId(string action) => $"{Prefix}:{action}";
+        public static string BuildRerenderId(Guid characterId) => $"{Prefix}:{ActionRerender}:{characterId:N}";
+
+        public static bool TryParse(string customId, out string action, out Guid characterId)
+        {
+            action = string.Empty;
+            characterId = Guid.Empty;
+            if (string.IsNullOrEmpty(customId)) return false;
+            if (!customId.StartsWith(Prefix + ":", StringComparison.Ordinal)) return false;
+            var parts = customId.Split(':', 3);
+            if (parts.Length < 2) return false;
+            action = parts[1];
+            if (action == ActionRerender)
+            {
+                if (parts.Length < 3) return false;
+                return Guid.TryParseExact(parts[2], "N", out characterId);
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Показать embed с тремя рядами кнопок: «Продолжить создание»,
+    /// «Создать нового», «Перерендерить готового &lt;имя&gt;». Вызывается
+    /// из <see cref="HandleCreateAsync"/>, когда у игрока уже есть или
+    /// драфт, или готовые персонажи.
+    /// </summary>
+    private static async Task SendCreateChoiceMenuAsync(
+        SocketSlashCommand command,
+        bool deferSucceeded,
+        ulong guildId,
+        SocketGuildUser user,
+        bool hasDraft,
+        IReadOnlyList<VampireCharacter> readyCharacters)
+    {
+        var cb = new ComponentBuilder();
+        int row = 0;
+
+        if (hasDraft)
+        {
+            cb.WithButton(
+                "📝 Продолжить создание",
+                CreateChoice.BuildId(CreateChoice.ActionContinue),
+                ButtonStyle.Primary,
+                row: row);
+            row++;
+        }
+
+        // «Создать нового» — всегда, чтобы можно было завести второго/третьего
+        // персонажа для теста. С предупреждением, если драфт уже есть.
+        var newLabel = hasDraft
+            ? "⚠️ Создать нового (драфт будет потерян)"
+            : "➕ Создать нового персонажа";
+        cb.WithButton(
+            newLabel,
+            CreateChoice.BuildId(CreateChoice.ActionNew),
+            ButtonStyle.Success,
+            row: row);
+        row++;
+
+        // По кнопке на каждого готового — перерендер его листа.
+        // Discord лимит — 25 кнопок на сообщение, в пересчёте на 5 в ряд
+        // это 5 рядов; обычно у игрока 1-2 персонажа, так что проблемы нет.
+        foreach (var c in readyCharacters)
+        {
+            if (row >= 5) break; // защитный лимит
+            var label = string.IsNullOrWhiteSpace(c.Clan)
+                ? $"🔄 Перерендерить «{c.CharacterName}»"
+                : $"🔄 Перерендерить «{c.CharacterName}» ({c.Clan})";
+            cb.WithButton(
+                label,
+                CreateChoice.BuildRerenderId(c.CharacterId),
+                ButtonStyle.Secondary,
+                row: row);
+            row++;
+        }
+
+        // Описание embed'а: что именно доступно.
+        var descLines = new List<string>();
+        if (hasDraft) descLines.Add("📝 Есть незаконченный черновик — можно продолжить с текущего шага.");
+        if (readyCharacters.Count > 0)
+        {
+            descLines.Add(readyCharacters.Count == 1
+                ? "🎭 У тебя уже есть готовый персонаж — можно перерендерить его лист."
+                : $"🎭 У тебя есть {readyCharacters.Count} готовых персонажа — выбери, какого перерендерить.");
+        }
+        if (hasDraft)
+            descLines.Add("⚠️ Создание нового **сбросит** текущий драфт.");
+        var description = string.Join("\n", descLines);
+
+        var eb = new EmbedBuilder
+        {
+            Title = "Создание персонажа VtM",
+            Color = VampireSheetEmbed.DefaultColor,
+            Description = description,
+        };
+
+        try
+        {
+            if (deferSucceeded)
+            {
+                await command.FollowupAsync(
+                    embed: eb.Build(),
+                    components: cb.Build(),
+                    ephemeral: true);
+            }
+            else
+            {
+                await command.RespondAsync(
+                    embed: eb.Build(),
+                    components: cb.Build(),
+                    ephemeral: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Cmd,
+                $"[VampireCreate] SendCreateChoiceMenu failed: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     /// <summary>
