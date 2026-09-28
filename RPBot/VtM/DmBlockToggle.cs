@@ -17,6 +17,14 @@ internal static class DmBlockToggle
     /// Тоггл блока. Если блок уже открыт — закрывает, иначе открывает.
     /// Возвращает user-facing текст для ephemeral-ответа.
     /// </summary>
+    /// <remarks>
+    /// <para>ВАЖНО: <c>DeferAsync()</c> вызывается СРАЗУ, до любых IO операций
+    /// (<see cref="VampireDmBlockIndex.LoadAsync"/>, <see cref="IDMChannel"/>
+    /// создание и т.п.). Раньше defer был в конце — при медленном диске или
+    /// первом обращении к DM-каналу метод уходил за 3 секунды, и Discord
+    /// отвечал <c>TimeoutException: Cannot defer an interaction after 3 seconds</c>
+    /// (логи 2026-09-28: vtm_btn:wp, vtm_btn:clan).</para>
+    /// </remarks>
     public static async Task<string> TryToggleAsync(
         SocketMessageComponent component,
         VampireStorage storage,
@@ -25,6 +33,21 @@ internal static class DmBlockToggle
         DmBlockKind kind,
         Func<SocketUser, Task<(Embed? embed, MessageComponent? components)>> buildPayload)
     {
+        // ── 1. Acknowledge сразу, до любых await. Discord требует ответ в
+        // течение 3 секунд, иначе считает взаимодействие «мёртвым».
+        bool deferred = false;
+        try
+        {
+            await component.DeferAsync(ephemeral: true);
+            deferred = true;
+        }
+        catch (Exception ex)
+        {
+            // Уже задеферили раньше (двойной клик) или токен истёк.
+            BotLogger.Warn(LogCategory.VtM,
+                $"[DmBlockToggle] Не удалось DeferAsync: {ex.GetType().Name}: {ex.Message}");
+        }
+
         if (character == null)
             return "❌ Чарник не найден в хранилище.";
 
@@ -52,19 +75,17 @@ internal static class DmBlockToggle
                 // Сообщение уже удалено / нет прав — не критично.
             }
             await index.ClearAsync(characterId.ToString("N"), kind);
-            // Отвечаем пустым defer'ом: Discord уведомлён, но пользователь
-            // не видит «Скрыл блок.» — этот текст дублировал то, что и так видно
-            // глазами (сообщение исчезло в DM).
-            await component.DeferAsync();
+            // defer уже сделан — пользователь не видит «Скрыл блок.» в
+            // ephemeral: это и так очевидно (сообщение исчезло в DM).
             return "closed";
         }
 
         var (embed, components) = await buildPayload(component.User);
         if (embed == null)
         {
-            await component.RespondAsync(
-                "ℹ️ Нечего показывать — у персонажа не заполнены данные для этого блока.",
-                ephemeral: true);
+            // followup нужен, чтобы игрок увидел причину пустоты.
+            await SafeFollowupAsync(component, deferred,
+                "ℹ️ Нечего показывать — у персонажа не заполнены данные для этого блока.");
             return "empty";
         }
 
@@ -74,8 +95,19 @@ internal static class DmBlockToggle
         await index.SetAsync(characterId.ToString("N"), kind, dm.Id, msg2.Id);
 
         // Без текстового подтверждения — пользователь видит само сообщение в DM.
-        await component.DeferAsync();
         return "opened";
+    }
+
+    /// <summary>
+    /// Безопасный Followup: если удалось задеферить — шлём сообщение;
+    /// если нет (двойной defer/токен истёк) — молча проглатываем.
+    /// </summary>
+    private static async Task SafeFollowupAsync(
+        SocketMessageComponent component, bool deferred, string text)
+    {
+        if (!deferred) return;
+        try { await component.FollowupAsync(text, ephemeral: true); }
+        catch { /* token expired / unknown interaction */ }
     }
 }
 

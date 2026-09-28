@@ -1452,10 +1452,10 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при показе чернового листа: {ex.Message}");
                                                         }
-                                                        await component.FollowupAsync(
-                                                            "📜 Черновой лист готов. Нажмите «💾 Сохранить» для финализации " +
-                                                            "или «✏ Изменить», чтобы вернуться к редактированию черновика.",
-                                                            ephemeral: true);
+                                                        // Уведомление ephemeral убрано: превью и так видно
+                                                        // в DM (мы отредактировали сообщение через ModifyAsync),
+                                                        // а FollowupAsync(ephemeral:true) оставлял «хвост»
+                                                        // уведомлений в ЛС (баг 1 из списка 2026-09-28).
                                                         return;
                                                     }
 

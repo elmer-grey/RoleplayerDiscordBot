@@ -14,9 +14,24 @@ internal sealed class VampireSheetButtonHandler
 {
     public async Task HandleSheetButtonAsync(SocketMessageComponent component)
     {
+        // ── 1. Acknowledge сразу. До любых IO: storage.LoadAsync может занять
+        // >3 секунд на холодном кеше, и без defer Discord отвечает
+        // 'TimeoutException: Cannot defer after 3 seconds' (логи 2026-09-28).
+        bool deferred = false;
+        try
+        {
+            await component.DeferAsync(ephemeral: true);
+            deferred = true;
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.VtM,
+                $"[SheetButton] DeferAsync провалился: {ex.GetType().Name}: {ex.Message}");
+        }
+
         if (!VampireSheetComponents.TryParse(component.Data.CustomId, out var action, out var charId, out var guildIdFromId))
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: true);
+            await SafeFollowupAsync(component, deferred, "⚠️ Не удалось разобрать кнопку.");
             return;
         }
         if (component.GuildId.HasValue)
@@ -24,7 +39,8 @@ internal sealed class VampireSheetButtonHandler
             // Лист с кнопками публикуется ТОЛЬКО в DM через /vampire_send.
             // /vampire_show на сервере шлёт embed без кнопок. Если кто-то нажал
             // кнопку в канале сервера — отвечаем, что кнопки только в личке.
-            await component.RespondAsync("Кнопки листа доступны только в личке (через /vampire_send).", ephemeral: true);
+            await SafeFollowupAsync(component, deferred,
+                "Кнопки листа доступны только в личке (через /vampire_send).");
             return;
         }
         // В DM GuildId пустой. Берём из customId; если там 0 (старые кнопки)
@@ -36,9 +52,8 @@ internal sealed class VampireSheetButtonHandler
             guildId = VampireActiveRegistry.Instance.GetLastGuildForPlayer(ownerId);
             if (guildId == 0)
             {
-                await component.RespondAsync(
-                    "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.",
-                    ephemeral: true);
+                await SafeFollowupAsync(component, deferred,
+                    "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
                 return;
             }
         }
@@ -46,7 +61,7 @@ internal sealed class VampireSheetButtonHandler
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await component.RespondAsync("❌ Чарник не найден в хранилище.", ephemeral: true);
+            await SafeFollowupAsync(component, deferred, "❌ Чарник не найден в хранилище.");
             return;
         }
 
@@ -117,7 +132,7 @@ internal sealed class VampireSheetButtonHandler
                 return;
             }
             case VampireSheetAction.ToggleActive:
-                await ToggleActiveAsync(component, storage, character, charId);
+                await ToggleActiveAsync(component, storage, character, charId, deferred);
                 return;
             case VampireSheetAction.Help:
             {
@@ -145,7 +160,7 @@ internal sealed class VampireSheetButtonHandler
                     }
                     catch { /* игнор */ }
                     await index.ClearAsync(helpKey, DmBlockKind.Help);
-                    await component.DeferAsync();
+                    // defer уже сделан в начале метода.
                     return;
                 }
 
@@ -155,11 +170,11 @@ internal sealed class VampireSheetButtonHandler
                     embed: VampireHelpEmbed.Build(firstSection.Key, character),
                     components: VampireHelpComponents.BuildHelpOverlay(firstSection.Key));
                 await index.SetAsync(helpKey, DmBlockKind.Help, dm.Id, helpMsg.Id);
-                await component.DeferAsync();
+                // defer уже сделан в начале метода.
                 return;
             }
             default:
-                await component.RespondAsync("⚠️ Неизвестное действие кнопки.", ephemeral: true);
+                await SafeFollowupAsync(component, deferred, "⚠️ Неизвестное действие кнопки.");
                 return;
         }
     }
@@ -168,7 +183,8 @@ internal sealed class VampireSheetButtonHandler
         SocketMessageComponent component,
         VampireStorage storage,
         VampireCharacter character,
-        Guid charId)
+        Guid charId,
+        bool deferred)
     {
         var guildId = storage.GuildId;
         var playerId = component.User.Id;
@@ -180,25 +196,39 @@ internal sealed class VampireSheetButtonHandler
 
         if (ownedByPlayer.Count <= 1)
         {
-            await component.RespondAsync(
-                "ℹ️ У вас только один персонаж — кнопка активности не нужна.",
-                ephemeral: true);
+            await SafeFollowupAsync(component, deferred,
+                "ℹ️ У вас только один персонаж — кнопка активности не нужна.");
             return;
         }
 
         var current = registry.GetActiveCharacterId(guildId, playerId);
         if (current.HasValue && current.Value == charId)
         {
-            await component.RespondAsync(
-                $"✅ «{character.CharacterName}» уже активен — он и так будет использоваться для бросков.",
-                ephemeral: true);
+            await SafeFollowupAsync(component, deferred,
+                $"✅ «{character.CharacterName}» уже активен — он и так будет использоваться для бросков.");
             return;
         }
 
         registry.SetActiveCharacterId(guildId, playerId, charId);
-        await component.RespondAsync(
+        await SafeFollowupAsync(component, deferred,
             $"✅ «{character.CharacterName}» теперь активный. " +
-            "Дальнейшие броски пойдут по нему. Переключить обратно — кнопка в листе.",
-            ephemeral: true);
+            "Дальнейшие броски пойдут по нему. Переключить обратно — кнопка в листе.");
+    }
+
+    /// <summary>
+    /// Безопасный Followup: если удалось задеферить в начале — шлём сообщение;
+    /// если нет (двойной клик / токен истёк) — молча проглатываем.
+    /// </summary>
+    private static async Task SafeFollowupAsync(
+        SocketMessageComponent component, bool deferred, string text)
+    {
+        if (!deferred)
+        {
+            try { await component.RespondAsync(text, ephemeral: true); }
+            catch { /* token expired / unknown interaction */ }
+            return;
+        }
+        try { await component.FollowupAsync(text, ephemeral: true); }
+        catch { /* token expired / unknown interaction */ }
     }
 }

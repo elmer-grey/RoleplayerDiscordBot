@@ -7269,12 +7269,16 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
 
     var userId = component.User.Id;
 
+    // Сообщение-подсказку «Хотите добавить аватарку?» с кнопками удаляем сразу,
+    // иначе оно висит в ЛС вместе с финальным листом (баг 1 из списка 2026-09-28).
+    try { await component.Message.DeleteAsync(); }
+    catch { /* уже удалено / нет прав */ }
+
     if (action == VampireWizardAvatarComponents.Action.Skip)
     {
         VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        // Сообщение-подсказку можно удалить/отредактировать; лист публикуем.
+        // Лист публикуем.
         await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
-        // Публикация листа.
         var skipSession = VampireWizardRegistry.Instance.GetByUser(userId);
         if (skipSession != null && skipSession.GuildId == component.GuildId.GetValueOrDefault())
         {
@@ -7288,6 +7292,9 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
                     $"Ошибка публикации листа после Skip аватарки: {ex.Message}");
             }
         }
+        // Очищаем сохранённый PendingAskMessageId, чтобы 2-минутный таймер
+        // не пытался удалить уже стёртое сообщение.
+        if (skipSession != null) skipSession.PendingAskMessageId = null;
         return;
     }
 
@@ -7307,7 +7314,24 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         ? "📷 Пришлите изображение-вложением в следующем сообщении."
         : "🔗 Пришлите https-ссылку (jpg/png/webp, discord/imgur/pinterest/tenor).";
 
-    await component.RespondAsync(msg + "\n_Таймаут 2 минуты._", ephemeral: true);
+    // Дефер нужен: отвечать будем Followup'ом с обычным сообщением
+    // (не ephemeral — его потом удалим вместе с прочими подсказками
+    // визарда, см. TryDeleteAskMessageAsync).
+    await component.DeferAsync(ephemeral: true);
+
+    // Шлём обычное (не-ephemeral) сообщение в DM и запоминаем его id,
+    // чтобы потом почистить.
+    try
+    {
+        var dm = await component.User.CreateDMChannelAsync();
+        var hint = await dm.SendMessageAsync(msg + "\n_Таймаут 2 минуты._");
+        if (session != null) session.PendingAskMessageId = hint.Id;
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Warn(LogCategory.Discord,
+            $"Не удалось отправить подсказку аватарки: {ex.GetType().Name}: {ex.Message}");
+    }
 }
 
 private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage message)
