@@ -1564,11 +1564,11 @@ public sealed class VampireCommands
                                                                                                                 VampireWizardComponents.BuildCustomId(VampireWizardAction.CancelResetFinishing, session.Draft.CharacterId),
                                                                                                                 ButtonStyle.Secondary)
                                                                                                             .Build();
-                                                                                                        await component.FollowupAsync(
+                                                                                                        await component.FollowupEphemeralAsync(
                                                                                                             "⚠ Вы уверены? Тогда нераспределённые очки будут утеряны, " +
                                                                                                             "а выбор Достоинств и Недостатков на Шаге 5.1 будет заблокирован.",
                                                                                                             components: confirmApply,
-                                                                                                            ephemeral: true);
+                                                                                                            delaySeconds: 30);
                                                                                                         return;
                                                                                                     }
 
