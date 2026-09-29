@@ -565,6 +565,8 @@ public class VampireAbilitiesTests
     {
         // Имитируем ситуацию: игрок задал 13 пунктов в Талантах с TalPrimary
         // (бюджет 13), потом сменил приоритет на SklPrimary (Таланты=9).
+        // После фикса обрезки — SetPriority автоматически режет лишние очки,
+        // поэтому сообщение НЕ должно содержать «Превышение бюджета».
         var d = NewDraft();
         VampireAbilitiesResolver.SetPriority(d, VampireAbilityPriority.TalentsPrimary);
         // Заполним 13/9/5 напрямую (Increment ограничен 3 на способность, поэтому прямое задание).
@@ -582,10 +584,17 @@ public class VampireAbilitiesTests
         VampireAbilitiesResolver.SetPriority(d, VampireAbilityPriority.SkillsPrimary);
 
         var msg = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(d);
-        // Заголовок Талантов должен содержать «⚠️ превышение».
-        Assert.Contains("⚠️", msg);
-        Assert.Contains("Превышение бюджета", msg);
-        Assert.Contains("Таланты", msg);
+        // После обрезки «Превышение бюджета» НЕ должно упоминаться —
+        // все лишние очки списались с самой накрученной позиции.
+        Assert.DoesNotContain("Превышение бюджета", msg);
+        // Таланты потрачено = бюджету = 9.
+        int talentsSpent =
+            d.AbilitiesStruct.Атлетика +
+            d.AbilitiesStruct.Бдительность +
+            d.AbilitiesStruct.Драка +
+            d.AbilitiesStruct.Запугивание +
+            d.AbilitiesStruct.Красноречие;
+        Assert.Equal(9, talentsSpent);
     }
 
     [Fact]

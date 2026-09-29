@@ -55,6 +55,14 @@ public static class VampireAttributesResolver
     /// <summary>
     /// Установить приоритет групп (одна из 6 стандартных перестановок 7/5/3).
     /// </summary>
+    /// <remarks>
+    /// Если уменьшение приоритета оставляет уже поднятые атрибуты сверх
+    /// нового бюджета (например, было 7/5/3 → Physical=7, Social=5, Mental=3,
+    /// а стало Physical=3/Social=5/Mental=7), лишние очки автоматически
+    /// списываются с конца группы (с атрибутов, чьё итоговое значение выше
+    /// базового 1). Это лечит баг 4: раньше игрок получал «требуется -2,
+    /// осталось -1», потому что приоритет менялся, а старая раскладка — нет.
+    /// </remarks>
     public static VampireAttributesDecision SetPriority(
         VampireCharacter draft,
         VampireAttributePriority priority)
@@ -65,8 +73,101 @@ public static class VampireAttributesResolver
                 "Приоритет должен быть одной из 6 стандартных перестановок 7/5/3.");
 
         draft.AttributesPriority = priority.ToString();
-            return CompleteCheck(draft);
+        TrimGroupsToBudget(draft);
+        return CompleteCheck(draft);
+    }
+
+    /// <summary>
+    /// Обрезать значения атрибутов в каждой группе так, чтобы они не
+    /// превышали новый бюджет приоритета. Если итоговое значение атрибута
+    /// выше (база + бюджет), оно опускается до базы — иначе сумма очков
+    /// группы выйдет за бюджет.
+    /// </summary>
+    internal static void TrimGroupsToBudget(VampireCharacter draft)
+    {
+        if (draft == null) return;
+        if (!TryParsePriority(draft.AttributesPriority, out var priority)) return;
+
+        // Базовые значения атрибутов по правилам V20: 1 для всех, кроме
+        // Внешности у Носферату/Последователь Сета (0).
+        bool appearanceZero = draft.Clan == "Носферату" || draft.Clan == "Последователь Сета";
+        int GetBase(string attr) => (appearanceZero && attr == "Внешность") ? 0 : 1;
+
+        foreach (VampireAttributeGroup group in System.Enum.GetValues(typeof(VampireAttributeGroup)))
+        {
+            int budget = priority.PointsFor(group);
+            int spent = GetGroupSpent(draft, group, appearanceZero);
+            int excess = spent - budget;
+            if (excess <= 0) continue;
+
+            // Сортируем атрибуты группы по убыванию (текущее − база) и режем
+            // с конца, уменьшая до базы. Это безопаснее, чем обнулять всё.
+            var attrs = VampireAttributeCatalog.NamesInGroup(group)
+                .OrderByDescending(a => GetRaw(draft, a) - GetBase(a))
+                .ToList();
+            foreach (var attr in attrs)
+            {
+                if (excess <= 0) break;
+                int cur = GetRaw(draft, attr);
+                int baseV = GetBase(attr);
+                int canRemove = cur - baseV;
+                if (canRemove <= 0) continue;
+                int remove = System.Math.Min(canRemove, excess);
+                SetRaw(draft, attr, cur - remove);
+                excess -= remove;
+            }
         }
+    }
+
+    private static int GetRaw(VampireCharacter draft, string attr) => attr switch
+    {
+        "Сила"            => draft.AttributesStruct.Strength,
+        "Ловкость"        => draft.AttributesStruct.Dexterity,
+        "Выносливость"    => draft.AttributesStruct.Stamina,
+        "Обаяние"         => draft.AttributesStruct.Charisma,
+        "Манипуляция"     => draft.AttributesStruct.Manipulation,
+        "Внешность"       => draft.AttributesStruct.Appearance,
+        "Восприятие"      => draft.AttributesStruct.Perception,
+        "Интеллект"       => draft.AttributesStruct.Intelligence,
+        "Смекалка"        => draft.AttributesStruct.Wits,
+        _ => 0,
+    };
+
+    private static void SetRaw(VampireCharacter draft, string attr, int value)
+    {
+        switch (attr)
+        {
+            case "Сила":            draft.AttributesStruct.Strength      = value; break;
+            case "Ловкость":        draft.AttributesStruct.Dexterity     = value; break;
+            case "Выносливость":    draft.AttributesStruct.Stamina       = value; break;
+            case "Обаяние":         draft.AttributesStruct.Charisma      = value; break;
+            case "Манипуляция":     draft.AttributesStruct.Manipulation  = value; break;
+            case "Внешность":       draft.AttributesStruct.Appearance    = value; break;
+            case "Восприятие":      draft.AttributesStruct.Perception    = value; break;
+            case "Интеллект":       draft.AttributesStruct.Intelligence  = value; break;
+            case "Смекалка":        draft.AttributesStruct.Wits          = value; break;
+        }
+    }
+
+    private static bool TryParsePriority(string? s, out VampireAttributePriority priority)
+    {
+        priority = default;
+        return !string.IsNullOrWhiteSpace(s)
+            && System.Enum.TryParse(s, ignoreCase: true, out priority)
+            && VampireAttributePriorityExtensions.All.Contains(priority);
+    }
+
+    private static int GetGroupSpent(VampireCharacter draft, VampireAttributeGroup group, bool appearanceZero)
+    {
+        int total = 0;
+        foreach (var attr in VampireAttributeCatalog.NamesInGroup(group))
+        {
+            int cur = GetRaw(draft, attr);
+            int baseV = (appearanceZero && attr == "Внешность") ? 0 : 1;
+            total += System.Math.Max(0, cur - baseV);
+        }
+        return total;
+    }
 
         /// <summary>
         /// Применить специальные клановые правила к атрибутам (V20).
@@ -524,14 +625,6 @@ public static class VampireAttributesResolver
         // База: 9 характеристик по 1. У Носферату/Самеди Привлекательность = 0 → база 8.
         var baseSum = IsAppearanceClanZero(draft.Clan) ? 8 : 9;
         return sum - baseSum;
-    }
-
-    private static bool TryParsePriority(string s, out VampireAttributePriority priority)
-    {
-        priority = default;
-        if (string.IsNullOrEmpty(s)) return false;
-        return System.Enum.TryParse(s, ignoreCase: false, out priority)
-            && VampireAttributePriorityExtensions.All.Contains(priority);
     }
 
     private static VampireAttributesDecision Fail(

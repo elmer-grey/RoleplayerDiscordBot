@@ -49,6 +49,14 @@ public static class VampireAbilitiesResolver
     /// <summary>
     /// Установить приоритет групп способностей (13/9/5).
     /// </summary>
+    /// <remarks>
+    /// Если уменьшение приоритета оставляет уже поднятые способности
+    /// сверх нового бюджета (например, было Talents=13, стало Talents=5),
+    /// лишние очки автоматически списываются с конца группы (со способностей,
+    /// чьё итоговое значение выше базового 0). Это лечит баг 4 — раньше
+    /// игрок получал «требуется -N, осталось -M», потому что приоритет
+    /// менялся, а старая раскладка — нет.
+    /// </remarks>
     public static VampireAbilitiesDecision SetPriority(
         VampireCharacter draft,
         VampireAbilityPriority priority)
@@ -59,7 +67,52 @@ public static class VampireAbilitiesResolver
                 "Приоритет должен быть одной из 6 стандартных перестановок 13/9/5.");
 
         draft.AbilitiesPriority = priority.ToString();
+        TrimGroupsToBudget(draft);
         return CompleteCheck(draft);
+    }
+
+    /// <summary>
+    /// Обрезать значения способностей в каждой группе так, чтобы они не
+    /// превышали новый бюджет приоритета. Базовое значение способности = 0
+    /// (V20 стр. 89). Если сумма значений в группе больше нового бюджета —
+    /// режем с самой «накрученной» способности.
+    /// </summary>
+    internal static void TrimGroupsToBudget(VampireCharacter draft)
+    {
+        if (draft == null) return;
+        if (!TryParsePriority(draft.AbilitiesPriority, out var priority)) return;
+
+        foreach (VampireAbilityGroup group in System.Enum.GetValues(typeof(VampireAbilityGroup)))
+        {
+            int budget = priority.PointsFor(group);
+            int spent = GetGroupSpent(draft.AbilitiesStruct, group);
+            int excess = spent - budget;
+            if (excess <= 0) continue;
+
+            // Сортируем способности группы по убыванию текущего значения
+            // и режем с самой высокой (до 0). Базовое значение способностей
+            // на Шаге 3 = 0, поэтому «откатить до базы» = обнулить.
+            var attrs = VampireAbilitiesCatalog.NamesInGroup(group)
+                .OrderByDescending(a => GetAbilityValue(draft.AbilitiesStruct, a))
+                .ToList();
+            foreach (var name in attrs)
+            {
+                if (excess <= 0) break;
+                int cur = GetAbilityValue(draft.AbilitiesStruct, name);
+                if (cur <= 0) continue;
+                int remove = System.Math.Min(cur, excess);
+                SetAbilityValue(draft.AbilitiesStruct, name, cur - remove);
+                excess -= remove;
+            }
+        }
+    }
+
+    private static bool TryParsePriority(string? s, out VampireAbilityPriority priority)
+    {
+        priority = default;
+        return !string.IsNullOrWhiteSpace(s)
+            && System.Enum.TryParse(s, ignoreCase: true, out priority)
+            && VampireAbilityPriorityExtensions.All.Contains(priority);
     }
 
     /// <summary>
@@ -378,13 +431,6 @@ public static class VampireAbilitiesResolver
 
                     return CompleteCheck(draft);
                 }
-
-    private static bool TryParsePriority(string s, out VampireAbilityPriority priority)
-    {
-        priority = default;
-        if (string.IsNullOrEmpty(s)) return false;
-        return System.Enum.TryParse(s, out priority);
-    }
 
     private static int GetGroupSpent(VampireAbilities abs, VampireAbilityGroup group)
     {
