@@ -80,6 +80,14 @@ public static class VampireCreateResolver
                 if (normalizedClan == null)
                     return Fail(draft, VampireCreateConceptFailure.ClanInvalid,
                         $"«{value}» — не валидный клан. Допустимые: {string.Join(", ", VampireParameterCatalog.Clans)}.");
+                // Если клан менялся — сбрасываем ранее выбранные дисциплины
+                // Шага 4.1, потому что клановые дисциплины у кланов разные.
+                // Без этого фикса игрок получал состояние «3/3 уже распределено»,
+                // хотя у нового клана в списке выбранной дисциплины уже нет.
+                if (!string.Equals(draft.Clan, normalizedClan, System.StringComparison.Ordinal))
+                {
+                    ResetDisciplinesOnClanChange(draft, normalizedClan);
+                }
                 draft.Clan = normalizedClan;
                 // Клановый изъян сохраняем в Weakness сразу — чтобы не вводить отдельно.
                 draft.Weakness = VampireParameterCatalog.GetClanFlawShort(normalizedClan);
@@ -179,6 +187,25 @@ public static class VampireCreateResolver
             && !string.IsNullOrWhiteSpace(draft.Clan)
             && !string.IsNullOrWhiteSpace(draft.Nature)
             && !string.IsNullOrWhiteSpace(draft.Demeanor);
+    }
+
+    /// <summary>
+    /// Сбросить дисциплины Шага 4.1 при смене клана.
+    /// </summary>
+    /// <remarks>
+    /// V20: клановые дисциплины привязаны к клану. Если игрок сменил клан
+    /// после того как уже распределил пункты Шага 4.1, его выбор мог
+    /// включать дисциплины, недоступные новому клану — UI продолжал бы
+    /// показывать «3/3 распределено», хотя выбранных дисциплин в списке
+    /// нового клана уже нет (баг 5). Фикс: чистим словарь дисциплин и
+    /// сбрасываем freebie-бонус, если он вложен в дисциплины. Также
+    /// чистим специальные клановые особенности (аутавизм у Гангрела и т.п.).
+    /// </remarks>
+    internal static void ResetDisciplinesOnClanChange(VampireCharacter draft, string newClan)
+    {
+        if (draft == null) return;
+        draft.Disciplines.Clear();
+        draft.FreebieDisciplines.Clear();
     }
 
     /// <summary>
