@@ -1025,9 +1025,15 @@ public sealed class VampireCommands
                                                                 VampireWizardComponents.BuildCustomId(VampireWizardAction.CancelResetFinishing, session.Draft.CharacterId),
                                                                 ButtonStyle.Secondary)
                                                             .Build();
+                                                        // Динамический пул: с учётом Merits/Flaws «потолок» может быть
+                                                        // больше 15 (при купленных Flaws) или меньше (при купленных
+                                                        // Merits). Раньше хардкодили 15 — после покупки ДиН текст
+                                                        // расходился с реальным состоянием (баг 10, 11).
+                                                        var effectivePool = VampireFinishingResolver.EffectiveFreebiePool(session.Draft);
                                                         await component.FollowupEphemeralAsync(
-                                                            "⚠ Точно вернуть все 15 свободных пунктов в пул? " +
-                                                            "Это **необратимо** — все траты на Шаге 5 будут потеряны.",
+                                                            $"⚠ Точно вернуть все {effectivePool} свободных пунктов в пул? " +
+                                                            "Это **необратимо** — все траты на Шаге 5 (свободные пункты) " +
+                                                            "и Шаге 5.1 (Достоинства и Недостатки) будут потеряны.",
                                                             components: confirmFin,
                                                             delaySeconds: 30);
                                                         return;
@@ -1114,7 +1120,7 @@ public sealed class VampireCommands
                                                                 $"Не удалось удалить диалог ConfirmResetFinishing: {delEx.Message}");
                                                         }
                                                         await component.FollowupEphemeralAsync(
-                                                            "🧹 Свободные пункты возвращены в пул (15/15).", delaySeconds: 3);
+                                                            $"🧹 Свободные пункты возвращены в пул ({VampireFinishingResolver.EffectiveFreebiePool(session.Draft)}/{VampireFinishingResolver.EffectiveFreebiePool(session.Draft)}).", delaySeconds: 3);
                                                         return;
                                                     }
 
