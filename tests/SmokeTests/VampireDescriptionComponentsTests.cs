@@ -22,11 +22,13 @@ public class VampireDescriptionComponentsTests
     }
 
     [Fact]
-    public void Build_HasSingleEditButton()
+    public void Build_HasTwoButtons_BioAndAvatar()
     {
         var c = NewCharacter();
         var (_, buttons) = Unwrap(VampireDescriptionComponents.Build(c));
-        Assert.Single(buttons);
+        Assert.Equal(2, buttons.Length);
+        Assert.Equal("Изменить Bio", buttons[0].Label);
+        Assert.Equal("Изменить аватарку", buttons[1].Label);
     }
 
     [Fact]

@@ -25,15 +25,24 @@ namespace RPBot.VtM
             // актуальное число и рассинхрон с основным листом (баг 13).
             var humanity = VampireFinishingResolver.ComputeHumanity(c);
 
+            // Потолок = 10 для обычной Человечности, либо PathRating для Пути.
+            int ceiling = !string.IsNullOrEmpty(c.Path) && c.PathRating > 0
+                ? Math.Clamp(c.PathRating, 0, 10)
+                : 10;
+            int filled = Math.Clamp(humanity, 0, ceiling);
+
             if (string.IsNullOrEmpty(c.Path))
             {
-                sb.Append("**Человечность:** ").Append(humanity).AppendLine();
+                sb.Append("**Человечность:** ")
+                  .Append(RenderDots(filled, ceiling - filled))
+                  .AppendLine();
             }
             else
             {
                 sb.Append("**Человечность/Путь:** _").Append(c.Path).AppendLine("_");
-                sb.Append("**Значение:** ").Append(humanity)
-                  .Append(" / ").Append(c.PathRating > 0 ? c.PathRating : 10)
+                sb.Append("**Значение:** ")
+                  .Append(RenderDots(filled, ceiling - filled))
+                  .Append("  (`").Append(filled).Append("` / `").Append(ceiling).Append("`)")
                   .AppendLine();
             }
 
@@ -73,6 +82,15 @@ namespace RPBot.VtM
                 .WithDescription(BuildBlock(c))
                 .WithFooter("V20 стр. 313-317, 333")
                 .Build();
+        }
+
+        /// <summary>
+        /// Шкала точками: «●●●○○» для 3 из 5.
+        /// </summary>
+        private static string RenderDots(int filled, int empty)
+        {
+            if (filled + empty == 0) return "—";
+            return new string('●', filled) + new string('○', empty);
         }
     }
 }

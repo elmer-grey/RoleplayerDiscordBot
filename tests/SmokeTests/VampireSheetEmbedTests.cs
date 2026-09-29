@@ -333,20 +333,22 @@ public class VampireSheetEmbedTests
     // ─── Нижний ряд ──────────────────────────────────────────────────────
 
     [Fact]
-    public void Build_BottomRow_HasThreeColumns()
+    public void Build_BottomRow_HasThreeColumns_WithoutMorality()
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
-        // В нижнем ряду 4 inline-колонки: Достоинства/Суть/Мораль/Здоровье.
-        // Изъян приклеен к value поля «Здоровье» (чтобы вписаться в Discord-лимит 25 полей).
+        // В нижнем ряду 3 inline-колонки: Достоинства/Суть/Здоровье.
+        // Блок «Мораль» из основного embed убран (теперь это отдельный DM-блок под
+        // листом, как Воля/Здоровье, по кнопке «Мораль»). Изъян приклеен к value
+        // поля «Здоровье» (чтобы вписаться в Discord-лимит 25 полей).
         // Опыт — отдельный full-width блок под здоровьем.
         var bottom = embed.Fields
             .Where(f => f.Name.Contains("Достоинства")
                      || f.Name.Contains("Суть")
-                     || f.Name.Contains("Мораль")
                      || f.Name.Contains("Здоровье"))
             .Where(f => f.Inline)
             .ToList();
-        Assert.Equal(4, bottom.Count);
+        Assert.Equal(3, bottom.Count);
+        Assert.DoesNotContain(embed.Fields, f => f.Name.Contains("Мораль") && f.Inline);
     }
 
     [Fact]

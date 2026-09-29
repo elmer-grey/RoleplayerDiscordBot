@@ -432,11 +432,17 @@ public sealed class HealthState
         Penalty = Math.Max(0, last);
         IsIncapacitated = last == _cells.Length - 1 && last >= 0;
 
-        // Штраф по правилам пользователя (2026-09-09).
+        // Штраф по правилам пользователя (2026-09-09, уточнение 2026-09-29).
+        // V20 (стр. 92): штраф начинается с первой **раненой** ячейки
+        // (Легко ранен = -1). Агравированный в ячейке «Помят» (= индекс 0)
+        // штрафа не даёт — игрок формально не ранен.
         if (hasA)
         {
-            int penaltyIdx = Math.Min(last + 1, _cells.Length - 1);
-            TablePenalty = PenaltyByIndex(penaltyIdx);
+            // Если A — только в «Помяте», штрафа нет.
+            if (last == 0)
+                TablePenalty = 0;
+            else
+                TablePenalty = PenaltyByIndex(last);
         }
         else if (hasX)
         {
@@ -488,8 +494,9 @@ public sealed class HealthState
         }
         if (hasA)
         {
-            int penaltyIdx = Math.Min(last + 1, cells.Length - 1);
-            return PenaltyByIndex(penaltyIdx);
+            // Если A — только в «Помяте» (индекс 0), штрафа нет.
+            if (last == 0) return 0;
+            return PenaltyByIndex(last);
         }
         if (hasX) return PenaltyByIndex(last);
         return 0; // без X/A — штраф 0

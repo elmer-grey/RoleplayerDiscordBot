@@ -204,12 +204,9 @@ public static class VampireSheetEmbed
             Value = BuildEssenceBlock(character),
             IsInline = true,
         });
-        eb.AddField(new EmbedFieldBuilder
-        {
-                    Name = "**Мораль**",
-                    Value = VampireEmbeds.TruncateField(VampireMoralityEmbed.BuildBlock(character)),
-            IsInline = true,
-        });
+        // Блок «Мораль» из основного embed листа убран — пользователь ожидает
+        // видеть его отдельным DM-блоком (как Воля/Здоровье), а не столбцом.
+        // Кнопка «Мораль» в листе тогглит отдельный блок под листом.
                 eb.AddField(new EmbedFieldBuilder
                 {
                     Name = "**Здоровье**",

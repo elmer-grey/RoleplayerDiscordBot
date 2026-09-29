@@ -22,6 +22,8 @@ public static class VampireDescriptionComponents
     {
         /// <summary>Открыть модальное окно редактирования Bio.</summary>
         Edit,
+        /// <summary>Начать процесс смены аватарки (ожидание вложения в DM).</summary>
+        ChangeAvatar,
     }
 
     public static MessageComponent Build(VampireCharacter c)
@@ -31,7 +33,8 @@ public static class VampireDescriptionComponents
             throw new ArgumentException("CharacterId обязателен", nameof(c));
 
         return new ComponentBuilder()
-            .WithButton("Изменить", BuildId(DescriptionAction.Edit, c.CharacterId), ButtonStyle.Primary)
+            .WithButton("Изменить Bio", BuildId(DescriptionAction.Edit, c.CharacterId), ButtonStyle.Primary)
+            .WithButton("Изменить аватарку", BuildId(DescriptionAction.ChangeAvatar, c.CharacterId), ButtonStyle.Secondary)
             .Build();
     }
 
@@ -56,7 +59,8 @@ public static class VampireDescriptionComponents
 
     private static string ActionToString(DescriptionAction a) => a switch
     {
-        DescriptionAction.Edit => "edit",
+        DescriptionAction.Edit          => "edit",
+        DescriptionAction.ChangeAvatar  => "avatar",
         _ => throw new ArgumentOutOfRangeException(nameof(a), a, null),
     };
 
@@ -64,8 +68,9 @@ public static class VampireDescriptionComponents
     {
         switch (s)
         {
-            case "edit": action = DescriptionAction.Edit; return true;
-            default:     action = default;                  return false;
+            case "edit":    action = DescriptionAction.Edit;         return true;
+            case "avatar":  action = DescriptionAction.ChangeAvatar; return true;
+            default:        action = default;                       return false;
         }
     }
 }

@@ -63,21 +63,28 @@ internal static class DmBlockToggle
         if (existing != null)
         {
             // Блок уже открыт — закрываем.
+            bool deleted = false;
             try
             {
                 var ch = await component.User.CreateDMChannelAsync();
                 var msg = await ch.GetMessageAsync(existing.MessageId);
                 if (msg is IUserMessage um)
+                {
                     await um.DeleteAsync();
+                    deleted = true;
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                // Сообщение уже удалено / нет прав — не критично.
+                // Сообщение уже удалено / нет прав — индекс всё равно чистим,
+                // иначе получим «призрачную» запись без живого сообщения.
+                try { BotLogger.Info(LogCategory.VtM,
+                    $"[DmBlockToggle] Закрытие {kind}: сообщение {existing.MessageId} не удалено ({ex.GetType().Name}: {ex.Message}) — чищу индекс"); } catch { }
             }
             await index.ClearAsync(characterId.ToString("N"), kind);
             // defer уже сделан — пользователь не видит «Скрыл блок.» в
             // ephemeral: это и так очевидно (сообщение исчезло в DM).
-            return "closed";
+            return deleted ? "closed" : "closed_orphan";
         }
 
         var (embed, components) = await buildPayload(component.User);
@@ -87,6 +94,37 @@ internal static class DmBlockToggle
             await SafeFollowupAsync(component, deferred,
                 "ℹ️ Нечего показывать — у персонажа не заполнены данные для этого блока.");
             return "empty";
+        }
+
+        // ── Анти-дубль: при двух одновременных кликах может случиться
+        // ситуация, когда оба вызова прошли проверку `existing == null` ещё
+        // до того, как первый успел сделать SetAsync. Поэтому перед отправкой
+        // нового сообщения перечитываем индекс с диска: если параллельный
+        // вызов уже зарегистрировал блок — редактируем существующее
+        // сообщение, а не плодим дубль.
+        await index.LoadAsync();
+        var raceExisting = index.Get(characterId.ToString("N"), kind);
+        if (raceExisting != null)
+        {
+            try
+            {
+                var ch = await component.User.CreateDMChannelAsync();
+                var msg = await ch.GetMessageAsync(raceExisting.MessageId);
+                if (msg is IUserMessage um)
+                {
+                    await um.ModifyAsync(m =>
+                    {
+                        m.Embed = embed;
+                        m.Components = components;
+                    });
+                    return "updated_existing";
+                }
+            }
+            catch (Exception ex)
+            {
+                try { BotLogger.Info(LogCategory.VtM,
+                    $"[DmBlockToggle] Анти-дубль: edit существующего блока {kind} не удался ({ex.GetType().Name}: {ex.Message}) — создаю новое сообщение"); } catch { }
+            }
         }
 
         // Открываем DM-канал и шлём новое сообщение.

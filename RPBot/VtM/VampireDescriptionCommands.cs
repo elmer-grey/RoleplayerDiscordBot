@@ -52,10 +52,68 @@ public sealed class VampireDescriptionCommands
                 await BeginBioEditAsync(component, character);
                 return;
 
+            case VampireDescriptionComponents.DescriptionAction.ChangeAvatar:
+                await BeginAvatarChangeAsync(component, character);
+                return;
+
             default:
                 await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true);
                 return;
         }
+    }
+
+    /// <summary>
+    /// Начать процесс смены аватарки в DM: ждём вложение-картинку или
+    /// «нет» для очистки. Аналогично визарду — через
+    /// <see cref="VampireBioEditRegistry"/> + <see cref="VampireAvatarValidator"/>.
+    /// </summary>
+    private static async Task BeginAvatarChangeAsync(
+        SocketMessageComponent component, VampireCharacter character)
+    {
+        var guildId = component.GuildId!.Value;
+        var userId = component.User.Id;
+        var user = component.User;
+
+        // Используем тот же реестр: переводим в режим ожидания аватарки,
+        // Bio-текст не трогаем (равен текущему).
+        VampireBioEditRegistry.Instance.Begin(userId, guildId, character.CharacterId, character.Bio ?? "");
+        VampireBioEditRegistry.Instance.MoveToAvatar(userId);
+
+        IDMChannel? dm = null;
+        try { dm = await user.CreateDMChannelAsync(); }
+        catch (Exception ex)
+        {
+            VampireBioEditRegistry.Instance.Cancel(userId);
+            try { BotLogger.Warn(LogCategory.Discord, $"[AvatarChange] DM open failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            await component.RespondAsync(
+                "❌ Не удалось открыть ЛС. Проверьте, что ЛС у бота разрешены.",
+                ephemeral: true);
+            return;
+        }
+
+        var prompt =
+            "🖼 **Смена аватарки**\n\n" +
+            "Пришлите в это ЛС изображение-вложение (jpg/png/webp, до 8 МБ) " +
+            "или ссылку на картинку.\n" +
+            "Чтобы убрать аватарку — пришлите `нет`.\n" +
+            "_(Таймаут 5 минут; для отмены пришлите `отмена`.)_";
+        try
+        {
+            await dm.SendMessageAsync(prompt);
+        }
+        catch (Exception ex)
+        {
+            VampireBioEditRegistry.Instance.Cancel(userId);
+            try { BotLogger.Warn(LogCategory.Discord, $"[AvatarChange] SendMessage failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            await component.RespondAsync(
+                "❌ Не удалось отправить подсказку в ЛС.",
+                ephemeral: true);
+            return;
+        }
+
+        await component.RespondAsync(
+            "📨 Открыл ЛС. Пришлите туда новую аватарку или «нет» для очистки.",
+            ephemeral: true);
     }
 
     /// <summary>

@@ -491,13 +491,16 @@ public class HealthStateTests
     [Fact]
     public void Penalty_PositionOfLastXOrA()
     {
+        // Правило пользователя (2026-09-29): штраф начинается с первой
+        // **раненой** ячейки (индекс 1 = «Легко ранен» = -1). Агравированный
+        // в ячейке «Помят» (= индекс 0) штрафа не даёт.
         var h = H();
-        h.ApplyAggravated(2); // AA..... → lastXOrA=1, hasA=true → penaltyIndex=2 → -1 (Ранен)
+        h.ApplyAggravated(2); // AA..... → lastXOrA=1, hasA=true → по PenaltyByIndex(1) → -1
         Assert.Equal(1, h.Penalty);
         Assert.Equal(-1, h.TablePenalty);
-        h.ApplyAggravated(1); // AAA.... → lastXOrA=2, hasA=true → penaltyIndex=3 → -2 (Серьёзно)
+        h.ApplyAggravated(1); // AAA.... → lastXOrA=2, hasA=true → по PenaltyByIndex(2) → -1
         Assert.Equal(2, h.Penalty);
-        Assert.Equal(-2, h.TablePenalty);
+        Assert.Equal(-1, h.TablePenalty);
     }
 
     // ─── V20 таблица штрафов здоровья (стр. 92) ─────────────────────────
@@ -521,21 +524,24 @@ public class HealthStateTests
     [Fact]
     public void TablePenalty_AggravatedShiftsPenaltyDownByOne()
     {
-        // Пример пользователя 2026-09-09: A в яч.0, X в яч.1,2.
-        // lastXOrA=2, hasA=true → penaltyIndex=3 → -2 (Серьёзно).
+        // Правило пользователя (2026-09-29): агравированный в ячейке «Помят»
+        // штрафа не даёт (он формально ещё не ранен). Штраф начинается с
+        // индекса 1 = -1. Здесь X в 1,2 — lastXOrA=2, hasX=true →
+        // PenaltyByIndex(2) = -1 (Ранен).
         var cells = new CellState[]
         {
             CellState.Aggravated, CellState.Lethal, CellState.Lethal,
             CellState.Empty, CellState.Empty, CellState.Empty, CellState.Empty
         };
-        Assert.Equal(-2, HealthState.ComputeTablePenalty(cells));
+        Assert.Equal(-1, HealthState.ComputeTablePenalty(cells));
     }
 
     [Fact]
     public void TablePenalty_AggravatedOnly_StillShiftsDown()
     {
-        // Только A, без X. lastXOrA=1, hasA=true → penaltyIndex=2 → -1 (Ранен).
-        // Правило «A сдвигает штраф вниз на 1» применяется, но не дальше 6 ячейки.
+        // Только A, без X. lastXOrA=1, hasA=true → PenaltyByIndex(1) = -1.
+        // Старое правило «A сдвигает штраф вниз на 1» отменено (см. итерацию 2
+        // и баг пользователя: «агравированный закрасил нулевую ячейку, штраф -1»).
         var cells = new CellState[]
         {
             CellState.Aggravated, CellState.Aggravated, CellState.Empty,
@@ -681,7 +687,7 @@ public class HealthStateTests
     [InlineData(7, "X/////S", 0, 0)]        // 1 X, штраф 0 (буфер).
     [InlineData(7, "XX////S", 1, -1)]       // 2 X, штраф -1 (Легко ранен).
     [InlineData(7, "XXX///S", 2, -1)]       // 3 X, штраф -1 (Ранен).
-    [InlineData(7, "AXX///S", 2, -2)]       // A в 0, X в 1..2; lastXOrA=2, +1=3 → -2 (Серьёзно).
+    [InlineData(7, "AXX///S", 2, -1)]       // A в 0, X в 1..2; lastXOrA=2, штраф по PenaltyByIndex(2)=-1.
     [InlineData(7, "XXXXX/S", 4, -2)]       // 5 X, штраф -2 (Тяжело).
     [InlineData(7, "XXXXXXS", 5, -5)]       // 6 X, штраф -5 (Совсем плох).
     [InlineData(7, "XXXXXXX", 6, 0)]        // 7 X, штраф 0 (Небоеспособен, торпор).
