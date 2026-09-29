@@ -17,55 +17,40 @@ internal sealed class VampireExperienceCommands
     /// <summary>
     /// Кнопка «Опыт» открывает модалку Grant или Spend.
     /// </summary>
+    /// <remarks>
+    /// Раньше метод сразу делал DeferAsync, а затем пытался открыть
+    /// модалку — Discord запрещает RespondWithModalAsync после defer,
+    /// поэтому при холодном кеше/долгом IO кнопка «Опыт» 10 секунд
+    /// висела с «Приложение не отвечает», а в логах появлялось
+    /// «Сейчас открыть модалку опыта нельзя — нажми ещё раз».
+    /// Модальное окно само подтверждает interaction, defer не нужен.
+    /// </remarks>
     public async Task HandleExperienceButtonAsync(SocketMessageComponent component)
     {
-        bool deferred = false;
-        try
-        {
-            await component.DeferAsync(ephemeral: true);
-            deferred = true;
-        }
-        catch (Exception ex)
-        {
-            try { BotLogger.Warn(LogCategory.VtM,
-                $"[Experience] DeferAsync провалился: {ex.GetType().Name}: {ex.Message}"); } catch { }
-        }
-
         if (!VampireExperienceComponents.TryParse(component.Data.CustomId, out var action, out var charId))
         {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось разобрать кнопку опыта.");
+            await component.RespondAsync("⚠️ Не удалось разобрать кнопку опыта.", ephemeral: true);
             return;
         }
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
         if (resolvedGuildId == 0)
         {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+            await component.RespondAsync(
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.",
+                ephemeral: true);
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await SafeFollowupAsync(component, deferred, "❌ Чарник не найден.");
+            await component.RespondAsync("❌ Чарник не найден.", ephemeral: true);
             return;
         }
         if (character.PlayerId != component.User.Id)
         {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Только владелец чарника может изменять опыт.");
-            return;
-        }
-
-        if (deferred)
-        {
-            // Modal.ShowAsync нельзя делать после DeferAsync — UI должен сам
-            // открывать модалку. Здесь только информируем, что открытие
-            // модалки требует нового клика (на практике defer в этой ветке
-            // случается, только если модалка не отработала).
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Сейчас открыть модалку опыта нельзя — нажми ещё раз.");
+            await component.RespondAsync(
+                "⚠️ Только владелец чарника может изменять опыт.", ephemeral: true);
             return;
         }
 
@@ -253,20 +238,7 @@ internal sealed class VampireExperienceCommands
                                 "unsupported_kind"     => "⚠️ Категория не поддерживается.",
                                 _                      => "⚠️ Не удалось применить покупку.",
                             };
-                        }
-
-    private static async Task SafeFollowupAsync(
-        SocketMessageComponent component, bool deferred, string text)
-    {
-        if (!deferred)
-        {
-            try { await component.RespondAsync(text, ephemeral: true); }
-            catch { /* token expired / unknown interaction */ }
-            return;
-        }
-        try { await component.FollowupAsync(text, ephemeral: true); }
-        catch { /* token expired */ }
-    }
+                            }
 }
 
 internal static class ArrayStringExtensions

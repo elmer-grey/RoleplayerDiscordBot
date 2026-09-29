@@ -69,6 +69,19 @@ public class VampireSyncService
         var blocks = new VampireDmBlockIndex(userId);
         await blocks.LoadAsync(ct).ConfigureAwait(false);
         var all = blocks.GetAll(characterId.ToString("N"));
+        // ── Диагностика: логируем, что вообще нашлось в индексе. Раньше при
+        // баге «кнопка нажата — embed блока не обновляется» в логах не было
+        // ни строчки, и было непонятно: индекс пуст, ошибка сети или
+        // просто не нашли storage по guildId.
+        if (all.Count == 0)
+        {
+            try { BotLogger.Info(LogCategory.Discord,
+                $"[vtm-sync] user={userId} char={characterId:N} — нет открытых DM-блоков в индексе"); } catch { }
+            return new SyncResult(0, 0, 0);
+        }
+        try { BotLogger.Info(LogCategory.Discord,
+            "[vtm-sync] user=" + userId + " char=" + characterId.ToString("N") +
+            " — обновляю " + all.Count + " блок(ов): " + string.Join(", ", all.Keys)); } catch { }
         int updated = 0, missing = 0, errors = 0;
 
         foreach (var kv in all)
@@ -89,6 +102,8 @@ public class VampireSyncService
 
             if (handle == null)
             {
+                try { BotLogger.Info(LogCategory.Discord,
+                    "[vtm-sync] handle=null для блока '" + kv.Key + "' (channel=" + refr.ChannelId + ", message=" + refr.MessageId + ") — инвалидирую"); } catch { }
                 await blocks.ClearAsync(characterId.ToString("N"), kv.Key, ct).ConfigureAwait(false);
                 missing++;
                 continue;
@@ -102,15 +117,22 @@ public class VampireSyncService
             catch (OperationCanceledException) { throw; }
             catch (MessageNotFoundException)
             {
+                try { BotLogger.Info(LogCategory.Discord,
+                    "[vtm-sync] MessageNotFound для блока '" + kv.Key + "' (channel=" + refr.ChannelId + ", message=" + refr.MessageId + ")"); } catch { }
                 await blocks.ClearAsync(characterId.ToString("N"), kv.Key, ct).ConfigureAwait(false);
                 missing++;
             }
-            catch
+            catch (Exception ex)
             {
+                try { BotLogger.Error(LogCategory.Discord,
+                    "[vtm-sync] ошибка обновления блока '" + kv.Key + "': " + ex.GetType().Name + ": " + ex.Message); } catch { }
                 errors++;
             }
         }
 
+        try { BotLogger.Info(LogCategory.Discord,
+            "[vtm-sync] user=" + userId + " char=" + characterId.ToString("N") +
+            " — итог: updated=" + updated + " missing=" + missing + " errors=" + errors); } catch { }
         return new SyncResult(updated, missing, errors);
     }
 

@@ -5053,7 +5053,47 @@ await Task.CompletedTask;
                                                                                                                             await HandleVampireWizardMfPickAsync(component);
                                                                                 else if (cid.StartsWith("vtm_wiz:spec_choice:"))
                                                                                     await HandleVampireWizardSpecializationChoiceAsync(component);
-                                    }
+                                                                                else if (cid.StartsWith("vam_reroll_menu:"))
+                                                                                {
+                                                                                    // SelectMenu «Сколько кубиков перебросить за волю» — раньше
+                                                                                    // был зарегистрирован только в if-блоке для кнопок, из-за
+                                                                                    // чего падал в default без ответа (баг 42 — «Переброс за
+                                                                                    // волю не работает, в логах ничего»).
+                                                                                    if (_vampireRollButtonHandler != null)
+                                                                                        await _vampireRollButtonHandler.HandleAsync(component);
+                                                                                    else
+                                                                                        BotLogger.Warn(LogCategory.Discord,
+                                                                                            $"[SelectMenu] vam_reroll_menu: handler is null");
+                                                                                }
+                                                                                else if (cid.StartsWith("vtm_moral:sel:"))
+                                                                                {
+                                                                                    // SelectMenu выбора расстройства в блоке «Мораль» — раньше
+                                                                                    // был зарегистрирован только в if-блоке для кнопок, поэтому
+                                                                                    // отвечал «Приложение не ответило» (баг 17).
+                                                                                    var vampire = _vampireCommands ??= new VampireCommands();
+                                                                                    await vampire.HandleMoralitySelectAsync(component);
+                                                                                }
+                                                                                else if (cid.StartsWith("vtm_help:") || cid.StartsWith("vtm_help_nav:"))
+                                                                                {
+                                                                                    // SelectMenu выбора раздела справки + навигация ◀/▶ —
+                                                                                    // раньше обрабатывались только в if для кнопок, поэтому
+                                                                                    // SelectMenu справки не отвечал (баг 36).
+                                                                                    await HandleVampireHelpAsync(component);
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    BotLogger.Warn(LogCategory.Discord,
+                                                                                        $"[SelectMenuExecuted] Неизвестный customId: '{cid}'");
+                                                                                    try
+                                                                                    {
+                                                                                        if (!component.HasResponded)
+                                                                                            await component.RespondAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: true);
+                                                                                        else
+                                                                                            await component.FollowupAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: true);
+                                                                                    }
+                                                                                    catch { /* token expired */ }
+                                                                                }
+            }
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Discord, $"[SelectMenuExecuted:{component.Data.CustomId}] {ex.GetType().Name}: {ex.Message}");
@@ -5067,6 +5107,53 @@ await Task.CompletedTask;
                 }
                 catch { }
             }
+        }
+
+        /// <summary>
+        /// Обработка SelectMenu/кнопок справки (vtm_help:*) из любого места —
+        /// раньше SelectMenu справки обрабатывался только в if для кнопок,
+        /// и при нажатии SelectMenu диспетчер SelectMenuExecuted уходил в
+        /// default без ответа (баг 36).
+        /// </summary>
+        private async Task HandleVampireHelpAsync(SocketMessageComponent component)
+        {
+            var helpUser = component.User;
+            VampireStorage? helpStorage = null;
+            if (component.GuildId.HasValue
+                && await VampireStorageCache.GetAsync(component.GuildId.Value) is { } guildStorage)
+            {
+                helpStorage = guildStorage;
+            }
+            else if (_client is not null && helpUser is not null)
+            {
+                foreach (var sg in _client.Guilds)
+                {
+                    if (sg.GetUser(helpUser.Id) is null) continue;
+                    var cand = await VampireStorageCache.GetAsync(sg.Id);
+                    if (cand?.GetByPlayerId(helpUser.Id) is null) continue;
+                    helpStorage = cand;
+                    break;
+                }
+            }
+            if (helpStorage is not null)
+            {
+                await VampireHelpButtonHandler.HandleAsync(component, helpStorage);
+                return;
+            }
+            string fallbackText = component.GuildId.HasValue
+                ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
+                  "Открой /vampire_show здесь ещё раз — кнопка справки появится под листом."
+                : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
+                  "Открой /vampire_show в гильдии, где есть твой чарник, " +
+                  "или попроси мастера прислать лист через /vampire_send.";
+            try
+            {
+                if (!component.HasResponded)
+                    await component.RespondAsync(fallbackText, ephemeral: true);
+                else
+                    await component.FollowupAsync(fallbackText, ephemeral: true);
+            }
+            catch { /* best-effort */ }
         }
 
                         /// <summary>
