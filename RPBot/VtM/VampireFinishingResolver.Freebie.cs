@@ -295,7 +295,7 @@ public static partial class VampireFinishingResolver
         };
         if (curTotal + 1 > hardCap)
             return Decision.Fail(Failure.AboveCap,
-                $"«{field}» уже на кэпе {hardCap}.");
+                $"«{field}» уже на максимуме {hardCap}.");
 
         // В dict пишем ТОЛЬКО freebie-вклад, не итог. Для Attribute/Ability/Discipline/Background
         // ReadFieldValue читает соответствующий *freebie* dict, поэтому WriteFieldValue

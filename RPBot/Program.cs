@@ -7511,7 +7511,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 if (session == null || session.Draft == null)
                 {
                     try { await component.Channel.SendMessageAsync(
-                        "❌ Не найден драфт для продолжения. Нажми /vampire_create ещё раз.",
+                        "❌ Не найден черновик для продолжения. Нажми /vampire_create ещё раз.",
                         flags: MessageFlags.Ephemeral); } catch { }
                     return;
                 }
@@ -9477,7 +9477,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             // Проверяем, что команда запущена в гильдии
             if (command.GuildId == null)
             {
-                await command.RespondAsync("Эта команда должна выполняться в контексте сервера (guild).", ephemeral: true);
+                await command.RespondAsync("Эта команда должна выполняться в контексте сервера (гильдии).", ephemeral: true);
                 return;
             }
 
@@ -9581,8 +9581,8 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine($"welcome_message: {sconfig.WelcomeMessage}");
         sb.AppendLine($"line_message: {sconfig.LineMessage}");
         sb.AppendLine($"default_role: {sconfig.DefaultRoleID}");
-                        sb.AppendLine($"master_role: {(sconfig.MasterRoleId.HasValue ? sconfig.MasterRoleId.Value.ToString() : "null")}");
-        sb.AppendLine($"super_user_role: {(sconfig.SuperUserRoleId.HasValue ? sconfig.SuperUserRoleId.Value.ToString() : "null")}");
+                        sb.AppendLine($"master_role: {(sconfig.MasterRoleId.HasValue ? sconfig.MasterRoleId.Value.ToString() : "не задано")}");
+        sb.AppendLine($"super_user_role: {(sconfig.SuperUserRoleId.HasValue ? sconfig.SuperUserRoleId.Value.ToString() : "не задано")}");
         sb.AppendLine($"swear_filter: {sconfig.SwearFilterEnabled}");
         sb.AppendLine($"swear_words: {(sconfig.SwearWords != null ? string.Join(',', sconfig.SwearWords) : "")}");
         sb.AppendLine($"predictions: {sconfig.PredictionsEnabled}");

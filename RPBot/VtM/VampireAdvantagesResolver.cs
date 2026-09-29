@@ -205,7 +205,7 @@ public static class VampireAdvantagesResolver
         var current = GetStepDisciplineValue(draft, name);
         if (current + 1 > VampireAdvantagesCatalog.PerFieldCap)
             return Decision.Fail(Failure.AboveCap,
-                $"«{name}» уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}.");
+                $"«{name}» уже на максимуме {VampireAdvantagesCatalog.PerFieldCap}.");
         if (TotalDisciplineSpent(draft) + 1 > VampireAdvantagesCatalog.DisciplinePool)
             return Decision.Fail(Failure.PoolExhausted,
                 $"Пул дисциплин ({VampireAdvantagesCatalog.DisciplinePool}) уже исчерпан.");
@@ -493,7 +493,7 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{trimmed}» не найден.");
         if (rank + 1 > VampireAdvantagesCatalog.PerFieldCap)
             return Decision.Fail(Failure.AboveCap,
-                $"Факт «{trimmed}» уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}.");
+                $"Факт «{trimmed}» уже на максимуме {VampireAdvantagesCatalog.PerFieldCap}.");
         if (TotalBackgroundSpent(draft) + 1 > VampireAdvantagesCatalog.BackgroundPool)
             return Decision.Fail(Failure.PoolExhausted,
                 $"Пул фактов ({VampireAdvantagesCatalog.BackgroundPool}) уже исчерпан.");
@@ -576,7 +576,7 @@ public static class VampireAdvantagesResolver
         var current = draft.Virtues[name];
         if (current + 1 > VampireAdvantagesCatalog.PerFieldCap)
             return Decision.Fail(Failure.AboveCap,
-                $"Добродетель «{name}» уже на кэпе {VampireAdvantagesCatalog.PerFieldCap}.");
+                $"Добродетель «{name}» уже на максимуме {VampireAdvantagesCatalog.PerFieldCap}.");
         if (TotalVirtueSpent(draft) + 1 > VampireAdvantagesCatalog.VirtuePool)
             return Decision.Fail(Failure.PoolExhausted,
                 $"Пул добродетелей ({VampireAdvantagesCatalog.VirtuePool}) уже исчерпан.");
@@ -691,7 +691,7 @@ public static class VampireAdvantagesResolver
     {
         var sb = new StringBuilder();
         sb.AppendLine($"**Шаг 4.1 — Дисциплины** (распределите " +
-                      $"{VampireAdvantagesCatalog.DisciplinePool} пункта преимуществ; кэп {VampireAdvantagesCatalog.PerFieldCap}):");
+                      $"{VampireAdvantagesCatalog.DisciplinePool} пункта преимуществ; максимум {VampireAdvantagesCatalog.PerFieldCap}):");
         if (draft == null || string.IsNullOrEmpty(draft.Clan))
         {
             sb.AppendLine("_Сначала выберите клан на Шаге 1._");
@@ -765,7 +765,7 @@ public static class VampireAdvantagesResolver
     {
         var sb = new StringBuilder();
         sb.AppendLine($"**Шаг 4.2 — Факты биографии** " +
-                      $"(распределите {VampireAdvantagesCatalog.BackgroundPool} пунктов; кэп {VampireAdvantagesCatalog.PerFieldCap}):");
+                      $"(распределите {VampireAdvantagesCatalog.BackgroundPool} пунктов; максимум {VampireAdvantagesCatalog.PerFieldCap}):");
         // draft?.Backgrounds != null — допустимо null-персонаж: метод вернёт
         // «—» и пустое распределение, а TotalBackgroundSpent(null) == 0.
         if (draft?.Backgrounds is { Count: > 0 } bg)
@@ -791,7 +791,7 @@ public static class VampireAdvantagesResolver
         SeedVirtues(draft);
         var sb = new StringBuilder();
         sb.AppendLine($"**Шаг 4.3 — Добродетели** " +
-                      $"(база 1/1/1, пул {VampireAdvantagesCatalog.VirtuePool} сверху, кэп {VampireAdvantagesCatalog.PerFieldCap}):");
+                      $"(база 1/1/1, пул {VampireAdvantagesCatalog.VirtuePool} сверху, максимум {VampireAdvantagesCatalog.PerFieldCap}):");
         foreach (var v in VampireParameterCatalog.Virtues)
         {
             int value = GetVirtueValue(draft, v);

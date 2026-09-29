@@ -749,7 +749,7 @@ internal sealed class VampireCharacterCommands
         // «Создать нового» — всегда, чтобы можно было завести второго/третьего
         // персонажа для теста. С предупреждением, если драфт уже есть.
         var newLabel = hasDraft
-            ? "⚠️ Создать нового (драфт будет потерян)"
+            ? "⚠️ Создать нового (черновик будет потерян)"
             : "➕ Создать нового персонажа";
         cb.WithButton(
             newLabel,
@@ -785,7 +785,7 @@ internal sealed class VampireCharacterCommands
                 : $"🎭 У тебя есть {readyCharacters.Count} готовых персонажа — выбери, какого перерендерить.");
         }
         if (hasDraft)
-            descLines.Add("⚠️ Создание нового **сбросит** текущий драфт.");
+            descLines.Add("⚠️ Создание нового **сбросит** текущий черновик.");
         var description = string.Join("\n", descLines);
 
         var eb = new EmbedBuilder

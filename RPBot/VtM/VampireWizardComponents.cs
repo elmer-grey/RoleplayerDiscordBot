@@ -1915,8 +1915,8 @@ public static class VampireWizardComponents
                             ? "📂 Раздел: Достоинства (сменить)"
                             : "📂 Раздел: Недостатки (сменить)")
                         : "📋 Выберите раздел")
-                .AddOption("[+] Достоинства (Merits)", "merits")
-                .AddOption("[-] Недостатки (Flaws)",   "flaws")
+                .AddOption("[+] Достоинства", "merits")
+                .AddOption("[-] Недостатки",   "flaws")
                 .WithDisabled(frozen);
             cb.WithSelectMenu(sectionMenu, row: 0);
 
@@ -2069,7 +2069,7 @@ public static class VampireWizardComponents
               (meritsSum > 0 ? $"  −  Merits: **−{meritsSum}**" : "") +
               $"\n**Свободных пунктов для Шага 5.2: {effective}**";
         if (overflow && !frozen)
-            remainingLine += "\n⚠ Сумма Merits превышает базовый пул — сначала добавьте Flaws.";
+            remainingLine += "\n⚠ Сумма стоимости Достоинств превышает базовый пул — сначала добавьте Недостатки.";
         eb.AddField("Свободные пункты", VampireEmbeds.TruncateField(remainingLine), inline: false);
 
         if (frozen)
