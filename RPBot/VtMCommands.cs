@@ -2779,22 +2779,30 @@ public sealed class VampireCommands
             await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку здоровья.");
             return;
         }
+
+        // DeferAsync первым делом — sync пишет в Discord по сети и легко
+        // уходит за 3 секунды, тогда без defer будет «Приложение не отвечает».
+        bool deferred = false;
+        try { await component.DeferAsync(ephemeral: true); deferred = true; }
+        catch { deferred = false; }
+
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
         if (resolvedGuildId == 0)
         {
-            await component.RespondEphemeralAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+            await SafeFollowup(component, deferred,
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await component.RespondEphemeralAsync("❌ Чарник не найден.");
+            await SafeFollowup(component, deferred, "❌ Чарник не найден.");
             return;
         }
         if (character.PlayerId != component.User.Id)
         {
-            await component.RespondEphemeralAsync("⚠️ Только владелец чарника может менять здоровье.");
+            await SafeFollowup(component, deferred, "⚠️ Только владелец чарника может менять здоровье.");
             return;
         }
 
@@ -2806,7 +2814,7 @@ public sealed class VampireCommands
             case HealthAction.ApplyNonLethal:
                 if (h.IsDead)
                 {
-                    await component.RespondEphemeralAsync("☠️ Персонаж мёртв.");
+                    await SafeFollowup(component, deferred, "☠️ Персонаж мёртв.");
                     return;
                 }
                 h.ApplyNonLethal(1);
@@ -2814,7 +2822,7 @@ public sealed class VampireCommands
             case HealthAction.ApplyLethal:
                 if (h.IsDead)
                 {
-                    await component.RespondEphemeralAsync("☠️ Персонаж уже мёртв.");
+                    await SafeFollowup(component, deferred, "☠️ Персонаж уже мёртв.");
                     return;
                 }
                 h.ApplyLethal(1);
@@ -2822,7 +2830,7 @@ public sealed class VampireCommands
             case HealthAction.ApplyAggravated:
                 if (h.IsDead)
                 {
-                    await component.RespondEphemeralAsync("☠️ Персонаж уже мёртв.");
+                    await SafeFollowup(component, deferred, "☠️ Персонаж уже мёртв.");
                     return;
                 }
                 h.ApplyAggravated(1);
@@ -2831,7 +2839,7 @@ public sealed class VampireCommands
                 h.Heal(1);
                 break;
             default:
-                await component.RespondEphemeralAsync("⚠️ Неизвестное действие здоровья.");
+                await SafeFollowup(component, deferred, "⚠️ Неизвестное действие здоровья.");
                 return;
         }
 
@@ -2844,8 +2852,20 @@ public sealed class VampireCommands
         await VampireSyncHelper.RequestImmediateSyncAsync(
             resolvedGuildId, charId, component.User.Id);
         var status = h.IsDead ? "☠️ Персонаж мёртв." : h.IsDestroyed ? "💀 Небоеспособен." : "✅ Состояние обновлено.";
-        await component.RespondEphemeralAsync(
+        await SafeFollowup(component, deferred,
             $"{status}\n{VampireHealthEmbed.Build(character).Description}");
+    }
+
+    /// <summary>
+    /// Безопасный Followup после DeferAsync: если удалось задеферить —
+    /// шлём сообщение; иначе (двойной defer / токен истёк) — молча проглатываем.
+    /// </summary>
+    private static async Task SafeFollowup(
+        SocketMessageComponent component, bool deferred, string text)
+    {
+        if (!deferred) return;
+        try { await component.FollowupAsync(text, ephemeral: true); }
+        catch { /* token expired / unknown interaction */ }
     }
 }
 
