@@ -19,6 +19,8 @@ namespace RPBot.VtM
         RollRotschreck,
         /// <summary>Удалить один атавизм (по индексу в списке).</summary>
         ClearAtavism,
+        /// <summary>Сбросить аккумуляторы успехов сдерживания (Frenzy и Rötschreck).</summary>
+        ResetAccumulators,
     }
 
     /// <summary>Константы и фабрика кнопок для карточки ярости.</summary>
@@ -51,6 +53,19 @@ namespace RPBot.VtM
             {
                 builder = builder.WithButton("🗑 Очистить атавизм",
                     BuildId(VampireFrenzyAction.ClearAtavism, character.CharacterId, "fr"),
+                    ButtonStyle.Secondary);
+            }
+
+            // Кнопка «Сбросить успехи сдерживания» — показывается только
+            // когда есть ненулевой аккумулятор. По правилам V20 аккумулятор
+            // обнуляется автоматически при FullySuppressed, но вручную
+            // рассказчик тоже может сбросить (например, при начале новой
+            // сцены или если персонаж «остыл»).
+            if (character.FrenzyAccumulatedSuccesses > 0
+                || character.RötschreckAccumulatedSuccesses > 0)
+            {
+                builder = builder.WithButton("🧹 Сбросить успехи сдерживания",
+                    BuildId(VampireFrenzyAction.ResetAccumulators, character.CharacterId, "fr"),
                     ButtonStyle.Secondary);
             }
             return builder.Build();
@@ -94,6 +109,7 @@ namespace RPBot.VtM
             VampireFrenzyAction.RollFrenzy     => "rollfrenzy",
             VampireFrenzyAction.RollRotschreck => "rollrotschreck",
             VampireFrenzyAction.ClearAtavism   => "clearatav",
+            VampireFrenzyAction.ResetAccumulators => "resetacc",
             _ => throw new ArgumentOutOfRangeException(nameof(a)),
         };
 
@@ -104,6 +120,7 @@ namespace RPBot.VtM
                 case "rollfrenzy":     action = VampireFrenzyAction.RollFrenzy;     return true;
                 case "rollrotschreck": action = VampireFrenzyAction.RollRotschreck; return true;
                 case "clearatav":      action = VampireFrenzyAction.ClearAtavism;   return true;
+                case "resetacc":       action = VampireFrenzyAction.ResetAccumulators; return true;
                 default:               action = default;                            return false;
             }
         }

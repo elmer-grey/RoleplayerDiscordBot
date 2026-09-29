@@ -74,6 +74,9 @@ namespace RPBot
                     case VampireFrenzyAction.ClearAtavism:
                         await HandleClearAtavism(component, character, guildId, deferred).ConfigureAwait(false);
                         break;
+                    case VampireFrenzyAction.ResetAccumulators:
+                        await HandleResetAccumulators(component, character, guildId, deferred).ConfigureAwait(false);
+                        break;
                     default:
                         if (!deferred)
                             await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
@@ -118,6 +121,43 @@ namespace RPBot
                         : "✅ Последний атавизм снят.",
                     ephemeral: true).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Сбросить аккумуляторы успехов сдерживания (Frenzy и Rötschreck).
+        /// Используется рассказчиком вручную: например, при начале новой
+        /// сцены, когда персонаж «остыл», или после долгого перерыва в
+        /// приступе. По правилам V20 аккумулятор обнуляется автоматически
+        /// при FullySuppressed, но явная кнопка удобна для админ-сценариев.
+        /// </summary>
+        private async Task HandleResetAccumulators(
+            SocketMessageComponent component,
+            VampireCharacter character,
+            ulong guildId,
+            bool deferred)
+        {
+            var frBefore = character.FrenzyAccumulatedSuccesses;
+            var rsBefore = character.RötschreckAccumulatedSuccesses;
+            if (frBefore == 0 && rsBefore == 0)
+            {
+                if (!deferred)
+                {
+                    await component.RespondAsync(
+                        "ℹ️ Аккумуляторы уже пусты.",
+                        ephemeral: true).ConfigureAwait(false);
+                }
+                return;
+            }
+            VampireFrenzyResolver.ResetAccumulators(character);
+            await _storage.UpsertAsync(character).ConfigureAwait(false);
+            await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
+            var reply =
+                $"🧹 Аккумуляторы сброшены " +
+                $"(было: ярость {frBefore}, Ротшрек {rsBefore}).";
+            if (deferred)
+                await component.FollowupAsync(reply, ephemeral: true).ConfigureAwait(false);
+            else
+                await component.RespondAsync(reply, ephemeral: true).ConfigureAwait(false);
         }
 
         /// <summary>
