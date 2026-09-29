@@ -2727,6 +2727,10 @@ public sealed class VampireCommands
                     await component.RespondEphemeralAsync("ℹ️ Нечего тратить — запас воли пуст.");
                     return;
                 }
+                // DeferAsync ДО sync — иначе sync с открытыми DM-блоками + UpsertAsync
+                // на медленном канале уходят за 3 сек и interaction падает с
+                // «Приложение не отвечает» (баг 13/14: кнопка работает через раз).
+                if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
                 character.WillpowerPoints = current - 1;
                 await storage.UpsertAsync(character);
                 // Раньше использовался RequestDebounceAsync (1.5 с задержка) — из-за
@@ -2736,22 +2740,23 @@ public sealed class VampireCommands
                 // игрок увидит обновлённый блок вместе с ephemeral-подтверждением.
                 await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
-                await component.RespondEphemeralAsync(
+                await component.FollowupEphemeralAsync(
                     $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.");
                 return;
 
             case WillpowerAction.RestoreOne:
                 if (current >= ceiling)
                 {
-                    await component.RespondEphemeralAsync(
+                    await component.FollowupEphemeralAsync(
                         $"ℹ️ Запас воли уже полный: {current} / {ceiling}.");
                     return;
                 }
+                if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
                 character.WillpowerPoints = current + 1;
                 await storage.UpsertAsync(character);
                 await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
-                await component.RespondEphemeralAsync(
+                await component.FollowupEphemeralAsync(
                     $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.");
                 return;
 
