@@ -5065,6 +5065,38 @@ await Task.CompletedTask;
                                                                                         BotLogger.Warn(LogCategory.Discord,
                                                                                             $"[SelectMenu] vam_reroll_menu: handler is null");
                                                                                 }
+                                                                                else if (VampireFrenzyStimulusComponents.IsOurMenu(cid))
+                                                                                {
+                                                                                    // SelectMenu «стимул ярости/Ротшрека» — итерация 3.
+                                                                                    // Определяем гильдию либо из interaction, либо по последней активной гильдии игрока.
+                                                                                    ulong stimGuildId = component.GuildId.HasValue
+                                                                                        ? component.GuildId.Value
+                                                                                        : VampireActiveRegistry.Instance.GetLastGuildForPlayer(component.User.Id);
+                                                                                    if (stimGuildId == 0)
+                                                                                    {
+                                                                                        BotLogger.Warn(LogCategory.Discord,
+                                                                                            "[SelectMenu] vam_frenzy_menu: не удалось определить гильдию");
+                                                                                        try { await component.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: true); }
+                                                                                        catch { }
+                                                                                    }
+                                                                                    else
+                                                                                    {
+                                                                                        try
+                                                                                        {
+                                                                                            var storage = await VampireStorageCache.GetAsync(stimGuildId);
+                                                                                            var rng = new SystemRandomAdapter();
+                                                                                            var handler = new VampireFrenzyButtonHandler(storage, rng);
+                                                                                            await handler.HandleStimulusSelectedAsync(component);
+                                                                                        }
+                                                                                        catch (Exception ex)
+                                                                                        {
+                                                                                            BotLogger.Error(LogCategory.Discord,
+                                                                                                $"[SelectMenu] vam_frenzy_menu: handler throw: {ex.GetType().Name}: {ex.Message}");
+                                                                                            try { await component.RespondAsync("⚠️ Ошибка обработки стимула.", ephemeral: true); }
+                                                                                            catch { }
+                                                                                        }
+                                                                                    }
+                                                                                }
                                                                                 else if (cid.StartsWith("vtm_moral:sel:"))
                                                                                 {
                                                                                     // SelectMenu выбора расстройства в блоке «Мораль» — раньше

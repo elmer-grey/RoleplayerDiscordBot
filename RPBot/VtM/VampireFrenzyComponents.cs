@@ -34,17 +34,34 @@ namespace RPBot.VtM
         {
             if (character == null) throw new ArgumentNullException(nameof(character));
 
-            return new ComponentBuilder()
+            var builder = new ComponentBuilder()
                 .WithButton(BtnRollFrenzy,
                     BuildId(VampireFrenzyAction.RollFrenzy, character.CharacterId, "fr"),
                     ButtonStyle.Danger)
                 .WithButton(BtnRollRotschreck,
                     BuildId(VampireFrenzyAction.RollRotschreck, character.CharacterId, "rs"),
-                    ButtonStyle.Primary)
-                .WithButton("🗑 Очистить атавизм",
+                    ButtonStyle.Primary);
+
+            // Кнопка «Очистить атавизм» — только для Гангрела (V20 стр. 95):
+            // именно Гангрел получает временные звериные признаки при входе
+            // в ярость. Остальные кланы не имеют атавизмов в списке, и
+            // нажатие на кнопку раньше приводило к неинформативному
+            // «список атавизмов пуст».
+            if (IsGangrel(character))
+            {
+                builder = builder.WithButton("🗑 Очистить атавизм",
                     BuildId(VampireFrenzyAction.ClearAtavism, character.CharacterId, "fr"),
-                    ButtonStyle.Secondary)
-                .Build();
+                    ButtonStyle.Secondary);
+            }
+            return builder.Build();
+        }
+
+        private static bool IsGangrel(VampireCharacter character)
+        {
+            // Поле Clan может быть русским («Гангрел») или английским (fallback).
+            var clan = character.Clan?.Trim() ?? "";
+            return string.Equals(clan, "Гангрел", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(clan, "Gangrel", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>Собрать customId для кнопки.</summary>

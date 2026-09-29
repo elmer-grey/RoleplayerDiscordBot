@@ -5,6 +5,21 @@ using System.Linq;
 namespace RPBot.VtM;
 
 /// <summary>
+/// Один стимул из таблицы Frenzy (V20 стр. 323) или Rötschreck (стр. 324):
+/// причина, по которой персонаж может впасть в ярость или панику, плюс
+/// сложность проверки сдерживания по таблице.
+/// </summary>
+/// <param name="Key">Машинное имя (для customId SelectMenu).</param>
+/// <param name="Label">Текст в SelectMenu.</param>
+/// <param name="Complexity">Сложность по таблице правил (3..9).</param>
+/// <param name="Hint">Краткое пояснение для пользователя.</param>
+public sealed record FrenzyStimulus(
+    string Key,
+    string Label,
+    int Complexity,
+    string Hint);
+
+/// <summary>
 /// Чистая логика проверки сопротивления ярости (Frenzy) и Ротшреку (Rötschreck)
 /// по правилам VtM V20 (стр. 322-325). Без побочных эффектов.
 /// </summary>
@@ -243,6 +258,47 @@ public static class VampireFrenzyResolver
         "Хвост",
         "Сгорбленная спина",
     };
+
+    /// <summary>
+    /// Таблица стимулов Ярости (V20 стр. 323). Каждый стимул имеет
+    /// предписанную сложность проверки сдерживания (3..8). Используется
+    /// в SelectMenu под кнопками «Сдержать ярость»/«Сдержать Ротшрек»,
+    /// чтобы игрок выбрал, какой именно стимул вызвал приступ.
+    /// </summary>
+    public static readonly IReadOnlyList<FrenzyStimulus> FrenzyStimuli = new FrenzyStimulus[]
+    {
+        new("hunger",      "Голод (кровь)",         3, "V20 стр. 323: Голод — минимум стимула."),
+        new("blood_seen",  "Вид крови",            3, "V20 стр. 323: Запах/вид крови — базовый."),
+        new("insult",      "Оскорбление",          4, "V20 стр. 323: Неуважение/провокация."),
+        new("territory",   "Защита территории",   5, "V20 стр. 323: Защита охотничьих угодий."),
+        new("cornered",    "Загнан в угол",        5, "V20 стр. 323: Физическая угроза жизни."),
+        new("domination",  "Доминирование",        6, "V20 стр. 323: Попытка подчинить (через Доминирование)."),
+        new("horror_act",  "Ужасный поступок",     7, "V20 стр. 323: Возможность совершить нечто отвратительное; сложность [9 − Совесть] (выберем 7 если совесть 2+)."),
+        new("fire_sun",    "Огонь или солнце",     8, "V20 стр. 323: Высшая степень опасности."),
+    };
+
+    /// <summary>
+    /// Таблица стимулов Ротшрека (V20 стр. 324). Те же правила: выбор
+    /// стимула задаёт сложность проверки смелости.
+    /// </summary>
+    public static readonly IReadOnlyList<FrenzyStimulus> RötschreckStimuli = new FrenzyStimulus[]
+    {
+        new("wilderness", "Дикая природа",         3, "V20 стр. 324: открытое пространство, дикие звери."),
+        new("predator",   "Хищник",                3, "V20 стр. 324: охотник на вампиров."),
+        new("isolation",  "Одиночество",           4, "V20 стр. 324: пустое место, отсутствие стада."),
+        new("water",      "Вода/океан",            4, "V20 стр. 324: переправа, глубокая вода."),
+        new("fire",       "Огонь",                 5, "V20 стр. 324: непосредственная близость огня."),
+        new("sun",        "Солнечный свет",        6, "V20 стр. 324: прямой солнечный свет."),
+        new("true_faith", "Истинная вера",         7, "V20 стр. 324: реликвии, святая вода."),
+        new("crucifix",   "Распятие/святыни",      8, "V20 стр. 324: символы веры."),
+    };
+
+    /// <summary>Найти стимул по ключу для заданного типа ярости.</summary>
+    public static FrenzyStimulus? FindStimulus(FrenzyKind kind, string key)
+    {
+        var table = kind == FrenzyKind.Frenzy ? FrenzyStimuli : RötschreckStimuli;
+        return table.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string? PickAtavism(
         VampireCharacter character,

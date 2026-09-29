@@ -62,10 +62,14 @@ namespace RPBot
                 switch (action)
                 {
                     case VampireFrenzyAction.RollFrenzy:
-                        await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Frenzy, 6, guildId, deferred).ConfigureAwait(false);
+                        // V20 даёт на выбор несколько стимулов (стр. 323) с разной
+                        // сложностью. Раньше мы всегда бросали против 6 — это
+                        // слишком грубо. Теперь открываем SelectMenu с
+                        // таблицей стимулов; игрок выбирает → бросок идёт.
+                        await HandleStimulusMenuAsync(component, character, VampireFrenzyResolver.FrenzyKind.Frenzy, guildId, deferred).ConfigureAwait(false);
                         break;
                     case VampireFrenzyAction.RollRotschreck:
-                        await HandleRoll(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, 6, guildId, deferred).ConfigureAwait(false);
+                        await HandleStimulusMenuAsync(component, character, VampireFrenzyResolver.FrenzyKind.Rötschreck, guildId, deferred).ConfigureAwait(false);
                         break;
                     case VampireFrenzyAction.ClearAtavism:
                         await HandleClearAtavism(component, character, guildId, deferred).ConfigureAwait(false);
@@ -113,6 +117,149 @@ namespace RPBot
                         ? $"✅ Атавизм «{removed}» снят."
                         : "✅ Последний атавизм снят.",
                     ephemeral: true).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Открыть SelectMenu со списком стимулов V20 для выбранного типа ярости.
+        /// Меню шлётся в DM как новое эфемерное сообщение с кратким пояснением.
+        /// </summary>
+        private async Task HandleStimulusMenuAsync(
+            SocketMessageComponent component,
+            VampireCharacter character,
+            VampireFrenzyResolver.FrenzyKind kind,
+            ulong guildId,
+            bool deferred)
+        {
+            var stimuli = kind == VampireFrenzyResolver.FrenzyKind.Frenzy
+                ? VampireFrenzyResolver.FrenzyStimuli
+                : VampireFrenzyResolver.RötschreckStimuli;
+            var menuBuilder = new SelectMenuBuilder()
+                .WithCustomId(VampireFrenzyStimulusComponents.BuildMenuId(kind, character.CharacterId))
+                .WithPlaceholder(kind == VampireFrenzyResolver.FrenzyKind.Frenzy
+                    ? "Что вызвало приступ ярости? (V20 стр. 323)"
+                    : "Что вызвало Ротшрек? (V20 стр. 324)")
+                .WithMinValues(1)
+                .WithMaxValues(1);
+            foreach (var s in stimuli)
+            {
+                menuBuilder.AddOption(
+                    $"{s.Label}  —  сложность {s.Complexity}",
+                    s.Key,
+                    s.Hint);
+            }
+            var components = new ComponentBuilder().WithSelectMenu(menuBuilder).Build();
+
+            var title = kind == VampireFrenzyResolver.FrenzyKind.Frenzy
+                ? "🩸 Стимул ярости"
+                : "🌑 Стимул Ротшрека";
+            var text = $"{title}\nВыбери причину приступа — от неё зависит сложность проверки сдерживания.";
+            if (deferred)
+                await component.FollowupAsync(text, components: components, ephemeral: true).ConfigureAwait(false);
+            else
+                await component.RespondAsync(text, components: components, ephemeral: true).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Обработка выбора стимула из меню: бросок проверки сдерживания
+        /// с указанной сложностью. Сложность берётся из таблицы
+        /// <see cref="VampireFrenzyResolver.FrenzyStimuli"/>/
+        /// <see cref="VampireFrenzyResolver.RötschreckStimuli"/>, потом
+        /// прогоняется через <see cref="VampireFrenzyResolver.ComputeDifficulty"/>
+        /// (Бруха +2, кэп 10).
+        /// </summary>
+        public async Task HandleStimulusSelectedAsync(SocketMessageComponent component)
+        {
+            if (component == null) return;
+            bool deferred = false;
+            try
+            {
+                await component.DeferAsync(ephemeral: true);
+                deferred = true;
+            }
+            catch
+            {
+                // На случай уже ответившего interaction — продолжаем без deferral.
+            }
+
+            try
+            {
+                if (!VampireFrenzyStimulusComponents.TryParseMenu(component.Data.CustomId,
+                        out var kind, out var characterId))
+                {
+                    if (!deferred) await component.RespondAsync("⚠️ Не удалось разобрать выбор стимула.", ephemeral: true);
+                    return;
+                }
+                var guildId = component.GuildId.HasValue ? component.GuildId.Value : 0;
+                if (guildId == 0)
+                {
+                    // Из DM — берём по последней активной гильдии игрока.
+                    var ownerId = component.User.Id;
+                    guildId = VampireActiveRegistry.Instance.GetLastGuildForPlayer(ownerId);
+                    if (guildId == 0)
+                    {
+                        if (!deferred) await component.RespondAsync(
+                            "⚠️ Не удалось определить сервер листа.", ephemeral: true);
+                        return;
+                    }
+                }
+                var storage = await VampireStorageCache.GetAsync(guildId);
+                var character = storage.GetByCharacterId(characterId);
+                if (character == null)
+                {
+                    if (!deferred) await component.RespondAsync("❌ Персонаж не найден.", ephemeral: true);
+                    return;
+                }
+                if (component.User.Id != character.PlayerId)
+                {
+                    if (!deferred) await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    return;
+                }
+
+                var selected = component.Data.Values?.FirstOrDefault();
+                if (string.IsNullOrEmpty(selected))
+                {
+                    if (!deferred) await component.RespondAsync("⚠️ Стимул не выбран.", ephemeral: true);
+                    return;
+                }
+                var stimulus = VampireFrenzyResolver.FindStimulus(kind, selected);
+                if (stimulus == null)
+                {
+                    if (!deferred) await component.RespondAsync($"⚠️ Неизвестный стимул: {selected}.", ephemeral: true);
+                    return;
+                }
+
+                var computedDifficulty = VampireFrenzyResolver.ComputeDifficulty(
+                    kind: kind,
+                    stimulusComplexity: stimulus.Complexity,
+                    conscience: character.Virtues?.TryGetValue(VampireParameterCatalog.VirtueConscience, out var cons) == true ? cons : 1,
+                    clan: character.Clan ?? "");
+
+                var accumulated = VampireFrenzyResolver.GetAccumulated(character, kind);
+                var result = VampireFrenzyResolver.Roll(
+                    character: character,
+                    kind: kind,
+                    difficulty: computedDifficulty,
+                    accumulatedSuccesses: accumulated,
+                    rng: _rng,
+                    rollAtavism: true);
+                character.LastFrenzyRollSummary = result.Describe();
+                await storage.UpsertAsync(character).ConfigureAwait(false);
+                await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
+
+                var brief = result.Describe();
+                var dicePreview = FormatDiceRoll(result);
+                var stimulusText = $"🎯 Стимул: **{stimulus.Label}** (сложность {stimulus.Complexity})";
+                var reply = $"{stimulusText}\n{brief}\nКубы: {dicePreview}";
+                if (deferred)
+                    await component.FollowupAsync(reply, ephemeral: true).ConfigureAwait(false);
+                else
+                    await component.RespondAsync(reply, ephemeral: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Discord,
+                    $"VampireFrenzyButtonHandler.HandleStimulusSelected failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 
