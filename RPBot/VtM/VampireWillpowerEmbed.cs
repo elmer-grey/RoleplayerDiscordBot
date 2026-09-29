@@ -17,7 +17,6 @@ namespace RPBot.VtM
         /// <summary>
         /// Собрать embed блока «Воля».
         /// </summary>
-#pragma warning disable CS0618 // Willpower/WillpowerPoints устарели для листа, но используются runtime-кнопкой «Воля» в DM.
         public static Embed Build(VampireCharacter c)
         {
             if (c == null) throw new ArgumentNullException(nameof(c));
@@ -32,14 +31,21 @@ namespace RPBot.VtM
                 Description = "Воля (V20 стр. 116)",
             };
 
-            int ceiling = Math.Clamp(c.Willpower, 0, 10);
+            // Потолок берётся через ComputeWillpower (Смелость + WillpowerBonus, кэп 1..10) —
+            // поле c.Willpower помечено [Obsolete] для листа и не должно читаться в UI.
+            int ceiling = VampireFinishingResolver.ComputeWillpower(c);
+            // Текущий запас — runtime-state трекинга потраченных пунктов;
+            // отдельный источник истины (c.WillpowerPoints) пока не введён, поэтому
+            // используем его как есть, ограничивая сверху фактическим потолком.
+#pragma warning disable CS0618
             int current = Math.Clamp(c.WillpowerPoints, 0, ceiling);
+#pragma warning restore CS0618
             int spent = ceiling - current;
 
             eb.AddField(new EmbedFieldBuilder
             {
                 Name = "Потолок",
-                Value = $"`{c.Willpower}`",
+                Value = $"`{ceiling}`",
                 IsInline = true,
             });
 
@@ -85,6 +91,5 @@ namespace RPBot.VtM
             if (filled + empty == 0) return "—";
             return new string('●', filled) + new string('○', empty);
         }
-#pragma warning restore CS0618
     }
 }
