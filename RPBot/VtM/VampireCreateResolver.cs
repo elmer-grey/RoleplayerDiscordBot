@@ -299,4 +299,25 @@ public static class VampireCreateResolver
         if (trimmed.Length == 0) return trimmed;
         return char.ToUpperInvariant(trimmed[0]) + trimmed.Substring(1).ToLowerInvariant();
     }
+
+    /// <summary>
+    /// Заглавная только в первом слове имени, остальное — как ввёл пользователь.
+    /// </summary>
+    /// <remarks>
+    /// <para>Используется для финального имени персонажа (Шаг 5). Раньше
+    /// применялся <see cref="NormalizeTitleCase"/>, который превращал
+    /// «Имя Фамилия V» в «Имя фамилия v» (всё, кроме первого символа,
+    /// в нижний регистр). Это раздражало: пользователь специально ставил
+    /// заглавные в фамилии или клановой букве, а бот их съедал.</para>
+    /// <para>Решение: оставляем всё в покое, кроме самой первой буквы —
+    /// её делаем заглавной. Так «имя фамилия» превратится в «Имя фамилия»,
+    /// а «Имя Фамилия» останется неизменным.</para>
+    /// </remarks>
+    internal static string NormalizeNameTitleCase(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0) return trimmed;
+        return char.ToUpperInvariant(trimmed[0]) + trimmed.Substring(1);
+    }
 }

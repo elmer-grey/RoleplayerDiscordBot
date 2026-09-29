@@ -8039,7 +8039,11 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
 
                     lock (session.Gate)
                     {
-                        session.Draft.CharacterName = name;
+                        // Заглавная только в первом слове — например,
+                        // «Имя Фамилия V» останется как есть, а «имя фамилия»
+                        // превратится в «Имя фамилия». Если оставлять as-is,
+                        // пользователь увидит «имя фамилия v» в листе (баг 3).
+                        session.Draft.CharacterName = VampireCreateResolver.NormalizeNameTitleCase(name);
                     }
                     await TryDeleteAskMessageAsync(message.Channel, session);
 
