@@ -8410,6 +8410,18 @@ private async Task<bool> TryHandleWizardAvatarDirectMessageAsync(SocketUserMessa
     var storage2 = await VampireStorageCache.GetAsync(state.GuildId);
     await storage2.UpsertDraftAsync(draft);
 
+    // Удаляем подсказку «📷 Пришлите изображение…» — она больше не нужна.
+    if (sessionForDraft.PendingAskMessageId is ulong askId)
+    {
+        sessionForDraft.PendingAskMessageId = null;
+        try
+        {
+            var askMsg = await dmChannel.GetMessageAsync(askId);
+            if (askMsg is IUserMessage um) await um.DeleteAsync();
+        }
+        catch { /* уже удалено / нет прав — не критично */ }
+    }
+
     var ok = await dmChannel.SendMessageAsync("✅ Аватарка сохранена. Публикую лист.");
     WizardMessageCleaner.ScheduleAsync(ok, 10);
 

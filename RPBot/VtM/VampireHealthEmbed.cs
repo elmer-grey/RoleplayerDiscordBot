@@ -44,14 +44,14 @@ namespace RPBot.VtM
                 IsInline = false,
             });
 
-            // Доп. блоки: Изъян (он же слабость) + Опыт — по требованию
-            // макета «как на реальном листе».
+            // Доп. блок: Изъян (он же слабость). Опыт сюда НЕ выводим —
+            // он живёт в отдельном блоке «Опыт» под листом персонажа.
             var extra = BuildExtrasBlock(c);
             if (extra != null)
             {
                 eb.AddField(new EmbedFieldBuilder
                 {
-                    Name = "**Изъян и опыт**",
+                    Name = "**Изъян**",
                     Value = extra,
                     IsInline = false,
                 });
@@ -98,14 +98,8 @@ namespace RPBot.VtM
 
         private static string? BuildExtrasBlock(VampireCharacter c)
         {
-            var sb = new StringBuilder();
-            if (!string.IsNullOrWhiteSpace(c.Weakness))
-                sb.Append("**Изъян:** ").AppendLine(c.Weakness);
-            sb.Append("**Опыт:** ")
-              .Append(c.ExperienceCurrent)
-              .Append(" / ")
-              .Append(c.ExperienceTotal);
-            return sb.ToString();
+            if (string.IsNullOrWhiteSpace(c.Weakness)) return null;
+            return "**Изъян:** " + c.Weakness;
         }
 
         /// <summary>

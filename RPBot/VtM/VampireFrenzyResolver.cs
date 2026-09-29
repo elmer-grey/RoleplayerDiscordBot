@@ -68,7 +68,7 @@ public static class VampireFrenzyResolver
         /// <summary>Частичное сдерживание: бросок успешный, но общая сумма успехов &lt; 5.
         /// Приступ откладывается на количество успехов ходов.</summary>
         PartiallyContained,
-        /// <summary>Неудача — Зверь вырвался на свободу.</summary>
+        /// <summary>Неудача — Зверь вырвался из-под контроля.</summary>
         Unleashed,
     }
 
@@ -102,7 +102,7 @@ public static class VampireFrenzyResolver
             FrenzyRollOutcome.PartiallyContained =>
                 $"🟡 Зверь сдерживается {RoundsContained} ход(а) (+{Successes} усп., всего {AccumulatedSuccesses}/{FullSuppressThreshold}).",
             FrenzyRollOutcome.Unleashed =>
-                $"🔴 Зверь вырвался на своботу — {Successes} успехов против сложности {Difficulty}.",
+                $"🔴 Зверь вырвался из-под контроля — {Successes} успехов против сложности {Difficulty}.",
             _ => "",
         };
     }

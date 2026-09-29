@@ -37,7 +37,7 @@ public static class VampireClanEmbed
         if (disciplines.Count > 0)
         {
             var discs = string.Join(", ", disciplines);
-            eb.AddField("Клановые дисциплины: " + discs, "▫️ На шаге 4 «Преимущества» можно вкладывать пункты только в них (3 пункта на распределение).", inline: false);
+            eb.AddField("Клановые дисциплины: " + discs, "Шаг 4.1: 3 пункта только в клановые дисциплины.", inline: false);
         }
         else
         {
