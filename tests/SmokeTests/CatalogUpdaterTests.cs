@@ -219,4 +219,69 @@ public class CatalogUpdaterTests : IsolatedDataTestBase
         var second = VampireWeaponsCatalog.UpgradeIfStale();
         Assert.Equal(CatalogUpdater.UpgradeResult.UpToDate, second);
     }
+
+    // ─── UnescapeHelpText: лечим \\n / \\t / \\r / \\" из пользовательских JSON ─
+
+    [Fact]
+    public void UnescapeHelpText_EmptyOrNull_ReturnsEmpty()
+    {
+        // Helper нормализует null → "", чтобы потребителям не падать
+        // на NullReferenceException при десериализации. Это контракт
+        // для всех шести help-каталогов.
+        Assert.Equal("", CatalogUpdater.UnescapeHelpText(""));
+        Assert.Equal("", CatalogUpdater.UnescapeHelpText(null));
+    }
+
+    [Fact]
+    public void UnescapeHelpText_DoubleBackslashN_BecomesNewline()
+    {
+        // В файле на диске лежит буквально \n (4 символа: \, n — после
+        // неудачной escape-обработки). Должно стать одним символом \n (0x0A).
+        var input = "alpha\\n\\nbeta";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("alpha\n\nbeta", result);
+    }
+
+    [Fact]
+    public void UnescapeHelpText_DoubleBackslashT_R_BecomeTabCarriage()
+    {
+        var input = "a\\tb\\rc";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("a\tb\rc", result);
+    }
+
+    [Fact]
+    public void UnescapeHelpText_DoubleBackslashQuote_BecomesQuote()
+    {
+        var input = "сказал \\\"привет\\\"";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("сказал \"привет\"", result);
+    }
+
+    [Fact]
+    public void UnescapeHelpText_DoubleBackslashBackslash_BecomesSingleBackslash()
+    {
+        var input = "path\\\\file";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("path\\file", result);
+    }
+
+    [Fact]
+    public void UnescapeHelpText_AlreadyCorrect_IsUntouched()
+    {
+        // Реальный \n в строке (после правильного JSON-парсинга)
+        // не должен быть тронут, иначе мы бы задвоили переводы.
+        var input = "alpha\n\nbeta";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("alpha\n\nbeta", result);
+        Assert.Equal(input, result);
+    }
+
+    [Fact]
+    public void UnescapeHelpText_LoneBackslash_AtEnd_IsLeftAsIs()
+    {
+        var input = "trailing\\";
+        var result = CatalogUpdater.UnescapeHelpText(input);
+        Assert.Equal("trailing\\", result);
+    }
 }

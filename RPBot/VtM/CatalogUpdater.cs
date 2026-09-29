@@ -181,4 +181,48 @@ public static class CatalogUpdater
 
         return null;
     }
+
+    /// <summary>
+    /// Деэкранировать «потерянные» escape-последовательности в строках,
+    /// которые приходят из пользовательских JSON-файлов справки VtM.
+    /// </summary>
+    /// <remarks>
+    /// <para>Баг: на диске часть файлов (после ручных правок пользователем)
+    /// хранит <c>\\n</c> вместо правильного <c>\n</c>. JSON-парсер C#
+    /// корректно превращает <c>\n</c> в перевод строки, но
+    /// <c>\\n</c> оставляет как два ASCII-символа <c>\</c>+<c>n</c>,
+    /// которые Discord отображает буквально. Аналогично для
+    /// <c>\\t</c>, <c>\\r</c>, <c>\\"</c>.</para>
+    ///
+    /// <para>Этот метод идёт по строке и заменяет пары
+    /// <c>\\</c>+<c>{n,t,r,"}</c> на одиночный escape-символ. Делаем это
+    /// только для справки (read-only), чтобы случайно не сломать
+    /// существующие правильно отформатированные файлы — поэтому
+    /// обрабатываем только те пары, что в JSON были записаны как
+    /// <c>\\n</c>, <c>\\t</c>, <c>\\r</c>, <c>\\"</c>.</para>
+    /// </remarks>
+    public static string UnescapeHelpText(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return raw ?? "";
+        // Защищаемся от уже-правильного \\n в файле, который парсер сам
+        // превратил в \n (newline). Тогда в строке лежит реальный символ
+        // 0x0A, и его трогать не надо. А вот два символа \\ + n (0x5C 0x6E)
+        // нужно превратить в один 0x0A.
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c == '\\' && i + 1 < raw.Length)
+            {
+                char next = raw[i + 1];
+                if (next == 'n') { sb.Append('\n'); i++; continue; }
+                if (next == 't') { sb.Append('\t'); i++; continue; }
+                if (next == 'r') { sb.Append('\r'); i++; continue; }
+                if (next == '"') { sb.Append('"');  i++; continue; }
+                if (next == '\\'){ sb.Append('\\'); i++; continue; }
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
 }

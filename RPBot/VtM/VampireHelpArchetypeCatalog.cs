@@ -173,6 +173,7 @@ public static class VampireHelpArchetypeCatalog
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 _loadedFrom = FilePath;
                 _cache = doc ?? new Document();
+                if (_cache.Lead != null) _cache.Lead = CatalogUpdater.UnescapeHelpText(_cache.Lead);
                 return _cache;
             }
             catch (Exception ex)
