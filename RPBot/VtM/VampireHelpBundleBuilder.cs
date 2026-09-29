@@ -113,110 +113,142 @@ public static class VampireHelpBundleBuilder
     private static List<string> BuildAttributeLines(VampireCharacter c)
     {
         var lines = new List<string>();
-        if (c.AttributesStruct != null)
-        {
-                foreach (var (key, ru, get) in _attributeSpec)
-            {
-                    var v = get(c.AttributesStruct);
-                    if (v > 0)
-                    {
-                        lines.Add($"• **{ru}** — {v}");
-                        // Показываем блок только высшего заполненного уровня.
-                        var entry = VampireHelpAttributesCatalog.BuildSection().Items
-                            .FirstOrDefault(i => string.Equals(i.Key, key, System.StringComparison.OrdinalIgnoreCase));
-                        if (entry?.Levels != null
-                            && entry.Levels.TryGetValue(v, out var desc)
-                            && !string.IsNullOrEmpty(desc))
-                        {
-                            lines.Add($"    └ {desc}");
-                        }
-                    }
-            }
-        }
-        return lines
-            .Distinct(System.StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(s => ExtractInt(s))
-            .ThenBy(s => s)
-            .ToList();
-    }
+        if (c.AttributesStruct == null) return lines;
 
-        private static readonly (string Key, string Ru, Func<VampireAttributes, int> Get)[] _attributeSpec =
-    {
-            ("strength",     "Сила",         a => a.Strength),
-            ("dexterity",    "Ловкость",     a => a.Dexterity),
-            ("stamina",      "Выносливость", a => a.Stamina),
-            ("charisma",     "Обаяние",      a => a.Charisma),
-            ("manipulation", "Манипулирование", a => a.Manipulation),
-            ("appearance",   "Внешность",    a => a.Appearance),
-            ("perception",   "Восприятие",   a => a.Perception),
-            ("intelligence", "Интеллект",    a => a.Intelligence),
-            ("wits",         "Хитрость",     a => a.Wits),
+        // Группируем по категориям (Физические, Социальные, Ментальные),
+        // чтобы подсказки шли под своим параметром, а не сортировались
+        // вперемешку (баг 38 — рандомный порядок после рендера).
+        var sections = new (string Header, (string Key, string Ru, Func<VampireAttributes, int> Get)[] Specs)[]
+        {
+            ("**Физические:**",      new (string, string, Func<VampireAttributes, int>)[]
+            {
+                ("strength",     "Сила",         a => a.Strength),
+                ("dexterity",    "Ловкость",     a => a.Dexterity),
+                ("stamina",      "Выносливость", a => a.Stamina),
+            }),
+            ("**Социальные:**",      new (string, string, Func<VampireAttributes, int>)[]
+            {
+                ("charisma",     "Обаяние",          a => a.Charisma),
+                ("manipulation", "Манипулирование",  a => a.Manipulation),
+                ("appearance",   "Внешность",        a => a.Appearance),
+            }),
+            ("**Ментальные:**",      new (string, string, Func<VampireAttributes, int>)[]
+            {
+                ("perception",   "Восприятие",   a => a.Perception),
+                ("intelligence", "Интеллект",    a => a.Intelligence),
+                ("wits",         "Хитрость",     a => a.Wits),
+            }),
         };
 
-        private static readonly (string Key, string Ru, Func<VampireAbilities, int> Get)[] _abilitySpec =
+        foreach (var (header, specs) in sections)
         {
-            ("alertness",         "Бдительность",          a => a.Бдительность),
-            ("athletics",         "Атлетика",              a => a.Атлетика),
-            ("brawl",             "Драка",                 a => a.Драка),
-            ("empathy",           "Эмпатия",               a => a.Эмпатия),
-            ("expression",        "Красноречие",           a => a.Красноречие),
-            ("intimidation",      "Запугивание",           a => a.Запугивание),
-            ("leadership",        "Лидерство",             a => a.Лидерство),
-            ("streetwise",        "УличноеЧутьё",          a => a.УличноеЧутьё),
-            ("subterfuge",        "ШестоеЧувство",         a => a.ШестоеЧувство),
-            ("animalken",         "ОбращениеСЖивотными",   a => a.ОбращениеСЖивотными),
-            ("crafts",            "Ремесло",               a => a.Ремесло),
-            ("drive",             "Вождение",              a => a.Вождение),
-            ("etiquette",         "Этикет",                a => a.Этикет),
-            ("firearms",          "Стрельба",              a => a.Стрельба),
-            ("larceny",           "Воровство",             a => a.Воровство),
-            ("martial_arts",      "Хитрость",              a => a.Хитрость),
-            ("meditation",        "Исполнение",            a => a.Исполнение),
-            ("melee",             "Фехтование",            a => a.Фехтование),
-            ("performance",       "Бдительность2?",        a => 0), // performance не заведен
-            ("stealth",           "Скрытность",            a => a.Скрытность),
-            ("survival",          "Выживание",             a => a.Выживание),
-            ("academics",         "ГуманитарныеНауки",     a => a.ГуманитарныеНауки),
-            ("computer",          "Информатика",           a => a.Информатика),
-            ("finance",           "Финансы",               a => a.Финансы),
-            ("investigation",     "Расследование",         a => a.Расследование),
-            ("law",               "Юриспруденция",         a => a.Юриспруденция),
-            ("medicine",          "Медицина",              a => a.Медицина),
-            ("occult",            "Оккультизм",            a => a.Оккультизм),
-            ("politics",          "Политика",              a => a.Политика),
-            ("science",           "ЕстественныеНауки",     a => a.ЕстественныеНауки),
-            ("technology",        "Электроника",           a => a.Электроника),
-        };
-
-        private static List<string> BuildAbilityLines(VampireCharacter c)
-        {
-            var lines = new List<string>();
-            if (c.AbilitiesStruct != null)
+            bool headerAdded = false;
+            // Внутри категории сортируем по убыванию значения, чтобы самый
+            // прокачанный параметр шёл первым.
+            var ordered = specs
+                .Select(s => (s, Value: s.Get(c.AttributesStruct)))
+                .Where(t => t.Value > 0)
+                .OrderByDescending(t => t.Value)
+                .ThenBy(t => t.s.Ru);
+            foreach (var (spec, value) in ordered)
             {
-                foreach (var (key, ru, get) in _abilitySpec)
+                if (!headerAdded)
                 {
-                    var v = get(c.AbilitiesStruct);
-                    if (v <= 0) continue;
-                    lines.Add($"• **{ru}** — {v}");
-                    // Универсальная шкала (одна и та же для всех 30 способностей):
-                    // Новичок / Любитель / Умелец / Эксперт / Мастер.
-                    var tier = v switch
-                    {
-                        5 => "Мастер: редкий профессионал.",
-                        4 => "Эксперт: признанный специалист.",
-                        3 => "Умелец: опытный практик.",
-                        2 => "Любитель: базовые навыки.",
-                        _ => "Новичок: минимальные навыки.",
-                    };
-                    lines.Add($"    └ {tier}");
+                    lines.Add(header);
+                    headerAdded = true;
+                }
+                lines.Add($"• **{spec.Ru}** — {value}");
+                var entry = VampireHelpAttributesCatalog.BuildSection().Items
+                    .FirstOrDefault(i => string.Equals(i.Key, spec.Key, System.StringComparison.OrdinalIgnoreCase));
+                if (entry?.Levels != null
+                    && entry.Levels.TryGetValue(value, out var desc)
+                    && !string.IsNullOrEmpty(desc))
+                {
+                    lines.Add($"    └ {desc}");
                 }
             }
-            return lines
-                .Distinct(System.StringComparer.OrdinalIgnoreCase)
-                .OrderByDescending(s => ExtractInt(s))
-                .ThenBy(s => s)
-                .ToList();
+            if (headerAdded) lines.Add("");
         }
+
+        return lines;
+    }
+
+            private static readonly (string Key, string Ru, Func<VampireAbilities, int> Get, string Category)[] _abilitySpec =
+        {
+                ("alertness",         "Бдительность",          a => a.Бдительность,           "Таланты"),
+                ("athletics",         "Атлетика",              a => a.Атлетика,               "Таланты"),
+                ("brawl",             "Драка",                 a => a.Драка,                  "Таланты"),
+                ("empathy",           "Эмпатия",               a => a.Эмпатия,                "Таланты"),
+                ("expression",        "Красноречие",           a => a.Красноречие,            "Таланты"),
+                ("intimidation",      "Запугивание",           a => a.Запугивание,            "Таланты"),
+                ("leadership",        "Лидерство",             a => a.Лидерство,              "Таланты"),
+                ("streetwise",        "УличноеЧутьё",          a => a.УличноеЧутьё,           "Таланты"),
+                ("subterfuge",        "ШестоеЧувство",         a => a.ШестоеЧувство,          "Таланты"),
+
+                ("animalken",         "ОбращениеСЖивотными",   a => a.ОбращениеСЖивотными,    "Навыки"),
+                ("crafts",            "Ремесло",               a => a.Ремесло,                "Навыки"),
+                ("drive",             "Вождение",              a => a.Вождение,               "Навыки"),
+                ("etiquette",         "Этикет",                a => a.Этикет,                 "Навыки"),
+                ("firearms",          "Стрельба",              a => a.Стрельба,               "Навыки"),
+                ("larceny",           "Воровство",             a => a.Воровство,              "Навыки"),
+                ("martial_arts",      "РукопашныйБой",         a => a.Хитрость,               "Навыки"),
+                ("meditation",        "Исполнение",            a => a.Исполнение,             "Навыки"),
+                ("melee",             "Фехтование",            a => a.Фехтование,             "Навыки"),
+                ("performance",       "Выступление",           _ => 0,                        "Навыки"),
+                ("stealth",           "Скрытность",            a => a.Скрытность,             "Навыки"),
+                ("survival",          "Выживание",             a => a.Выживание,              "Навыки"),
+
+                ("academics",         "ГуманитарныеНауки",     a => a.ГуманитарныеНауки,      "Знания"),
+                ("computer",          "Информатика",           a => a.Информатика,            "Знания"),
+                ("finance",           "Финансы",               a => a.Финансы,                "Знания"),
+                ("investigation",     "Расследование",         a => a.Расследование,          "Знания"),
+                ("law",               "Юриспруденция",         a => a.Юриспруденция,          "Знания"),
+                ("medicine",          "Медицина",              a => a.Медицина,               "Знания"),
+                ("occult",            "Оккультизм",            a => a.Оккультизм,             "Знания"),
+                ("politics",          "Политика",              a => a.Политика,               "Знания"),
+                ("science",           "ЕстественныеНауки",     a => a.ЕстественныеНауки,      "Знания"),
+                ("technology",        "Электроника",           a => a.Электроника,            "Знания"),
+            };
+
+            private static List<string> BuildAbilityLines(VampireCharacter c)
+            {
+                var lines = new List<string>();
+                if (c.AbilitiesStruct == null) return lines;
+
+                // Группируем по категориям (Таланты, Навыки, Знания) — подсказки
+                // идут под своим параметром, а не сортируются вперемешку (баг 38).
+                string[] categories = { "Таланты", "Навыки", "Знания" };
+                foreach (var cat in categories)
+                {
+                    bool headerAdded = false;
+                    var ordered = _abilitySpec
+                        .Where(s => s.Category == cat)
+                        .Select(s => (s, Value: s.Get(c.AbilitiesStruct)))
+                        .Where(t => t.Value > 0)
+                        .OrderByDescending(t => t.Value)
+                        .ThenBy(t => t.s.Ru);
+                    foreach (var (spec, value) in ordered)
+                    {
+                        if (!headerAdded)
+                        {
+                            lines.Add($"**{cat}:**");
+                            headerAdded = true;
+                        }
+                        lines.Add($"• **{spec.Ru}** — {value}");
+                        var tier = value switch
+                        {
+                            5 => "Мастер: редкий профессионал.",
+                            4 => "Эксперт: признанный специалист.",
+                            3 => "Умелец: опытный практик.",
+                            2 => "Любитель: базовые навыки.",
+                            _ => "Новичок: минимальные навыки.",
+                        };
+                        lines.Add($"    └ {tier}");
+                    }
+                    if (headerAdded) lines.Add("");
+                }
+                return lines;
+            }
 
     private static List<string> BuildDisciplineLines(VampireCharacter c)
     {
@@ -263,7 +295,7 @@ public static class VampireHelpBundleBuilder
         foreach (var clanDisc in clanDisciplines)
         {
             if (sources.TryGetValue(clanDisc, out var v) && v > 0) continue;
-            lines.Add($"• {clanDisc} — клановое, не взято");
+            lines.Add($"• **{clanDisc}** — клановое, не взято");
         }
         return lines;
     }
