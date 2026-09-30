@@ -90,7 +90,15 @@ public static partial class VampireFinishingResolver
             return ClampHumanityUpper(con + scl + draft.HumanityBonus);
         }
 
-    /// <summary>Воля = Смелость + бонус freebie, кэп 1..10.</summary>
+    /// <summary>
+    /// Воля = Смелость + бонус freebie, кэп 1..10.
+    /// </summary>
+    /// <remarks>
+    /// Это единый источник истины для потолка воли: используется и в
+    /// <see cref="VampireSheetEmbed"/> (лист персонажа), и в
+    /// <see cref="VampireWillpowerEmbed"/> (отдельная карточка «Воля»),
+    /// чтобы оба показывали одно и то же число.
+    /// </remarks>
     public static int ComputeWillpower(VampireCharacter draft)
     {
         if (draft == null) return 0;

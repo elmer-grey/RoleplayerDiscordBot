@@ -200,11 +200,19 @@ namespace RPBot.VtM
         public VampireCharacter? GetByPlayerId(ulong playerId)
         {
             if (playerId == 0) return null;
-            if (_byPlayerId.TryGetValue(playerId, out var id))
+            _gate.Wait();
+            try
             {
-                return _characters.TryGetValue(id, out var c) ? c : null;
+                if (_byPlayerId.TryGetValue(playerId, out var id))
+                {
+                    return _characters.TryGetValue(id, out var c) ? c : null;
+                }
+                return null;
             }
-            return null;
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>
@@ -214,8 +222,16 @@ namespace RPBot.VtM
         public VampireCharacter? GetByCharacterId(Guid characterId)
         {
             if (characterId == Guid.Empty) return null;
-            _characters.TryGetValue(characterId, out var c);
-            return c;
+            _gate.Wait();
+            try
+            {
+                _characters.TryGetValue(characterId, out var c);
+                return c;
+            }
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>
@@ -226,13 +242,21 @@ namespace RPBot.VtM
         internal VampireCharacter? FindByPlayerName(string playerName)
         {
             if (string.IsNullOrEmpty(playerName)) return null;
-            foreach (var c in _characters.Values)
+            _gate.Wait();
+            try
             {
-                if (c == null) continue;
-                if (string.Equals(c.PlayerName, playerName, StringComparison.Ordinal))
-                    return c;
+                foreach (var c in _characters.Values)
+                {
+                    if (c == null) continue;
+                    if (string.Equals(c.PlayerName, playerName, StringComparison.Ordinal))
+                        return c;
+                }
+                return null;
             }
-            return null;
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>
@@ -397,33 +421,49 @@ namespace RPBot.VtM
         public VampireCharacter? FindByCharacterName(string characterName)
         {
             if (string.IsNullOrWhiteSpace(characterName)) return null;
-            int matches = 0;
-            VampireCharacter? found = null;
-            foreach (var c in _characters.Values)
+            _gate.Wait();
+            try
             {
-                if (string.Equals(c.CharacterName, characterName, StringComparison.OrdinalIgnoreCase))
+                int matches = 0;
+                VampireCharacter? found = null;
+                foreach (var c in _characters.Values)
                 {
-                    matches++;
-                    found = c;
+                    if (string.Equals(c.CharacterName, characterName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches++;
+                        found = c;
+                    }
                 }
+                if (matches > 1)
+                    throw new InvalidOperationException(
+                        $"Несколько персонажей с именем '{characterName}' ({matches} шт.)");
+                return found;
             }
-            if (matches > 1)
-                throw new InvalidOperationException(
-                    $"Несколько персонажей с именем '{characterName}' ({matches} шт.)");
-            return found;
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>Все персонажи с указанным CharacterName (для диагностики коллизий имён).</summary>
         public IReadOnlyList<VampireCharacter> FindAllByCharacterName(string characterName)
         {
             if (string.IsNullOrWhiteSpace(characterName)) return Array.Empty<VampireCharacter>();
-            var list = new List<VampireCharacter>();
-            foreach (var c in _characters.Values)
+            _gate.Wait();
+            try
             {
-                if (string.Equals(c.CharacterName, characterName, StringComparison.OrdinalIgnoreCase))
-                    list.Add(c);
+                var list = new List<VampireCharacter>();
+                foreach (var c in _characters.Values)
+                {
+                    if (string.Equals(c.CharacterName, characterName, StringComparison.OrdinalIgnoreCase))
+                        list.Add(c);
+                }
+                return list;
             }
-            return list;
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>
@@ -446,40 +486,48 @@ namespace RPBot.VtM
             if (string.IsNullOrWhiteSpace(characterName)) return null;
             var needle = characterName.Trim();
 
-            var exact = new List<VampireCharacter>();
-            foreach (var c in _characters.Values)
+            _gate.Wait();
+            try
             {
-                if (string.Equals(c.CharacterName, needle, StringComparison.OrdinalIgnoreCase))
-                    exact.Add(c);
-            }
-            if (exact.Count == 1) return exact[0];
-            if (exact.Count > 1)
-                throw new InvalidOperationException(BuildAmbiguousMessage(needle, exact));
-
-            var partials = new List<VampireCharacter>();
-            foreach (var c in _characters.Values)
-            {
-                if (c.CharacterName != null
-                    && c.CharacterName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                var exact = new List<VampireCharacter>();
+                foreach (var c in _characters.Values)
                 {
-                    partials.Add(c);
+                    if (string.Equals(c.CharacterName, needle, StringComparison.OrdinalIgnoreCase))
+                        exact.Add(c);
                 }
+                if (exact.Count == 1) return exact[0];
+                if (exact.Count > 1)
+                    throw new InvalidOperationException(BuildAmbiguousMessage(needle, exact));
+
+                var partials = new List<VampireCharacter>();
+                foreach (var c in _characters.Values)
+                {
+                    if (c.CharacterName != null
+                        && c.CharacterName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                    {
+                        partials.Add(c);
+                    }
+                }
+                if (partials.Count == 0) return null;
+                if (partials.Count == 1) return partials[0];
+                partials.Sort((a, b) =>
+                {
+                    var aStart = a.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                    var bStart = b.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                    if (aStart != bStart) return aStart - bStart;
+                    return string.Compare(a.CharacterName, b.CharacterName, StringComparison.OrdinalIgnoreCase);
+                });
+                if (partials[0].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
+                    && !partials[1].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
+                {
+                    return partials[0];
+                }
+                throw new InvalidOperationException(BuildAmbiguousMessage(needle, partials));
             }
-            if (partials.Count == 0) return null;
-            if (partials.Count == 1) return partials[0];
-            partials.Sort((a, b) =>
+            finally
             {
-                var aStart = a.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-                var bStart = b.CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-                if (aStart != bStart) return aStart - bStart;
-                return string.Compare(a.CharacterName, b.CharacterName, StringComparison.OrdinalIgnoreCase);
-            });
-            if (partials[0].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
-                && !partials[1].CharacterName!.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
-            {
-                return partials[0];
+                _gate.Release();
             }
-            throw new InvalidOperationException(BuildAmbiguousMessage(needle, partials));
         }
 
         private static string BuildAmbiguousMessage(string needle, IReadOnlyList<VampireCharacter> candidates)
@@ -646,7 +694,15 @@ namespace RPBot.VtM
         /// <summary>Все персонажи гильдии (для /vampire_list).</summary>
         public IReadOnlyList<VampireCharacter> ListAll()
         {
-            return new List<VampireCharacter>(_characters.Values);
+            _gate.Wait();
+            try
+            {
+                return new List<VampireCharacter>(_characters.Values);
+            }
+            finally
+            {
+                _gate.Release();
+            }
         }
 
         /// <summary>

@@ -141,7 +141,7 @@ internal sealed class VampireSheetButtonHandler
                 // иначе публикуем.
                 if (character.PlayerId != component.User.Id)
                 {
-                    await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    await SafeFollowupAsync(component, deferred, "⛔ Это не твой персонаж.");
                     return;
                 }
 

@@ -53,7 +53,8 @@ namespace RPBot.VtM
             string? specialization,
             int poolSize,
             int difficulty,
-            int? bonusDie = null)
+            int? bonusDie = null,
+            bool isMessy = false)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
             if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
@@ -71,7 +72,8 @@ namespace RPBot.VtM
                 specialization,
                 poolSize,
                 difficulty,
-                DateTime.UtcNow);
+                DateTime.UtcNow,
+                isMessy);
         }
 
         /// <summary>
@@ -96,7 +98,10 @@ namespace RPBot.VtM
                 raw.Specialization,
                 raw.PoolSize,
                 raw.Difficulty,
-                raw.RecordedAt);
+                raw.RecordedAt)
+            {
+                IsMessy = raw.IsMessy,
+            };
             return true;
         }
 
@@ -124,9 +129,11 @@ namespace RPBot.VtM
             public int PoolSize { get; }
             public int Difficulty { get; }
             public DateTime RecordedAt { get; }
+            public bool IsMessy { get; }
 
             public Entry(ulong messageId, int[] regularDice, int[] hungerDice,
-                int? bonusDie, string? specialization, int poolSize, int difficulty, DateTime recordedAt)
+                int? bonusDie, string? specialization, int poolSize, int difficulty,
+                DateTime recordedAt, bool isMessy)
             {
                 MessageId = messageId;
                 RegularDice = regularDice;
@@ -136,6 +143,7 @@ namespace RPBot.VtM
                 PoolSize = poolSize;
                 Difficulty = difficulty;
                 RecordedAt = recordedAt;
+                IsMessy = isMessy;
             }
         }
     }
@@ -164,5 +172,12 @@ namespace RPBot.VtM
 
         /// <summary>Сколько голодных кубиков (не перебрасываются за волю).</summary>
         public int HungerCount => HungerDice?.Length ?? 0;
+
+        /// <summary>
+        /// Кровавый ли исходный бросок (🩸 Messy Triumph / Messy Failure)?
+        /// Если <c>true</c>, переброс за волю и повторная попытка запрещены —
+        /// кровавый исход фиксируется сразу и не пересматривается.
+        /// </summary>
+        public bool IsMessy { get; init; }
     }
 }

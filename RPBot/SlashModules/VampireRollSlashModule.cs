@@ -301,9 +301,15 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             bonusDie: result.BonusDie);
 
         var eb = BuildRollEmbed(result, build, label, hybrid, strip);
+        // При кровавом исходе (🩸 Messy Triumph / Messy Failure) переброс за
+        // волю и повторная попытка запрещены (по согласованию с пользователем
+        // 2026-09-30): кровавый исход фиксируется сразу и не пересматривается.
+        // Кнопки отключаем уже в UI, чтобы исключить race / любопытство.
         var components = VampireRollComponents.BuildRollButtons(
             command.User.Id, build.Specialization,
-            regularCount: result.RegularDice?.Length ?? 0);
+            regularCount: result.RegularDice?.Length ?? 0,
+            disableReroll: hybrid.IsMessy,
+            disableRepeat: hybrid.IsMessy);
         var images = new List<FileAttachment>();
         if (strip is FileAttachment s) images.Add(s);
 
@@ -340,7 +346,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             specialization: build.Specialization,
             poolSize: build.PoolSize,
             difficulty: build.Difficulty,
-            bonusDie: result.BonusDie);
+            bonusDie: result.BonusDie,
+            isMessy: hybrid.IsMessy);
 
         // Через 60 секунд убираем кнопки переброса — снимок броска остаётся
         // в реестре, и пользователь сможет открыть picker ещё раз, но UI

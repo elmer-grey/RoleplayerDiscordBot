@@ -44,17 +44,20 @@ public static class VampireRepeatReroll
         int[] NewRegularDice,
         int[] NewHungerDice)
     {
-        /// <summary>Сколько успехов в повторном броске (regular 6-10 + hunger 6-9, без двойки за крит).</summary>
-        public int Successes => VampireDicePool.CountSuccessesHybrid(
+        /// <summary>
+        /// Гибридный результат повторного броска (V20+V5 v2): итог, label,
+        /// breakdown regular/hunger. Согласовано с основным /vampire_roll.
+        /// </summary>
+        public HybridRollResult Hybrid => VampireDicePool.EvaluateHybrid(
             NewRegularDice ?? Array.Empty<int>(),
             NewHungerDice ?? Array.Empty<int>(),
             null);
 
-        /// <summary>Является ли бросок ботчем (0 успехов + хотя бы одна 1).</summary>
-        public bool IsBotch =>
-            Successes == 0
-            && ((NewRegularDice?.Any(d => d == 1) ?? false)
-                || (NewHungerDice?.Any(d => d == 1) ?? false));
+        /// <summary>Сколько успехов в повторном броске (для обратной совместимости).</summary>
+        public int Successes => Hybrid.Total;
+
+        /// <summary>Является ли бросок ботчем (для обратной совместимости).</summary>
+        public bool IsBotch => Hybrid.Outcome == HybridOutcome.Botch;
     }
 
     /// <summary>

@@ -20,6 +20,11 @@ public class VampireWillpowerEmbedTests
             Willpower = willpower,
             WillpowerPoints = points,
             WillpowerSpentThisTurn = spent,
+            // Контракт источника истины для потолка воли — Смелость +
+            // WillpowerBonus (см. ComputeWillpower). Выставляем Courage,
+            // чтобы не зависеть от [Obsolete]-поля Willpower, которое
+            // сохранено только для обратной совместимости с диском.
+            Virtues = { ["Смелость"] = willpower },
         };
 
     private static string AllText(Embed embed) =>

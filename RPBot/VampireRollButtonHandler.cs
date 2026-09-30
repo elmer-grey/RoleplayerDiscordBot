@@ -234,6 +234,19 @@ public sealed class VampireRollButtonHandler
                 ephemeral: true);
             return true;
         }
+        if (snapshot.IsMessy)
+        {
+            // Кровавый исход (🩸 Messy Triumph / Messy Failure) фиксируется
+            // сразу — перебрасывать за волю нельзя (по согласованию с пользователем).
+            // Снапшот остаётся, чтобы кнопка «Повторить» тоже была заблокирована
+            // ниже.
+            BotLogger.Info(LogCategory.VtM,
+                $"[WillpowerReroll] Отказ: бросок кровавый, переброс запрещён. user={originalUserId}.");
+            await component.FollowupAsync(
+                "🩸 Кровавый исход — переброс за волю невозможен.",
+                ephemeral: true);
+            return true;
+        }
 
         BotLogger.Info(LogCategory.VtM,
             $"[WillpowerReroll] Снапшот валиден: regularCount={snapshot.RegularCount} " +
@@ -300,7 +313,7 @@ public sealed class VampireRollButtonHandler
         var newRegular = WillpowerReroll.RerollDice(snapshot.RegularDice, actualCount, rng);
 
         // Пересчитаем успехи ДО переброса — для лога и сравнения «до/после».
-        int successesBefore = VampireDicePool.CountSuccessesHybrid(
+        var hybridBefore = VampireDicePool.EvaluateHybrid(
             snapshot.RegularDice ?? Array.Empty<int>(),
             snapshot.HungerDice ?? Array.Empty<int>(),
             snapshot.Specialization);
@@ -320,19 +333,20 @@ public sealed class VampireRollButtonHandler
         // Удаляем запись (1 переброс = одно списание).
         registry.Forget(originalUserId);
 
-        // V20+V5: пересчёт через CountSuccessesHybrid (regular новый, hunger прежний).
-        int newSuccesses = VampireDicePool.CountSuccessesHybrid(
+        // V20+V5: пересчёт через EvaluateHybrid (regular новый, hunger прежний).
+        var hybridAfter = VampireDicePool.EvaluateHybrid(
             newRegular, snapshot.HungerDice, snapshot.Specialization);
         var labelSuffix = actualCount < requestedCount
             ? $"(запрошено {requestedCount}, доступно {snapshot.RegularCount})"
             : "";
         var embed = BuildRerollEmbed(newRegular, snapshot.HungerDice, snapshot.Specialization,
-            actualCount, newSuccesses, active.Character.WillpowerPoints, labelSuffix);
+            actualCount, hybridAfter, active.Character.WillpowerPoints, labelSuffix);
 
         BotLogger.Info(LogCategory.VtM,
             $"[WillpowerReroll] Переброс выполнен: user={originalUserId} " +
             $"requested={requestedCount} actual={actualCount} " +
-            $"successesBefore={successesBefore} successesAfter={newSuccesses} " +
+            $"beforeTotal={hybridBefore.Total} afterTotal={hybridAfter.Total} " +
+            $"beforeOutcome={hybridBefore.Outcome} afterOutcome={hybridAfter.Outcome} " +
             $"wpBefore={wpBefore} wpAfter={active.Character.WillpowerPoints}.");
 
         // Снимаем picker, рисуем кнопки «🔁 Повторить + Готово»:
@@ -362,7 +376,7 @@ public sealed class VampireRollButtonHandler
         int[] hungerDice,
         string? specialization,
         int rerolledCount,
-        int successes,
+        HybridRollResult hybrid,
         int willpowerPoints,
         string labelSuffix)
     {
@@ -379,14 +393,44 @@ public sealed class VampireRollButtonHandler
             inline: false);
         eb.AddField("Переброшено", $"{rerolledCount} худших regular {labelSuffix}", inline: true);
         eb.AddField("Воли осталось", willpowerPoints.ToString(), inline: true);
-        int regTens = newRegular.Count(d => d == 10);
-        int regSixesToNines = newRegular.Count(d => d >= 6 && d < 10);
-        var breakdown = !string.IsNullOrEmpty(specialization)
-            ? $"regular: 6–9 × {regSixesToNines} + 10 × {regTens}×2 (спец.) = {regSixesToNines + regTens * 2}"
-            : $"regular: 6–9 × {regSixesToNines} + 10 × {regTens} = {regSixesToNines + regTens}";
-        eb.AddField("Подсчёт успехов", breakdown, inline: false);
-        eb.AddField("Итог", $"**{successes}** успехов", inline: true);
+
+        // Гибридный подсчёт V20+V5 v2 (EvaluateHybrid) — даёт breakdown
+        // по regular+hunger и итог с label исхода.
+        eb.AddField("Подсчёт успехов",
+            BuildHybridBreakdown(newRegular, hungerDice ?? Array.Empty<int>(), specialization, hybrid),
+            inline: false);
+        eb.AddField("Итог",
+            $"**{hybrid.Label}** — {hybrid.Total} успехов",
+            inline: true);
         return eb.Build();
+    }
+
+    /// <summary>Краткий breakdown для embed'а reroll/repeat: regular+hunger, специализация, отмены.</summary>
+    private static string BuildHybridBreakdown(
+        int[] regular, int[] hunger, string? specialization, HybridRollResult hybrid)
+    {
+        bool hasSpec = !string.IsNullOrWhiteSpace(specialization);
+        var sb = new System.Text.StringBuilder();
+        int regTens = regular.Count(d => d == 10);
+        int regSix = regular.Count(d => d >= 6 && d < 10);
+        int hunTens = hunger.Count(d => d == 10);
+        int hunSix = hunger.Count(d => d >= 6 && d < 10);
+        if (hasSpec)
+        {
+            sb.Append($"regular: 6–9 ×{regSix} + 10 ×{regTens}×2 (спец.) + ");
+            sb.Append($"hunger: 6–9 ×{hunSix} + 10 ×{hunTens}×2 (спец.) → ");
+        }
+        else
+        {
+            sb.Append($"regular: 6–9 ×{regSix} + 10 ×{regTens} + ");
+            sb.Append($"hunger: 6–9 ×{hunSix} + 10 ×{hunTens} → ");
+        }
+        sb.Append($"итого {hybrid.RegAfter + hybrid.HunAfter}");
+        if (hybrid.RegOnes > 0 || hybrid.HunOnes > 0)
+        {
+            sb.Append($", отмен «1» {hybrid.RegOnes + hybrid.HunOnes}");
+        }
+        return sb.ToString();
     }
 
     private async Task<bool> HandleBackAsync(SocketMessageComponent component, ulong originalUserId)
@@ -454,6 +498,16 @@ public sealed class VampireRollButtonHandler
                 ephemeral: true);
             return true;
         }
+        if (snapshot.IsMessy)
+        {
+            // Кровавый исход — повторная попытка тоже невозможна (по согласованию
+            // с пользователем): 🩸 Messy Triumph / Messy Failure фиксируется
+            // сразу, без пересмотра.
+            await component.FollowupAsync(
+                "🩸 Кровавый исход — повторная попытка невозможна.",
+                ephemeral: true);
+            return true;
+        }
 
         if (snapshot.PoolSize < VampireRepeatReroll.MinRepeatPool)
         {
@@ -479,8 +533,8 @@ public sealed class VampireRollButtonHandler
                 // Удаляем запись: 1 повтор = один бросок.
                 registry.Forget(originalUserId);
 
-        // V20+V5: пересчёт через CountSuccessesHybrid (regular + hunger раздельно).
-        int successes = VampireDicePool.CountSuccessesHybrid(
+        // V20+V5 v2: пересчёт через EvaluateHybrid (regular + hunger раздельно).
+        var hybridRepeat = VampireDicePool.EvaluateHybrid(
             repeat.NewRegularDice, repeat.NewHungerDice, snapshot.Specialization);
         var regStr = repeat.NewRegularDice.Length == 0 ? "—" : string.Join(", ", repeat.NewRegularDice);
         var hunStr = repeat.NewHungerDice.Length == 0 ? "—" : string.Join(", ", repeat.NewHungerDice);
@@ -500,8 +554,12 @@ public sealed class VampireRollButtonHandler
             $"{repeat.NewHungerDice.Length}: {hunStr}",
             inline: false);
         eb.AddField(
+            "Подсчёт успехов",
+            BuildHybridBreakdown(repeat.NewRegularDice, repeat.NewHungerDice, snapshot.Specialization, hybridRepeat),
+            inline: false);
+        eb.AddField(
             "Итог",
-            $"**{successes}** успехов" +
+            $"**{hybridRepeat.Label}** — {hybridRepeat.Total} успехов" +
             (!string.IsNullOrEmpty(snapshot.Specialization)
                 ? $" (с учётом специализации «{snapshot.Specialization}», 10 = 2)"
                 : ""),

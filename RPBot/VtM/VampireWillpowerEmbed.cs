@@ -32,13 +32,10 @@ namespace RPBot.VtM
             };
 
             // Потолок берётся через ComputeWillpower (Смелость + WillpowerBonus, кэп 1..10).
-            // Однако поле c.Willpower (хоть и помечено [Obsolete] для листа)
-            // может быть заполнено у сохранённых персонажей / в тестах —
-            // берём максимум из двух, чтобы не «схлопывать» потолок до 1,
-            // когда у нового персонажа ещё не задана Смелость.
-#pragma warning disable CS0618
-            int ceiling = Math.Max(c.Willpower, VampireFinishingResolver.ComputeWillpower(c));
-#pragma warning restore CS0618
+            // Это согласовано с VampireSheetEmbed — оба используют один источник истины,
+            // чтобы лист и отдельная карточка «Воля» показывали одно и то же число
+            // (иначе игрок видит на листе 4 точки, а на карточке 5).
+            int ceiling = VampireFinishingResolver.ComputeWillpower(c);
             // Текущий запас — runtime-state трекинга потраченных пунктов;
             // отдельный источник истины (c.WillpowerPoints) пока не введён, поэтому
             // используем его как есть, ограничивая сверху фактическим потолком.

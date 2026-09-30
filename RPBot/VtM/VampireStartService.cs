@@ -438,7 +438,12 @@ public static class VampireStartService
         // поднята 1+4 от базы, видна в листе). Удвоение применяется
         // к regular-10, в hunger-пул специализация не идёт.
         const string Spec = "Сила";
-        var totalSuccesses = VampireDicePool.CountSuccessesHybrid(regularDice, hungerDice, Spec);
+        // Используем гибридную оценку V20+V5 v2, чтобы вывод совпадал
+        // с реальным /vampire_roll (regular+hunger+специализация+отмены).
+        // EvaluateV5 здесь оставлен как fallback для старых визуальных
+        // элементов (regular/hunger-разбиение), но число успехов и label
+        // идут от EvaluateHybrid.
+        var hybrid = VampireDicePool.EvaluateHybrid(regularDice, hungerDice, Spec);
         var roll = VampireDicePool.EvaluateV5(regularDice, hungerDice, bonusDie: BonusDie);
 
         var eb = new EmbedBuilder
@@ -450,7 +455,8 @@ public static class VampireStartService
                 $"через `/vampire_start`. Если ты это видишь — VtM-модуль живой, " +
                 $"кубики кидаются, канал VtMRollChannelID работает.\n" +
                 $"**Фикс. значения:** regular = `1, 6, 10`, hunger = `1, 10`, bonus = `6` " +
-                $"(взаимный крит X+10 в обоих пулах). Специализация в regular-пуле: `Сила`.",
+                $"(взаимный крит X+10 в обоих пулах). Специализация в regular-пуле: `Сила`.\n" +
+                $"Итог: **{hybrid.Label}** — {hybrid.Total} успехов.",
         };
 
         // Кубики regular.
@@ -493,7 +499,7 @@ public static class VampireStartService
         int hungNet = hungTens - hungOnes;
 
         var resultValue = new StringBuilder();
-        if (totalSuccesses > 0) resultValue.Append("✅ Успех: **").Append(totalSuccesses).Append("**");
+        if (hybrid.Total > 0) resultValue.Append("✅ Успех: **").Append(hybrid.Total).Append("**");
         else resultValue.Append("⚪ Провал: 0 успехов");
         if (flags.Count > 0) resultValue.Append(" (").Append(string.Join(", ", flags)).Append(')');
         resultValue.Append($" _(regular: {regNet}, hunger: {hungNet}, bonus: {BonusDie})_");

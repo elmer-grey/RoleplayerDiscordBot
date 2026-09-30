@@ -58,7 +58,12 @@ namespace RPBot.VtM
         /// повторных бросков). Явный 0 — все кубики голодные, кнопок быть
         /// не должно (<see cref="MessageComponent.Empty"/>).
         /// </param>
-        public static MessageComponent BuildRollButtons(ulong originalUserId, string? specialization = null, int regularCount = -1)
+        public static MessageComponent BuildRollButtons(
+            ulong originalUserId,
+            string? specialization = null,
+            int regularCount = -1,
+            bool disableReroll = false,
+            bool disableRepeat = false)
         {
             // regularCount == -1: проверка отключена (используется в handler'ах
             // picker'а, где regular-кубы после переброса нам ещё не известны).
@@ -68,7 +73,11 @@ namespace RPBot.VtM
             }
 
             var cb = new ComponentBuilder()
-                .WithButton("🎲 Переброс за волю", $"{RerollPrefix}:{originalUserId}", ButtonStyle.Primary)
+                .WithButton(
+                    "🎲 Переброс за волю",
+                    $"{RerollPrefix}:{originalUserId}",
+                    ButtonStyle.Primary,
+                    disabled: disableReroll)
                 .WithButton("✅ Готово", $"{DoneAction}:{originalUserId}", ButtonStyle.Secondary);
 
             if (!string.IsNullOrWhiteSpace(specialization))
@@ -82,7 +91,11 @@ namespace RPBot.VtM
                     disabled: true);
             }
 
-            cb.WithButton("🔁 Повторить (+1 сложность)", $"{RepeatAction}:{originalUserId}", ButtonStyle.Secondary);
+            cb.WithButton(
+                "🔁 Повторить (+1 сложность)",
+                $"{RepeatAction}:{originalUserId}",
+                ButtonStyle.Secondary,
+                disabled: disableRepeat);
             return cb.Build();
         }
 
