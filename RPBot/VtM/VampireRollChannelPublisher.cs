@@ -237,29 +237,33 @@ public static class VampireRollChannelPublisher
             return null;
         }
 
-        var msg = await channel.SendMessageAsync(embed: embed, components: components);
-
-        // Отдельное сообщение с PNG-кубиками — сразу под embed'ом.
+        // Стрит броска отправляется одним визуальным блоком:
+        // PNG-стрипа кубов встроена в embed как attachment (WithImageUrl на
+        // "attachment://vampire_roll_strip.png" задан в BuildRollEmbed),
+        // embed + компоненты — в одном сообщении. Discord.NET не отдаёт
+        // attachments как именованный параметр в SendMessageAsync, поэтому
+        // используем SendFilesAsync, у которого attachments — первый
+        // позиционный параметр и одновременно можно передать embed и
+        // components.
+        IUserMessage msg;
         if (extraAttachments != null && extraAttachments.Count > 0)
         {
-            try
-            {
-                var attachmentMsg = await channel.SendFilesAsync(extraAttachments,
-                    messageReference: new MessageReference(
-                        msg.Id,
-                        failIfNotExists: false),
-                    allowedMentions: AllowedMentions.None);
-                // Запоминаем связь embed↔PNG, чтобы при следующем действии
-                // (переброс за волю / повтор) старое PNG-сообщение было удалено.
-                // Раньше (согласование 2026-09-27) эта связь не регистрировалась,
-                // и в ленте висели дубли картинок по каждому reroll.
-                TrackAttachment(msg.Id, attachmentMsg.Id);
-            }
-            catch (Exception)
-            {
-                // Сообщение с embed'ом уже ушло; картинки — best-effort.
-            }
+            msg = await channel.SendFilesAsync(
+                attachments: extraAttachments,
+                text: string.Empty,
+                isTTS: false,
+                embed: embed,
+                components: components);
         }
+        else
+        {
+            msg = await channel.SendMessageAsync(
+                embed: embed,
+                components: components);
+        }
+
+        // Трекинг AttachmentsByRollMessageId больше не нужен — стрип идёт
+        // внутри embed, и при reroll переотправляется вместе с ним.
 
         // Если slash-команда была вызвана прямо в VtMRollChannel — не плодим
         // дубль: короткое упоминание, что бросок ушёл. Раньше здесь был
@@ -353,18 +357,18 @@ public static class VampireRollChannelPublisher
 
     /// <summary>
     /// Обновить embed + кнопки в существующем сообщении, и (если есть
-    /// <paramref name="extraAttachments"/>) отправить их отдельным
-    /// сообщением сразу под ним.
+    /// <paramref name="extraAttachments"/>) прикрепить их КАК ATTACHMENT
+    /// прямо в это же сообщение (Discord заменит старую картинку в embed'е).
     /// </summary>
     /// <remarks>
-    /// Используется handler'ом переброса/повтора: после нажатия кнопки
-    /// меняется embed, и под ним публикуются PNG-кубы нового результата
-    /// (Discord embed не вмещает несколько картинок).
+    /// <para>Используется handler'ом переброса/повтора: после нажатия кнопки
+    /// меняется embed, и под ним публикуются PNG-кубы нового результата.</para>
+    /// <para>Раньше логика была двухшаговая: <c>ModifyAsync</c> (embed)
+    /// + <c>SendFilesAsync</c> (отдельное PNG-сообщение). В ленте
+    /// висела «гирлянда» картинок — на каждый reroll новая. Теперь PNG
+    /// встраивается прямо в embed через <c>attachment://</c>, и в канале
+    /// остаётся одно сообщение-кубок, которое просто обновляется.</para>
     /// </remarks>
-    /// <param name="targetMessage">Сообщение, которое нужно обновить (в нём embed + кнопки).</param>
-    /// <param name="embed">Новый embed.</param>
-    /// <param name="components">Новые кнопки (например, после переброса — «Повторить» + «Готово»).</param>
-    /// <param name="extraAttachments">PNG-файлы нового броска. null/пусто = ничего не шлём.</param>
     public static async Task<bool> ReplaceEmbedAndSendAttachmentsAsync(
         IUserMessage targetMessage,
         Embed embed,
@@ -378,56 +382,40 @@ public static class VampireRollChannelPublisher
             {
                 msg.Embed = embed;
                 msg.Components = components;
+                // Новый PNG-strip как attachment: Discord заменит картинку в
+                // embed (WithImageUrl("attachment://...") с тем же именем файла)
+                // или добавит новую — оба варианта лучше «гирлянды».
+                if (extraAttachments != null && extraAttachments.Count > 0)
+                    msg.Attachments = extraAttachments.ToArray();
             });
-        }
+               }
         catch
         {
             return false;
         }
 
-        if (extraAttachments != null && extraAttachments.Count > 0)
+        // Если раньше это сообщение имело отдельное PNG-сообщение
+        // (старая логика с SendFilesAsync), удаляем его как «артефакт».
+        if (AttachmentsByRollMessageId.TryGetValue(targetMessage.Id, out var oldAttachmentId)
+            && oldAttachmentId != 0 && oldAttachmentId != targetMessage.Id)
         {
             try
             {
                 var channel = targetMessage.Channel as ITextChannel;
-                        if (channel == null) return true;
-
-                        // Удаляем прошлое PNG-сообщение для этого roll-сообщения,
-                        // чтобы в ленте не висела «гирлянда» картинок предыдущих
-                        // результатов (перебросы за волю / повторы). Делаем
-                        // best-effort: если уже удалено / бот потерял доступ —
-                        // тихо продолжаем.
-                        if (AttachmentsByRollMessageId.TryGetValue(targetMessage.Id, out var oldAttachmentId)
-                            && oldAttachmentId != 0 && oldAttachmentId != targetMessage.Id)
-                        {
-                            try
-                            {
-                                var old = await channel.GetMessageAsync(oldAttachmentId);
-                                if (old is IUserMessage oldMsg)
-                                    await oldMsg.DeleteAsync();
-                            }
-                            catch
-                            {
-                                // Не нашли / нет прав — едем дальше.
-                            }
-                            AttachmentsByRollMessageId.TryRemove(targetMessage.Id, out _);
-                        }
-
-                        var sent = await channel.SendFilesAsync(extraAttachments,
-                            messageReference: new MessageReference(
-                                targetMessage.Id,
-                                failIfNotExists: false),
-                            allowedMentions: AllowedMentions.None);
-
-                        // Запоминаем ID нового PNG — при следующем действии оно будет удалено.
-                        if (sent != null)
-                            AttachmentsByRollMessageId[targetMessage.Id] = sent.Id;
-                    }
-                    catch
-                    {
-                        // embed уже обновлён; PNG — best-effort.
-                    }
+                if (channel != null)
+                {
+                    var old = await channel.GetMessageAsync(oldAttachmentId);
+                    if (old is IUserMessage oldMsg)
+                        await oldMsg.DeleteAsync();
                 }
-                return true;
             }
+            catch
+            {
+                // Не нашли / нет прав — едем дальше.
+            }
+            AttachmentsByRollMessageId.TryRemove(targetMessage.Id, out _);
+        }
+
+        return true;
+    }
 }

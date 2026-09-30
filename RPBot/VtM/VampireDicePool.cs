@@ -180,6 +180,125 @@ namespace RPBot.VtM
         }
 
         /// <summary>
+        /// Гибридный подсчёт V20+V5 (v2): три этапа плюс специализация.
+        /// <para>Согласовано с пользователем 2026-09-30. Полная спецификация —
+        /// <c>files/hybrid-roll-v20v5-v2.md</c> в состоянии сессии.</para>
+        /// <list type="number">
+        ///   <item>Подсчёт сырых: <c>reg_raw</c>, <c>hun_raw</c>, <c>reg_ones</c>,
+        ///   <c>hun_ones</c>, <c>reg_tens</c>, <c>hun_tens</c>.</item>
+        ///   <item>Кровавая проверка (только если есть hunger-пул):
+        ///     <c>reg_raw &gt; 0</c> и в hunger есть «10» → Кровавый триумф;
+        ///     <c>reg_raw == 0</c> и в hunger есть «1» → Кровавый провал.</item>
+        ///   <item>Отмена «1» с приоритетом «свой пул → чужой».</item>
+        ///   <item>Специализация: за каждую «10» в regular+hunger +1 успех
+        ///   (только при не-кровавом броске). Может превратить Неудачу в Условный
+        ///   успех (0→1). С Провала на Неудачу не переходит.</item>
+        ///   <item>V20-ступени: 1=Условный, 2=Умеренный, 3=Безусловный,
+        ///   4=Исключительный, 5+=Феноменальный; total=0 → Провал/Неудача.</item>
+        /// </list>
+        /// </summary>
+        /// <param name="regularDice">Regular-кубы.</param>
+        /// <param name="hungerDice">Hunger-кубы (может быть пустым для воли/Человечности).</param>
+        /// <param name="specialization">Название специализации V20 (пусто = нет).</param>
+        public static HybridRollResult EvaluateHybrid(
+            IReadOnlyList<int> regularDice,
+            IReadOnlyList<int> hungerDice,
+            string? specialization)
+        {
+            if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
+            if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
+
+            int regTens = regularDice.Count(d => d == 10);
+            int regSixesToNines = regularDice.Count(d => d >= 6 && d < 10);
+            int regOnes = regularDice.Count(d => d == 1);
+            int hunTens = hungerDice.Count(d => d == 10);
+            int hunSixesToNines = hungerDice.Count(d => d >= 6 && d < 10);
+            int hunOnes = hungerDice.Count(d => d == 1);
+
+            int regRaw = regTens + regSixesToNines;
+            int hunRaw = hunTens + hunSixesToNines;
+            int sumRaw = regRaw + hunRaw;
+            int sumOnes = regOnes + hunOnes;
+            bool hasHungerPool = hungerDice.Count > 0;
+
+            // Шаг 2. Кровавая проверка (по СЫРЫМ regular, до отмен).
+            bool hungerHasTen = hunTens > 0;
+            bool hungerHasOne = hunOnes > 0;
+            if (hasHungerPool)
+            {
+                if (regRaw > 0 && hungerHasTen)
+                {
+                    return new HybridRollResult(
+                        Outcome: HybridOutcome.MessyTriumph,
+                        Total: regRaw + hunRaw,
+                        RegRaw: regRaw, HunRaw: hunRaw,
+                        RegOnes: regOnes, HunOnes: hunOnes,
+                        RegAfter: regRaw, HunAfter: hunRaw,
+                        SpecBonus: 0, HasHungerPool: true);
+                }
+                if (regRaw == 0 && hungerHasOne)
+                {
+                    return new HybridRollResult(
+                        Outcome: HybridOutcome.MessyFailure,
+                        Total: 0,
+                        RegRaw: 0, HunRaw: hunRaw,
+                        RegOnes: regOnes, HunOnes: hunOnes,
+                        RegAfter: 0, HunAfter: hunRaw,
+                        SpecBonus: 0, HasHungerPool: true);
+                }
+            }
+
+            // Шаг 3. Специализация — расщепляет каждую «10» на 2 успеха.
+            // Применяется ДО отмен «1», чтобы лишние «успехи» от десяток
+            // тоже могли быть съедены (правило c): «10 → 2 успеха, и
+            // отмены работают как обычно».
+            bool hasSpec = !string.IsNullOrWhiteSpace(specialization);
+            int regAfter = hasSpec ? regTens * 2 + regSixesToNines : regRaw;
+            int hunAfter = hasSpec ? hunTens * 2 + hunSixesToNines : hunRaw;
+            int specBonus = hasSpec ? (regTens + hunTens) : 0;
+
+            // Шаг 4. Отмена «1» с приоритетом «свой пул → чужой».
+            int regOnesLeft = regOnes;
+            int regEaten = Math.Min(regAfter, regOnesLeft);
+            regAfter -= regEaten;
+            regOnesLeft -= regEaten;
+            int regExcess = regOnesLeft;
+            int hunEatenByReg = Math.Min(hunAfter, regExcess);
+            hunAfter -= hunEatenByReg;
+
+            int hunOnesLeft = hunOnes;
+            int hunEaten = Math.Min(hunAfter, hunOnesLeft);
+            hunAfter -= hunEaten;
+            hunOnesLeft -= hunEaten;
+            int hunExcess = hunOnesLeft;
+            int regEatenByHun = Math.Min(regAfter, hunExcess);
+            regAfter -= regEatenByHun;
+
+            int total = regAfter + hunAfter;
+
+            // Шаг 5. V20-ступени / Провал / Неудача.
+            HybridOutcome outcome;
+            if (total >= 5) outcome = HybridOutcome.Phenomenal;
+            else if (total == 4) outcome = HybridOutcome.Exceptional;
+            else if (total == 3) outcome = HybridOutcome.Unconditional;
+            else if (total == 2) outcome = HybridOutcome.Moderate;
+            else if (total == 1) outcome = HybridOutcome.Conditional;
+            else
+            {
+                // total == 0
+                outcome = sumOnes > sumRaw ? HybridOutcome.Botch : HybridOutcome.Failure;
+            }
+
+            return new HybridRollResult(
+                Outcome: outcome,
+                Total: total,
+                RegRaw: regRaw, HunRaw: hunRaw,
+                RegOnes: regOnes, HunOnes: hunOnes,
+                RegAfter: regAfter, HunAfter: hunAfter,
+                SpecBonus: specBonus, HasHungerPool: hasHungerPool);
+        }
+
+        /// <summary>
         /// Обёртка совместимости: пересчитать успехи для одного пула кубов с учётом
         /// специализации. Используется в коде, который работает с единым пулом V20.
         /// </summary>
@@ -338,6 +457,57 @@ namespace RPBot.VtM
             }
             return sb.ToString();
         }
+    }
+
+    /// <summary>
+    /// Итог гибридного V20+V5 броска (v2). Согласовано 2026-09-30.
+    /// </summary>
+    public enum HybridOutcome
+    {
+        Conditional,       // 1 успех
+        Moderate,          // 2 успеха
+        Unconditional,     // 3 успеха
+        Exceptional,       // 4 успеха
+        Phenomenal,        // 5+ успехов
+        Failure,           // 0 успехов, sum_ones <= sum_raw
+        Botch,             // 0 успехов, sum_ones > sum_raw
+        MessyTriumph,      // кровавый триумф (V5: reg>0 и 10 в hunger)
+        MessyFailure,      // кровавый провал (V5: reg=0 и 1 в hunger)
+    }
+
+    /// <summary>
+    /// Полная разбивка гибридного броска для embed и тестов.
+    /// </summary>
+    public sealed record HybridRollResult(
+        HybridOutcome Outcome,
+        int Total,
+        int RegRaw,
+        int HunRaw,
+        int RegOnes,
+        int HunOnes,
+        int RegAfter,
+        int HunAfter,
+        int SpecBonus,
+        bool HasHungerPool)
+    {
+        public bool IsMessy =>
+            Outcome == HybridOutcome.MessyTriumph
+            || Outcome == HybridOutcome.MessyFailure;
+
+        /// <summary>Короткая подпись под броском (emoji + текст).</summary>
+        public string Label() => Outcome switch
+        {
+            HybridOutcome.MessyTriumph   => "🩸 Кровавый триумф",
+            HybridOutcome.MessyFailure   => "🩸 Кровавый провал",
+            HybridOutcome.Botch          => "⚫ Провал",
+            HybridOutcome.Failure        => "❌ Неудача",
+            HybridOutcome.Conditional    => "✅ Условный успех",
+            HybridOutcome.Moderate       => "✅ Умеренный успех",
+            HybridOutcome.Unconditional  => "✅ Безусловный успех",
+            HybridOutcome.Exceptional    => "✅ Исключительный успех",
+            HybridOutcome.Phenomenal     => "✅ Феноменальный успех",
+            _ => "❔ Неизвестно",
+        };
     }
 
     /// <summary>Результат броска V20.</summary>

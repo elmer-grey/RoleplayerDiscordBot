@@ -283,24 +283,27 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}] " +
             $"bonus={result.BonusDie?.ToString() ?? "-"}");
 
-        // V20: специализация удваивает десятки только в regular.
-        int successes = VampireDicePool.CountSuccessesHybrid(
+        // V20+V5 гибрид (v2): полная разбивка + правильный итог из 5 ветвей
+        // (см. files/hybrid-roll-v20v5-v2.md).
+        var hybrid = VampireDicePool.EvaluateHybrid(
             result.RegularDice ?? Array.Empty<int>(),
             result.HungerDice ?? Array.Empty<int>(),
             build.Specialization);
 
-        var eb = BuildRollEmbed(result, build, label, successes);
-        var components = VampireRollComponents.BuildRollButtons(
-            command.User.Id, build.Specialization,
-            regularCount: result.RegularDice?.Length ?? 0);
-
         // PNG-кубики d10 (regular + hunger + bonus). Склеиваем всё в одну
-        // полосу через BuildStrip — Discord встраивает её inline справа от
-        // embed'а, и кубы всегда идут «в одну строку» (как в /vampire_start).
+        // полосу через BuildStrip — далее она пойдёт КАК ATTACHMENT внутрь embed
+        // (WithImageUrl("attachment://...")), а НЕ отдельным сообщением. Так
+        // получается один визуальный блок «картинка кубов сверху → разъяснение
+        // снизу», как за столом.
         var strip = VampireDiceImageProvider.BuildStrip(
             result.RegularDice ?? Array.Empty<int>(),
             result.HungerDice ?? Array.Empty<int>(),
             bonusDie: result.BonusDie);
+
+        var eb = BuildRollEmbed(result, build, label, hybrid, strip);
+        var components = VampireRollComponents.BuildRollButtons(
+            command.User.Id, build.Specialization,
+            regularCount: result.RegularDice?.Length ?? 0);
         var images = new List<FileAttachment>();
         if (strip is FileAttachment s) images.Add(s);
 
@@ -326,7 +329,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         BotLogger.Info(LogCategory.System,
             $"[vampire_roll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
             $"channel={botMessage.Channel.Id} регуляр={result.RegularDice?.Length ?? 0} " +
-            $"голод={result.HungerDice?.Length ?? 0} успехов={successes}");
+            $"голод={result.HungerDice?.Length ?? 0} успехов={hybrid.Total} " +
+            $"исход={hybrid.Outcome}");
 
         registry.Record(
             userId: command.User.Id,
@@ -376,42 +380,73 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     /// <summary>
     /// Сборка embed'а основного броска (гибрид V20+V5).
     /// </summary>
+    /// <remarks>
+    /// <para>Визуальная структура (по правилу «кубы сверху, разъяснение снизу»):</para>
+    /// <list type="bullet">
+    ///   <item>Картинка кубов (PNG-strip) — атач <c>attachment://vampire_roll_strip.png</c>,
+    ///   если <paramref name="strip"/> не <c>null</c>. Discord встраивает её inline
+    ///   вверху embed.</item>
+    ///   <item>Подпись (если задана).</item>
+    ///   <item>Поля (сверху вниз): «Проверка», «Пул», «Специализация», «Итог».</item>
+    /// </list>
+    /// <para>V5 (стр. 205–209, <c>rules-source/v5_p205-230.txt</c>) различает:</para>
+    /// <list type="bullet">
+    ///   <item><b>Триумф</b> — успехов больше, чем сложности / чем у оппонента.</item>
+    ///   <item><b>Кровавый триумф</b> — при триумфе хотя бы одна «10» в пуле Голо́да.
+    ///   Победа, но персонаж ведёт себя как животное, Зверь внутри «получил своё».</item>
+    ///   <item><b>Провал</b> — успехов выпало меньше, чем сложности или чем у оппонента.</item>
+    ///   <item><b>Кровавый провал</b> — при провале в пуле Голо́да выпала хотя бы одна «1».
+    ///   Зверь помешал / навлёк на персонажа свой гнев.</item>
+    ///   <item>Кровавый триумф невозможен при проверках воли и Человечности
+    ///   (там пул Голо́да не используется).</item>
+    /// </list>
+    /// <para>Поскольку механика пула у нас гибридная (V5-разбиение regular/hunger
+    /// + V20-специализация), пометки реализованы на основе V5-определений,
+    /// но триггеры считаются по кубам hunger-пула, который у нас и есть пул Голо́да.</para>
+    /// </remarks>
     internal static Embed BuildRollEmbed(
         V5RollResult result,
         RollContext.BuildResult build,
         string? label,
-        int successes)
+        HybridRollResult hybrid,
+        FileAttachment? strip = null)
     {
         var eb = new EmbedBuilder
         {
             Color = new Color(0xC41E3A),
         };
 
-        if (!string.IsNullOrWhiteSpace(label))
+        // ── 1. Картинка кубов (PNG-strip) — атачмент внутри embed.
+        // Discord встраивает её inline сверху, перед всеми полями.
+        // Имя файла фиксированное: BuildStrip сохраняет в FileAttachment с
+        // именем "vampire_roll_strip.png".
+        if (strip != null)
         {
-            eb.AddField("Подпись", label, inline: false);
+            eb.WithImageUrl("attachment://vampire_roll_strip.png");
         }
 
-        // Разбиваем на три отдельных блока вместо общего «Пул».
+        // ── 2. Подпись — короткая шапка.
+        if (!string.IsNullOrWhiteSpace(label))
+        {
+            eb.AddField("\u200bПодпись", label, inline: false);
+        }
+
+        // ── 3. Что проверяли.
         var hasAbility = !string.IsNullOrEmpty(build.AbilityName);
         var hasDiscipline = !string.IsNullOrEmpty(build.DisciplineName);
 
         if (hasAbility)
         {
-            var specSuffix = !string.IsNullOrEmpty(build.Specialization)
-                ? $" — специализация: «{build.Specialization}»"
-                : "";
             eb.AddField(
-                "Проверка навыка",
-                $"{build.AbilityName} ({build.AbilityValue}){specSuffix}\n" +
+                "Проверка",
+                $"{build.AbilityName} ({build.AbilityValue})\n" +
                 $"+ характеристика {build.CharacteristicName} ({build.CharacteristicValue})",
                 inline: false);
         }
         else
         {
-            // Без навыка: пул = одна характеристика, сложность +1.
             eb.AddField(
-                "Проверка характеристики",
+                "Проверка",
                 $"{build.CharacteristicName} ({build.CharacteristicValue}) — без навыка, сложность +1",
                 inline: false);
         }
@@ -419,18 +454,17 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (hasDiscipline)
         {
             eb.AddField(
-                "Проверка дисциплины",
+                "Дисциплина",
                 $"{build.DisciplineName} (дисциплина {build.DisciplineValue})",
                 inline: false);
         }
 
-        // Итоговый пул + бонус/штраф отдельным блоком для наглядности.
+        // ── 4. Пул: разбивка по regular/hunger, бонус/штраф.
         var poolLines = new List<string>
         {
             $"**{build.PoolSize}** кубов " +
             $"(regular {result.RegularDice?.Length ?? 0}, " +
-            $"hunger {result.HungerDice?.Length ?? 0}, " +
-            $"сложность {build.Difficulty})",
+            $"hunger {result.HungerDice?.Length ?? 0})",
         };
         if (build.BonusDice != 0)
         {
@@ -443,27 +477,82 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         eb.AddField("Пул", string.Join("\n", poolLines), inline: false);
 
-        // Кубики — обычной строкой. Картинки кубиков будут подключены отдельно.
-        var regularStr = (result.RegularDice == null || result.RegularDice.Length == 0)
-            ? "—"
-            : string.Join(", ", result.RegularDice);
-        var hungerStr = (result.HungerDice == null || result.HungerDice.Length == 0)
-            ? "—"
-            : string.Join(", ", result.HungerDice);
+        // ── 5. Специализация — отдельное поле, чтобы сразу было видно в итоге.
+        if (!string.IsNullOrEmpty(build.Specialization))
+        {
+            // Подсчёт десяток, которые удваиваются (V20 стр. 280).
+            int tens = 0;
+            int doubles = 0;
+            if (result.RegularDice != null)
+            {
+                foreach (var d in result.RegularDice)
+                {
+                    if (d == 10)
+                    {
+                        tens++;
+                        doubles++;
+                    }
+                }
+            }
+            var specSuffix = doubles > 0
+                ? $" — удвоено {doubles} (десяток в regular: {tens})"
+                : " — десяток в regular не выпало, специализация не дала бонуса";
+            eb.AddField(
+                "Специализация",
+                $"«{build.Specialization}»{specSuffix}",
+                inline: false);
+        }
 
-        eb.AddField(
-            "Кубы",
-            $"regular ({result.RegularDice?.Length ?? 0}): {regularStr}\n" +
-            $"hunger ({result.HungerDice?.Length ?? 0}): {hungerStr}" +
-            (result.BonusDie.HasValue ? $"\nБонусный куб: {result.BonusDie}" : ""),
-            inline: false);
+        // ── 6. Итог: гибрид V20+V5 (v2) — 9 ветвей.
+        // Файл-эталон: files/hybrid-roll-v20v5-v2.md (см. copilot-instructions.md).
+        // Сложность указываем для контекста, но пороги «успех/неудача» теперь
+        // НЕ зависят от сложности: кровавая проверка и ступени определены
+        // только содержимым пула. V5-сравнение с difficulty остаётся как
+        // комментарий для ведущего.
+        var outcome = new List<string>
+        {
+            $"Сложность: **{build.Difficulty}**",
+            $"Успехи: **{hybrid.Total}**",
+        };
+        if (hybrid.SpecBonus > 0)
+        {
+            outcome.Add($"Специализация: +{hybrid.SpecBonus} (за {hybrid.SpecBonus} «10»)");
+        }
 
-        eb.AddField(
-            "Итог",
-            $"**{successes}** успехов" +
-            (result.IsMessyCritical ? "\n⚠ **Messy Critical** — есть успех + хотя бы одна 1-ца в hunger" : "") +
-            (result.IsBestialFailure ? "\n⚠ **Bestial Failure** — нет успехов + хотя бы одна 1-ца в hunger" : ""),
-            inline: true);
+        // Кровавый триумф/провал v2 — по HybridOutcome, который учёт все
+        // правила (приоритет «свой→чужой» для отмен, специализация после).
+        switch (hybrid.Outcome)
+        {
+            case HybridOutcome.MessyTriumph:
+                outcome.Add("🩸 **Кровавый триумф** — успехи в regular + «10» на голоде: Зверь внутри получил своё");
+                break;
+            case HybridOutcome.MessyFailure:
+                outcome.Add("🩸 **Кровавый провал** — успехов в regular нет + «1» на голоде: Зверь помешал или навлёк гнев");
+                break;
+            case HybridOutcome.Botch:
+                outcome.Add($"⚫ **Провал** — 0 успехов, «{hybrid.RegOnes + hybrid.HunOnes}» единиц перевесили {hybrid.RegRaw + hybrid.HunRaw} успехов");
+                break;
+            case HybridOutcome.Failure:
+                outcome.Add("❌ **Неудача** — успехов не набрано, но единиц хватило ровно на отмену");
+                break;
+            case HybridOutcome.Conditional:
+                outcome.Add("✅ **Условный успех** (1 успех) — минимум для прохождения проверки");
+                break;
+            case HybridOutcome.Moderate:
+                outcome.Add("✅ **Умеренный успех** (2 успеха) — заметный результат");
+                break;
+            case HybridOutcome.Unconditional:
+                outcome.Add("✅ **Безусловный успех** (3 успеха) — превосходный результат");
+                break;
+            case HybridOutcome.Exceptional:
+                outcome.Add("✅ **Исключительный успех** (4 успеха) — выдающееся достижение");
+                break;
+            case HybridOutcome.Phenomenal:
+                outcome.Add($"✅ **Феноменальный успех** ({hybrid.Total} успехов) — легендарный результат");
+                break;
+        }
+
+        eb.AddField("Итог", string.Join("\n", outcome), inline: false);
 
         eb.Footer = new EmbedFooterBuilder
         {
