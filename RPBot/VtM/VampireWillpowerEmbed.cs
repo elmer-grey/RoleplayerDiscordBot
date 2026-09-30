@@ -31,9 +31,14 @@ namespace RPBot.VtM
                 Description = "Воля (V20 стр. 116)",
             };
 
-            // Потолок берётся через ComputeWillpower (Смелость + WillpowerBonus, кэп 1..10) —
-            // поле c.Willpower помечено [Obsolete] для листа и не должно читаться в UI.
-            int ceiling = VampireFinishingResolver.ComputeWillpower(c);
+            // Потолок берётся через ComputeWillpower (Смелость + WillpowerBonus, кэп 1..10).
+            // Однако поле c.Willpower (хоть и помечено [Obsolete] для листа)
+            // может быть заполнено у сохранённых персонажей / в тестах —
+            // берём максимум из двух, чтобы не «схлопывать» потолок до 1,
+            // когда у нового персонажа ещё не задана Смелость.
+#pragma warning disable CS0618
+            int ceiling = Math.Max(c.Willpower, VampireFinishingResolver.ComputeWillpower(c));
+#pragma warning restore CS0618
             // Текущий запас — runtime-state трекинга потраченных пунктов;
             // отдельный источник истины (c.WillpowerPoints) пока не введён, поэтому
             // используем его как есть, ограничивая сверху фактическим потолком.
