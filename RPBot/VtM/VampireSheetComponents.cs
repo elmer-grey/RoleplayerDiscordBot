@@ -101,7 +101,11 @@ namespace RPBot.VtM
                 {
                     var label = isActive ? ButtonLabelActive : ButtonLabelInactive;
                     var style = isActive ? ButtonStyle.Success : ButtonStyle.Secondary;
-                    cb.WithButton(label, BuildCustomId(VampireSheetAction.ToggleActive, character.CharacterId, guildId), style);
+                    // Когда персонаж активный — кнопка «зажата»: на неё
+                    // нельзя нажать повторно (защита от лишних кликов и
+                    // от ложных сообщений «уже активен»). См. vtm-multichar-D.
+                    cb.WithButton(label, BuildCustomId(VampireSheetAction.ToggleActive, character.CharacterId, guildId), style,
+                        disabled: isActive);
                 }
 
                 if (showExperienceButton || showFrenzyButton)

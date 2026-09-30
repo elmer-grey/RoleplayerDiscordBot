@@ -7648,10 +7648,18 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 try
                 {
                     var embed = VampireSheetEmbed.Build(ch);
+                    // ── B: при перерендере этот персонаж становится активным.
+                    // Эфемерный ответ — в канал, где была нажата кнопка
+                    // (как в твоём описании: «Сейчас активный <имя>. Для
+                    // изменения нажмите кнопку «Активный персонаж» на другом
+                    // листе персонажа»).
+                    var prevActiveId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId);
+                    var wasAlreadyActive = prevActiveId.HasValue && prevActiveId.Value == ch.CharacterId;
+                    VampireActiveRegistry.Instance.SetActiveCharacterId(guildId, ch.PlayerId, ch.CharacterId);
                     var components = VampireSheetComponents.Build(
                         ch,
                         showActiveToggle: true,
-                        isActive: VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId) == ch.CharacterId,
+                        isActive: true,
                         showExperienceButton: true,
                         showFrenzyButton: true,
                         guildId: guildId);
@@ -7662,6 +7670,22 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                         RPBot.VtM.SheetMessageKind.DmSheetWithButtons);
                     // Публичный лист в канал — отдельный шаг, не делаем здесь, чтобы
                     // не дублировать embed в общем канале без явного запроса.
+
+                    if (!wasAlreadyActive)
+                    {
+                        try
+                        {
+                            await component.Channel.SendMessageAsync(
+                                $"Сейчас активный «{ch.CharacterName}». " +
+                                "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.",
+                                flags: MessageFlags.Ephemeral);
+                        }
+                        catch (Exception ephEx)
+                        {
+                            BotLogger.Warn(LogCategory.VtM,
+                                $"[vtm-create-choice] Rerender ephemeral failed: {ephEx.Message}");
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {

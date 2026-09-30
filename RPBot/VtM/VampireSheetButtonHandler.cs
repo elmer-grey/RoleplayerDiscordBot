@@ -201,18 +201,22 @@ internal sealed class VampireSheetButtonHandler
             return;
         }
 
+        // Активная кнопка на листе теперь disabled (см. vtm-multichar-D),
+        // но в старых сообщениях или при гонке кликов сюда всё же можно
+        // попасть — оставляем явный отказ вместо тишины.
         var current = registry.GetActiveCharacterId(guildId, playerId);
         if (current.HasValue && current.Value == charId)
         {
             await SafeFollowupAsync(component, deferred,
-                $"✅ «{character.CharacterName}» уже активен — он и так будет использоваться для бросков.");
+                $"Сейчас активный «{character.CharacterName}». " +
+                "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.");
             return;
         }
 
         registry.SetActiveCharacterId(guildId, playerId, charId);
         await SafeFollowupAsync(component, deferred,
-            $"✅ «{character.CharacterName}» теперь активный. " +
-            "Дальнейшие броски пойдут по нему. Переключить обратно — кнопка в листе.");
+            $"Сейчас активный «{character.CharacterName}». " +
+            "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.");
     }
 
     /// <summary>

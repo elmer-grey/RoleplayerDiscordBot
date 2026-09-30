@@ -472,15 +472,19 @@ internal sealed class VampireCharacterCommands
         // Если ничего нет (ни драфта, ни готового) — молча идём дальше
         // по старой логике (открываем DM визарда).
         var wizardSession = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
-        // Зачищаем зависшую Completed-сессию, как и раньше — она не считается
-        // «настоящим» драфтом для кнопки «Продолжить создание».
+        // Сессия считается «настоящим черновиком» для кнопки «Продолжить
+        // создание», только если:
+        //   • сессия существует и не помечена как Completed;
+        //   • у неё есть Draft;
+        //   • и игрок уже ввёл имя (иначе это просто «призрак»,
+        //     который нельзя продолжить с шага 5.1 без потери контекста).
+        // Если имя пустое — пользователь, скорее всего, только начал и
+        // сразу закрыл визард; лучше предложить «Создать нового», чем
+        // возвращать его на пустой Шаг 5.1.
         bool hasDraft = wizardSession != null
             && wizardSession.Step != VampireWizardStep.Completed
             && wizardSession.Draft != null
-            && !string.IsNullOrWhiteSpace(wizardSession.Draft.CharacterName ?? "")
-                ? true
-                : (wizardSession != null
-                   && wizardSession.Step != VampireWizardStep.Completed);
+            && !string.IsNullOrWhiteSpace(wizardSession.Draft.CharacterName ?? "");
         // Готовые (привязанные) персонажи игрока на этом гилде.
         List<VampireCharacter> readyCharacters = new();
         try

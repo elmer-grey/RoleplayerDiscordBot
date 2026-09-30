@@ -1818,7 +1818,23 @@ public sealed class VampireCommands
                             // Шаг 2 отмены: игрок подтвердил. Снимаем сессию, в DM
                             // пишем финальное сообщение об отмене (отдельное, чтобы
                             // старое сообщение визарда не висело с устаревшим состоянием).
-                            VampireWizardRegistry.Instance.RemoveByUser(component.User.Id);
+                            var cancelRemoved = VampireWizardRegistry.Instance.RemoveByUser(component.User.Id);
+                            // Сбрасываем sessions.json на диск, иначе после рестарта
+                            // бота сессия «восстановится» из файла и /vampire_create
+                            // снова покажет черновик как активный (баг vtm-draft-not-finalized).
+                            if (cancelRemoved)
+                            {
+                                try
+                                {
+                                    await VampireWizardRegistry.Instance.FlushAsync();
+                                }
+                                catch (Exception cancelFlushEx)
+                                {
+                                    BotLogger.Warn(LogCategory.VtM,
+                                        $"[VampireWizard] Не удалось сбросить sessions.json после отмены визарда " +
+                                        $"для {component.User.Id}: {cancelFlushEx.Message}");
+                                }
+                            }
                             try
                             {
                                 var dmConfirm = await component.User.CreateDMChannelAsync();
@@ -3006,6 +3022,31 @@ public static class VampireWizardCommands
                     }
                     session.DmMessageId = null;
                 }
+
+                // ── A + C: только что опубликованный персонаж автоматически
+                // становится активным (предыдущий активный, если был,
+                // автоматически замещается — это поведение реестра
+                // VampireActiveRegistry по ключу playerId). Затем шлём
+                // в DM служебное сообщение: теперь игрок может
+                // переключаться между листами кнопкой «Активный персонаж».
+                try
+                {
+                    VampireActiveRegistry.Instance.SetActiveCharacterId(
+                        session.GuildId, session.PlayerId, session.Draft.CharacterId);
+                    var charName = string.IsNullOrWhiteSpace(session.Draft.CharacterName)
+                        ? "персонаж"
+                        : session.Draft.CharacterName;
+                    await dm.SendMessageAsync(
+                        $"Теперь Вам доступно переключение какой персонаж активный. " +
+                        $"сейчас активный — {charName}. " +
+                        "Для изменения нажмите на кнопку «Активный персонаж» на другом листе персонажа.");
+                }
+                catch (Exception activeEx)
+                {
+                    BotLogger.Warn(LogCategory.VtM,
+                        $"[VampireWizard] Не удалось установить активного/уведомить " +
+                        $"о переключении для {session.PlayerId}: {activeEx.Message}");
+                }
             }
             catch (Exception ex)
             {
@@ -3014,7 +3055,24 @@ public static class VampireWizardCommands
             finally
             {
                 // Удаляем сессию из реестра — визард завершён.
-                VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
+                // Обязательно сбрасываем sessions.json на диск: иначе
+                // сессия останется в файле и после рестарта бота
+                // /vampire_create снова покажет три кнопки, включая
+                // «Продолжить создание» (см. баг vtm-draft-not-finalized).
+                var removed = VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
+                if (removed)
+                {
+                    try
+                    {
+                        await VampireWizardRegistry.Instance.FlushAsync();
+                    }
+                    catch (Exception flushEx)
+                    {
+                        BotLogger.Warn(LogCategory.VtM,
+                            $"[VampireWizard] Не удалось сбросить sessions.json после удаления сессии " +
+                            $"({session.PlayerId}@{session.GuildId}): {flushEx.Message}");
+                    }
+                }
             }
         }
 
