@@ -62,6 +62,8 @@ public sealed class VampireWizardPersistence
         public string? FinishingSubgroup { get; set; }
         public string? MfSelectedForRemoval { get; set; }
         public string? MfSelectedKind { get; set; }
+        /// <summary>Шаг 5.1: фильтр по стоимости для каталога ДиН (формат: "1-2", "3-4", "5-6" или null=все). Нужен потому, что в каноне V20 Физ-Flaws > 25 опций (лимит Discord SelectMenu).</summary>
+        public string? MfCostBand { get; set; }
         public DateTime SavedAtUtc { get; set; }
     }
 
@@ -173,6 +175,7 @@ public sealed class VampireWizardPersistence
             FinishingSubgroup = s.FinishingSubgroup,
             MfSelectedForRemoval = s.MfSelectedForRemoval,
             MfSelectedKind = s.MfSelectedKind?.ToString(),
+            MfCostBand = s.MfCostBand,
             SavedAtUtc = DateTime.UtcNow,
         };
     }
@@ -223,6 +226,7 @@ public sealed class VampireWizardPersistence
             FinishingSubgroup = dto.FinishingSubgroup,
             MfSelectedForRemoval = dto.MfSelectedForRemoval,
             MfSelectedKind = mfKind,
+            MfCostBand = dto.MfCostBand,
         };
     }
 }

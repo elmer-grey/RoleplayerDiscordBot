@@ -893,7 +893,8 @@ public static class VampireWizardDmHandler
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(
                 session.Draft,
                             session.MfSelectedForRemoval,
-                            session.MfSelectedKind);
+                            session.MfSelectedKind,
+                            session.MfCostBand);
 
                         await ReplaceAsync(dmChannel, session, "", components, embed);
                     }
@@ -1019,7 +1020,8 @@ public static class VampireWizardDmHandler
             var components = VampireWizardComponents.BuildForMeritsFlawsStep(
                 session.Draft,
                             session.MfSelectedForRemoval,
-                            session.MfSelectedKind);
+                            session.MfSelectedKind,
+                            session.MfCostBand);
 
                         await ModifyAsync(dmChannel, session, "", components, embed);
                     }

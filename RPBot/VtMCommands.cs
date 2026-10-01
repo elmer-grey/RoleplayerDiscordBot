@@ -1223,12 +1223,15 @@ public sealed class VampireCommands
                                                                                                         // Переключение раздела: устанавливаем MfSelectedKind и
                                                                                                         // сбрасываем MfSelectedForRemoval — игрок сменил
                                                                                                         // раздел, прошлый выбор мог относиться к другому.
+                                                                                                        // Также сбрасываем MfCostBand — фильтр по стоимости
+                                                                                                        // актуален только в разделе Flaws (там >25 опций).
                                                                                                         lock (session.Gate)
                                                                                                         {
                                                                                                             session.MfSelectedKind = action == VampireWizardAction.FinishingOpenMeritsCatalog
                                                                                                                 ? VampireMfKind.Merit
                                                                                                                 : VampireMfKind.Flaw;
                                                                                                             session.MfSelectedForRemoval = null;
+                                                                                                            session.MfCostBand = null;
                                                                                                         }
                                                                                                         await CommitDraftAsync(component, session);
                                                                                                         try
@@ -2253,6 +2256,30 @@ public sealed class VampireCommands
                                         delaySeconds: 5);
                                     return null;
                                 }
+                                // Специальные значения arg: "band:1-2"/"3-4"/"5-6" —
+                                // не ДиН, а переключение фильтра по стоимости
+                                // (нужно, потому что в разделах Merits/Flaws >25 опций и они
+                                // не помещаются в один Discord SelectMenu).
+                                if (!string.IsNullOrEmpty(arg) && arg.StartsWith("band:"))
+                                {
+                                    var band = arg.Substring("band:".Length);
+                                    lock (session.Gate)
+                                    {
+                                        session.MfCostBand = band;
+                                    }
+                                    await ModifyCurrentWizardStepAsync(component, session);
+                                    return null;
+                                }
+                                // "__clear_band__" — сбросить активный фильтр.
+                                if (arg == "__clear_band__")
+                                {
+                                    lock (session.Gate)
+                                    {
+                                        session.MfCostBand = null;
+                                    }
+                                    await ModifyCurrentWizardStepAsync(component, session);
+                                    return null;
+                                }
                                 VampireMeritsFlawsResolver.Decision mfDec;
                                 lock (session.Gate)
                                 {
@@ -2265,8 +2292,29 @@ public sealed class VampireCommands
                                     await component.FollowupEphemeralAsync("❌ " + mfDec.Message, delaySeconds: 3);
                                     return null;
                                 }
+                                // После успешного добавления фильтр теряет смысл — сбрасываем.
+                                lock (session.Gate)
+                                {
+                                    session.MfCostBand = null;
+                                }
                                 await ModifyCurrentWizardStepAsync(component, session);
                                 await component.FollowupEphemeralAsync($"✅ {mfDec.Message}", delaySeconds: 2);
+                                return null;
+                            }
+
+                        case VampireWizardAction.FinishingMfClearBand:
+                            {
+                                if (session.Step != VampireWizardStep.MeritsFlaws)
+                                {
+                                    await component.FollowupEphemeralAsync(
+                                        "⚠️ Сброс фильтра ДиН доступен только на Шаге 5.1.", delaySeconds: 3);
+                                    return null;
+                                }
+                                lock (session.Gate)
+                                {
+                                    session.MfCostBand = null;
+                                }
+                                await ModifyCurrentWizardStepAsync(component, session);
                                 return null;
                             }
 

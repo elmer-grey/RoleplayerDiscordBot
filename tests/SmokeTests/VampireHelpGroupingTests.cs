@@ -48,11 +48,11 @@ public class VampireHelpGroupingTests : IsolatedDataTestBase
             $"Заголовки должны идти в порядке Физ → Соц → Мент. " +
             $"phys={idxPhys}, soc={idxSoc}, ment={idxMent}");
 
-        // Внутри Ментальных: Восприятие=4 должно идти раньше Хитрости=2.
+        // Внутри Ментальных: Восприятие=4 должно идти раньше Смекалки=2.
         int subIdxMent = txt.IndexOf("**Ментальные:**");
         string afterMent = txt.Substring(subIdxMent);
-        Assert.True(afterMent.IndexOf("Восприятие") < afterMent.IndexOf("Хитрость"),
-            "Внутри категории Ментальные Восприятие=4 должно идти раньше Хитрости=2.");
+        Assert.True(afterMent.IndexOf("Восприятие") < afterMent.IndexOf("Смекалка"),
+            "Внутри категории Ментальные Восприятие=4 должно идти раньше Смекалки=2.");
     }
 
     /// <summary>

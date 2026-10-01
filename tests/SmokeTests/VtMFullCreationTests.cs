@@ -153,16 +153,16 @@ public class VtMFullCreationTests
         draft.Hunger = 1;
         VampireFinishingResolver.EnsureHealth(draft);
 
-        // 5.1 — Flaws 4: Мягкий ум (1) + Забывчивость (1) + Ночные кошмары (2) = 4.
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкий ум").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Забывчивость").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Ночные кошмары").IsSuccess);
+        // 5.1 — Flaws 4: Мягкосердечность (1) + Глубокий сон (1) + Амнезия (2) = 4.
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкосердечность").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Глубокий сон").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Амнезия").IsSuccess);
         Step("5.1 Flaws", $"cost={VampireMeritsFlawsResolver.FlawsCost(draft)}, " +
                             $"EffectivePool={VampireFinishingResolver.EffectiveFreebiePool(draft)}");
 
-        // 5.2 — Merits 5: Концентрация (2) + Бдительный ум (1) + Эйдетическая память (2).
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Концентрация").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Бдительный ум").IsSuccess);
+        // 5.2 — Merits 5: Чуткий сон (2) + Чуткое восприятие (1) + Эйдетическая память (2).
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткий сон").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткое восприятие").IsSuccess);
         Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Эйдетическая память").IsSuccess);
         Step("5.2 Merits", $"MeritsCost={VampireMeritsFlawsResolver.MeritsCost(draft)}, " +
                             $"EffectivePool={VampireFinishingResolver.EffectiveFreebiePool(draft)}");
@@ -329,14 +329,13 @@ public class VtMFullCreationTests
         Assert.True(VampireAdvantagesResolver.IsVirtuesComplete(draft));
 
         // ШАГ 5 — Flaws (4 пункта) + Merits (3 пункта).
-        // Flaws: Забывчивость (1) + Мягкий ум (1) + Некрасивый (1) + Хромота (1) — но
-        // Хромоты нет в каталоге, берём «Медленный рефлекс» (1) — итого 4.
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Забывчивость").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкий ум").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Некрасивый").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Медленный рефлекс").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Бдительный ум").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Концентрация").IsSuccess);
+        // Flaws: Глубокий сон (1) + Мягкосердечность (1) + Уродство (1) + Нервный тик (1) = 4.
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Глубокий сон").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкосердечность").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Уродство").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Нервный тик").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткое восприятие").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткий сон").IsSuccess);
         Step("Шаг 5: пул после Merits/Flaws (сц. B)",
              $"Flaws={VampireMeritsFlawsResolver.FlawsCost(draft)}, " +
              $"Merits={VampireMeritsFlawsResolver.MeritsCost(draft)}, " +
@@ -489,19 +488,19 @@ public class VtMFullCreationTests
         draft.Hunger = 1;
         VampireFinishingResolver.EnsureHealth(draft);
 
-        // 5.1 — Flaws 5: Немой (4) + Мягкий ум (1).
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Немой").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкий ум").IsSuccess);
+        // 5.1 — Flaws 5: Немота (4) + Мягкосердечность (1).
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Немота").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкосердечность").IsSuccess);
         Step("5.1 Flaws (сц. C)",
              $"FlawsCost={VampireMeritsFlawsResolver.FlawsCost(draft)}, " +
              $"EffectivePool={VampireFinishingResolver.EffectiveFreebiePool(draft)}");
         Assert.Equal(5, VampireMeritsFlawsResolver.FlawsCost(draft));
         Assert.Equal(20, VampireFinishingResolver.EffectiveFreebiePool(draft));
 
-        // 5.2 — Merits 6 (макс 7): Ясный ум (3) + Концентрация (2) + Бдительный ум (1).
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Ясный ум").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Концентрация").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Бдительный ум").IsSuccess);
+        // 5.2 — Merits 6 (макс 7): Железная воля (3) + Чуткий сон (2) + Чуткое восприятие (1).
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Железная воля").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткий сон").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткое восприятие").IsSuccess);
         Step("5.2 Merits (сц. C)",
              $"MeritsCost={VampireMeritsFlawsResolver.MeritsCost(draft)}, " +
              $"EffectivePool={VampireFinishingResolver.EffectiveFreebiePool(draft)}");

@@ -177,8 +177,8 @@ public static class VampireHelpVirtuesCatalog
     private static string KindRu(string? kind) => kind?.ToLowerInvariant() switch
     {
         "conscience" => "Совесть",
-        "self_control" or "selfcontrol" => "Самообладание",
-        "courage" => "Храбрость",
+        "self_control" or "selfcontrol" => "Самоконтроль",
+        "courage" => "Смелость",
         _ => kind ?? ""
     };
 }

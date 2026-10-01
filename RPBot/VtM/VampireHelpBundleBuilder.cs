@@ -129,14 +129,14 @@ public static class VampireHelpBundleBuilder
             ("**Социальные:**",      new (string, string, Func<VampireAttributes, int>)[]
             {
                 ("charisma",     "Обаяние",          a => a.Charisma),
-                ("manipulation", "Манипулирование",  a => a.Manipulation),
-                ("appearance",   "Внешность",        a => a.Appearance),
+                ("manipulation", "Манипуляция",      a => a.Manipulation),
+                ("appearance",   "Привлекательность", a => a.Appearance),
             }),
             ("**Ментальные:**",      new (string, string, Func<VampireAttributes, int>)[]
             {
                 ("perception",   "Восприятие",   a => a.Perception),
                 ("intelligence", "Интеллект",    a => a.Intelligence),
-                ("wits",         "Хитрость",     a => a.Wits),
+                ("wits",         "Смекалка",     a => a.Wits),
             }),
         };
 
@@ -183,7 +183,7 @@ public static class VampireHelpBundleBuilder
                 ("intimidation",      "Запугивание",           a => a.Запугивание,            "Таланты"),
                 ("leadership",        "Лидерство",             a => a.Лидерство,              "Таланты"),
                 ("streetwise",        "УличноеЧутьё",          a => a.УличноеЧутьё,           "Таланты"),
-                ("subterfuge",        "ШестоеЧувство",         a => a.ШестоеЧувство,          "Таланты"),
+                ("awareness",         "ШестоеЧувство",         a => a.ШестоеЧувство,          "Таланты"),
 
                 ("animalken",         "ОбращениеСЖивотными",   a => a.ОбращениеСЖивотными,    "Навыки"),
                 ("crafts",            "Ремесло",               a => a.Ремесло,                "Навыки"),
@@ -191,10 +191,9 @@ public static class VampireHelpBundleBuilder
                 ("etiquette",         "Этикет",                a => a.Этикет,                 "Навыки"),
                 ("firearms",          "Стрельба",              a => a.Стрельба,               "Навыки"),
                 ("larceny",           "Воровство",             a => a.Воровство,              "Навыки"),
-                ("martial_arts",      "РукопашныйБой",         a => a.Хитрость,               "Навыки"),
+                ("martial_arts",      "РукопашныйБой",         _ => 0,                        "Навыки"),
                 ("meditation",        "Исполнение",            a => a.Исполнение,             "Навыки"),
                 ("melee",             "Фехтование",            a => a.Фехтование,             "Навыки"),
-                ("performance",       "Выступление",           _ => 0,                        "Навыки"),
                 ("stealth",           "Скрытность",            a => a.Скрытность,             "Навыки"),
                 ("survival",          "Выживание",             a => a.Выживание,              "Навыки"),
 

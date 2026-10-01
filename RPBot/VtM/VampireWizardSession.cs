@@ -303,6 +303,10 @@ public sealed class VampireWizardSession
         /// null означает, что игрок ещё не открыл ни один каталог.</summary>
         public VampireMfKind? MfSelectedKind { get; set; }
 
+        /// <summary>Шаг 5.1: фильтр по стоимости для каталога ДиН (формат: "1-2", "3-4", "5-6" или null=все).
+        /// Применяется, когда опций в выбранной категории > 25 (лимит Discord SelectMenu).</summary>
+        public string? MfCostBand { get; set; }
+
         /// <summary>
         /// Момент, когда сессия была восстановлена с диска после рестарта бота
         /// (UTC). null — сессия либо ещё не поднималась с диска, либо игрок
