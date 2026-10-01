@@ -602,7 +602,7 @@ public static class VampireWizardDmHandler
             {
                 // Сообщение недоступно (404, timeout, нет прав) — fallback.
                 BotLogger.Warn(
-                    LogCategory.Discord,
+                    LogCategory.VtM,
                     $"[WizardModify] ModifyAsync failed for msg={msgId}: {ex.GetType().Name}: {ex.Message}. " +
                     $"Fallback to ReplaceAsync.");
             }
@@ -631,7 +631,7 @@ public static class VampireWizardDmHandler
                 }
                 catch (Exception delEx)
                 {
-                    BotLogger.Warn(LogCategory.Discord,
+                    BotLogger.Warn(LogCategory.VtM,
                         $"[WizardModify] ReplaceAsync: не удалось удалить старое msg={msgId}: {delEx.Message}");
                 }
                 lock (session.Gate)
@@ -642,7 +642,7 @@ public static class VampireWizardDmHandler
             }
             catch (Exception sendEx)
             {
-                BotLogger.Error(LogCategory.Discord,
+                BotLogger.Error(LogCategory.VtM,
                     $"[WizardModify] ReplaceAsync: SendMessageAsync упал — старое DM-сообщение сохранено, новое не отправлено: " +
                     $"{sendEx.GetType().Name}: {sendEx.Message}");
                 // Не бросаем дальше — ModifyAsync не должен валить UI-обработчик.

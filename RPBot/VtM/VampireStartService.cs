@@ -264,7 +264,7 @@ public static class VampireStartService
         CharacterId = Guid.NewGuid(),
         PlayerId = owner.Id,
         PlayerName = owner.Username ?? "",
-        CharacterName = "Тестовый вампир",
+        CharacterName = VampireWizardCommands.DefaultCharacterName,
         Clan = "Вентру",
         Generation = 9,
         Nature = "Архитектор",

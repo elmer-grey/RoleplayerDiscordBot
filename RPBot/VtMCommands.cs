@@ -3158,7 +3158,16 @@ public static class VampireWizardCommands
             var channel = await session.GetOrCreateDmChannelAsync(user);
 
             // Чистим старые ask/error-сообщения.
-            await TryDeletePendingWizardMessagesAsync(channel, session);
+            try
+            {
+                await TryDeletePendingWizardMessagesAsync(channel, session);
+            }
+            catch (Exception delEx)
+            {
+                BotLogger.Warn(LogCategory.VtM,
+                    $"[PromptForAvatar] не удалось зачистить pending-сообщения: " +
+                    $"{delEx.GetType().Name}: {delEx.Message}");
+            }
 
             // Удаляем превью-лист (как это делает PublishFinalSheetAsync).
             if (session.DmMessageId is ulong previewId)
