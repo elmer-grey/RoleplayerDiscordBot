@@ -232,13 +232,13 @@ public static class VampireCreateResolver
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("**Шаг 1 — Концепция персонажа**");
         sb.AppendLine();
-        sb.AppendLine("Заполните 4 обязательных поля (амплуа, клан, маска, натура). Описание — опционально.");
+        sb.AppendLine("Заполните 4 обязательных поля (амплуа, клан, натура, маска). Описание — опционально.");
         sb.AppendLine();
 
         AppendFieldStatus(sb, "Амплуа (concept)", draft.Concept);
         AppendFieldStatus(sb, "Клан (clan)",     draft.Clan);
-        AppendFieldStatus(sb, "Маска (demeanor)", draft.Demeanor);
         AppendFieldStatus(sb, "Натура (nature)",  draft.Nature);
+        AppendFieldStatus(sb, "Маска (demeanor)", draft.Demeanor);
         AppendFieldStatus(sb, "Хроника (chronicle)", draft.Chronicle, optional: true);
         AppendFieldStatus(sb, "Сир (sire)",      draft.Sire, optional: true);
         sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой выше; 3–15)_");

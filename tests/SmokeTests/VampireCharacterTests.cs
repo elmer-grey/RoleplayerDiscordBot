@@ -85,7 +85,7 @@ public class VampireCharacterTests
             Hunger = 3,
             Attributes = new() { ["Сила"] = 3, ["Драка"] = 2 },
             Abilities = new() { "Стремительность", "Запугивание" },
-            Backgrounds = new() { ["Стая"] = 1 },
+            Backgrounds = new() { ["Стадо"] = 1 },
             Virtues = new() { ["Совесть"] = 3 }
         };
 
@@ -100,7 +100,7 @@ public class VampireCharacterTests
         Assert.Equal(2, restored.Attributes["Драка"]);
         Assert.Equal(2, restored.Abilities.Count);
         Assert.Single(restored.Backgrounds);
-                    Assert.Equal(1, restored.Backgrounds["Стая"]);
+        Assert.Equal(1, restored.Backgrounds["Стадо"]);
                     Assert.Equal(3, restored.Virtues["Совесть"]);
     }
 
@@ -179,9 +179,7 @@ public class VampireCharacterTests
         Assert.Equal(2, restored.Merits["Острые чувства"]);
         Assert.Equal(3, restored.Merits["Связи"]);
         Assert.Equal(2, restored.Flaws["Заразный укус"]);
-    }
-
-    [Fact]
+    }    [Fact]
     public void Json_Legacy_WithoutV20Fields_DeserializesWithDefaults()
     {
         // JSON без новых полей (старый формат) → все V20-поля = default.

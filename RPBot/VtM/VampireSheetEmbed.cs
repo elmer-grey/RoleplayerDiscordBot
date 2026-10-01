@@ -344,7 +344,7 @@ public static class VampireSheetEmbed
             sb.Append("`").Append(PadRight(name, 13)).Append("` ");
             // Привлекательность у Носферату/Самеди зачёркнута изъяном клана (всегда 0).
             if (name == "Привлекательность"
-                && (c.Clan == "Носферату" || c.Clan == "Последователь Сета"))
+                && VampireParameterCatalog.NormalizeClan(c.Clan) is "Носферату" or "Последователи Сета")
             {
                 sb.Append("̶○̶○̶○̶○̶○̶ (зачёркнуто изъяном)");
             }

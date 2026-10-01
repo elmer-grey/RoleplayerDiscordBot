@@ -349,8 +349,8 @@ public class VampireAdvantagesTests
     public void Background_AddTwiceSameName_Rejected()
     {
         var d = NewDraft();
-        VampireAdvantagesResolver.AddBackground(d, "Стая");
-        var dup = VampireAdvantagesResolver.AddBackground(d, "Стая");
+        VampireAdvantagesResolver.AddBackground(d, "Стадо");
+        var dup = VampireAdvantagesResolver.AddBackground(d, "Стадо");
         Assert.False(dup.IsSuccess);
         Assert.Equal(VampireAdvantagesResolver.Failure.BackgroundAlreadyExists, dup.Failure);
     }
@@ -359,9 +359,9 @@ public class VampireAdvantagesTests
     public void Background_Remove_FreesPool()
     {
         var d = NewDraft();
-        VampireAdvantagesResolver.AddBackground(d, "Стая");
-        VampireAdvantagesResolver.AddBackground(d, "Ресурсы");
-        Assert.True(VampireAdvantagesResolver.RemoveBackground(d, "Стая").IsSuccess);
+        VampireAdvantagesResolver.AddBackground(d, "Стадо");
+        VampireAdvantagesResolver.AddBackground(d, "Богатство");
+        Assert.True(VampireAdvantagesResolver.RemoveBackground(d, "Стадо").IsSuccess);
         Assert.Equal(1, VampireAdvantagesResolver.TotalBackgroundSpent(d));
     }
 
@@ -428,10 +428,10 @@ public class VampireAdvantagesTests
     public void Background_Rename_UpdatesDictKey()
     {
         var d = NewDraft();
-        VampireAdvantagesResolver.AddBackground(d, "Стая");
-        Assert.True(VampireAdvantagesResolver.RenameBackground(d, "Стая", "Ресурсы").IsSuccess);
-        Assert.Equal(1, VampireAdvantagesResolver.GetBackgroundRank(d, "Ресурсы"));
-        Assert.False(d.Backgrounds.ContainsKey("Стая"));
+        VampireAdvantagesResolver.AddBackground(d, "Стадо");
+        Assert.True(VampireAdvantagesResolver.RenameBackground(d, "Стадо", "Богатство").IsSuccess);
+        Assert.Equal(1, VampireAdvantagesResolver.GetBackgroundRank(d, "Богатство"));
+        Assert.False(d.Backgrounds.ContainsKey("Стадо"));
     }
 
     [Fact]
@@ -788,34 +788,35 @@ public class VampireAdvantagesTests
             Assert.Equal("Затмение", d.CaitiffDisciplineRenames["Дисциплина 3"]);
         }
 
-    // ── Каталог: стандартные фоны VtM V20 (13 шт.) ────────────────────
+    // ── Каталог: стандартные фоны VtM V20 (14 шт.) ────────────────────
 
     [Fact]
-    public void Catalog_Backgrounds_HasAllThirteenStandardV20Backgrounds()
+    public void Catalog_Backgrounds_HasAllFourteenStandardV20Backgrounds()
     {
-        // VtM V20 стр. 119-125: 13 стандартных фонов.
+        // VtM V20 стр. 116-124: 14 стандартных фонов (12 общих + 2 шабашитских).
         var bgs = VampireParameterCatalog.Backgrounds;
-        Assert.Equal(13, bgs.Count);
+        Assert.Equal(14, bgs.Count);
     }
 
     [Fact]
     public void Catalog_Backgrounds_ContainsExpectedNames()
     {
         var bgs = VampireParameterCatalog.Backgrounds;
-        // Обязательные пункты по книге (см. bg-step42-fix — Тремер-пример).
-        Assert.Contains("Связи", bgs);
-        Assert.Contains("Наставник", bgs);
-        Assert.Contains("Наследие", bgs);
-        Assert.Contains("Поколение", bgs);
-        Assert.Contains("Спутники", bgs);
+        // Канонические имена V20 (см. rules-source/v20_pages110-138.txt, «Факты биографии»).
+        Assert.Contains("Альтер эго", bgs);
+        Assert.Contains("Богатство", bgs);
         Assert.Contains("Влияние", bgs);
+        Assert.Contains("Домен", bgs);
+        Assert.Contains("Информаторы", bgs);
+        Assert.Contains("Ментор", bgs);
+        Assert.Contains("Обряды", bgs);
+        Assert.Contains("Подручные", bgs);
+        Assert.Contains("Поколение", bgs);
+        Assert.Contains("Слава", bgs);
         Assert.Contains("Союзники", bgs);
-        Assert.Contains("Ресурсы", bgs);
         Assert.Contains("Стадо", bgs);
-        Assert.Contains("Слухи", bgs);
-        Assert.Contains("Оккультное", bgs);
-        Assert.Contains("Известность", bgs);
-        Assert.Contains("Секта", bgs);
+        Assert.Contains("Статус", bgs);
+        Assert.Contains("Членство в Чёрной Руке", bgs);
     }
 
     [Fact]
@@ -829,9 +830,9 @@ public class VampireAdvantagesTests
     [Fact]
     public void Catalog_IsValidBackground_AcceptsCanonicalNames()
     {
-        Assert.True(VampireParameterCatalog.IsValidBackground("Связи"));
-        Assert.True(VampireParameterCatalog.IsValidBackground("связи"));   // регистронезависимо
-        Assert.True(VampireParameterCatalog.IsValidBackground("Наследие"));
+        Assert.True(VampireParameterCatalog.IsValidBackground("Информаторы"));
+        Assert.True(VampireParameterCatalog.IsValidBackground("информаторы"));   // регистронезависимо
+        Assert.True(VampireParameterCatalog.IsValidBackground("Членство в Чёрной Руке"));
     }
 
     [Fact]
@@ -849,7 +850,7 @@ public class VampireAdvantagesTests
         Assert.Equal(
             VampireParameterCatalog.Backgrounds,
             VampireAdvantagesCatalog.StandardBackgrounds);
-        Assert.True(VampireAdvantagesCatalog.IsStandardBackground("Связи"));
+        Assert.True(VampireAdvantagesCatalog.IsStandardBackground("Информаторы"));
         Assert.False(VampireAdvantagesCatalog.IsStandardBackground(""));
     }
 }

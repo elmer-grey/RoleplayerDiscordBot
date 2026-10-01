@@ -30,15 +30,16 @@ public sealed class VampireBackgroundsJsonConverter : JsonConverter<Dictionary<s
 
         if (reader.TokenType == JsonTokenType.StartArray)
         {
-            // Устаревший формат: ["Стая", "Ресурсы 2"].
+            // Устаревший формат: ["Стая", "Ресурсы 2", "Наставник 3"].
             var list = JsonSerializer.Deserialize<List<string>>(ref reader, options)
                        ?? new List<string>();
             var result = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var raw in list)
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
-                var (name, rank) = SplitLegacyEntry(raw.Trim());
-                if (string.IsNullOrEmpty(name)) continue;
+                var (legacyName, rank) = SplitLegacyEntry(raw.Trim());
+                if (string.IsNullOrEmpty(legacyName)) continue;
+                var name = MigrateLegacyName(legacyName);
                 // Дубликат имени — суммировать ранги (cap 5 берётся на стороне резолвера).
                 if (result.TryGetValue(name, out var prev))
                     result[name] = Math.Clamp(prev + rank, 1, 5);
@@ -55,11 +56,12 @@ public sealed class VampireBackgroundsJsonConverter : JsonConverter<Dictionary<s
             {
                 if (reader.TokenType == JsonTokenType.EndObject) break;
                 if (reader.TokenType != JsonTokenType.PropertyName) continue;
-                var name = reader.GetString();
-                if (string.IsNullOrWhiteSpace(name)) { reader.Skip(); continue; }
+                var rawName = reader.GetString();
+                if (string.IsNullOrWhiteSpace(rawName)) { reader.Skip(); continue; }
                 reader.Read();
                 int rank = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var v)
                     ? v : 1;
+                var name = MigrateLegacyName(rawName.Trim());
                 result[name] = Math.Clamp(rank, 1, 5);
             }
             return result;
@@ -111,4 +113,29 @@ public sealed class VampireBackgroundsJsonConverter : JsonConverter<Dictionary<s
         }
         return (entry, 1);
     }
+
+    /// <summary>
+    /// Словарь устаревших имён фонов, встречавшихся в боте до выхода канонического
+    /// списка V20 (см. <see cref="VampireParameterCatalog.Backgrounds"/>). При чтении
+    /// JSON-листов, сохранённых старой версией, эти имена маппятся на канонические,
+    /// чтобы прежние персонажи не теряли свои факты биографии.
+    /// </summary>
+    private static readonly Dictionary<string, string> LegacyNameMap =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Стая"]            = "Стадо",
+            ["Ресурсы"]         = "Богатство",
+            ["Наставник"]       = "Ментор",
+            ["Связи"]           = "Информаторы",
+            ["Известность"]     = "Слава",
+            ["Спутники"]        = "Подручные",
+            ["Наследие"]        = "Поколение",
+            ["Слухи"]           = "Домен",
+            ["Оккультное"]      = "Альтер эго",
+            ["Секта"]           = "Статус",
+        };
+
+    /// <summary>Преобразовать устаревшее имя фона в каноническое (V20).</summary>
+    private static string MigrateLegacyName(string legacyName)
+        => LegacyNameMap.TryGetValue(legacyName, out var canon) ? canon : legacyName;
 }

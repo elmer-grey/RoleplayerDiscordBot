@@ -21,7 +21,7 @@ public class MeritsFlawsFreebieImpactTests
         var poolBefore = VampireFinishingResolver.RemainingFreebies(d);
         _out.WriteLine($"Пул до Flaw: {poolBefore}");
 
-        VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");        // cost 1
+        VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");        // cost 2
         VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Глубокий сон");     // cost 1
 
         var poolAfter = VampireFinishingResolver.RemainingFreebies(d);
@@ -29,8 +29,8 @@ public class MeritsFlawsFreebieImpactTests
         _out.WriteLine($"Пул после 2 Flaw (cost {flawsCost}): {poolAfter}");
 
         Assert.Equal(15, poolBefore);
-        Assert.Equal(2, flawsCost);
-        Assert.Equal(17, poolAfter); // 15 + 2
+        Assert.Equal(3, flawsCost);
+        Assert.Equal(18, poolAfter); // 15 + 3
     }
 
     [Fact]
@@ -91,11 +91,11 @@ public class MeritsFlawsFreebieImpactTests
         // Берём 5 Flaw по 1 + 1 Flaw за 2 = 7 пунктов ровно (правило V20 стр. 86).
         string[] oneDotFlaws =
         {
-            "Уродство",
             "Глубокий сон",
             "Нервный тик",
-            "Плохое зрение",
             "Мягкосердечность",
+            "Дефект речи",
+            "Кошмары",
         };
         foreach (var f in oneDotFlaws)
         {
@@ -140,7 +140,7 @@ public class MeritsFlawsFreebieImpactTests
         var d = new VampireCharacter { Clan = "Носферату" };
         string[] oneDotFlaws =
         {
-            "Уродство", "Глубокий сон", "Нервный тик", "Плохое зрение", "Мягкосердечность",
+            "Глубокий сон", "Нервный тик", "Мягкосердечность", "Дефект речи", "Кошмары",
         };
         foreach (var f in oneDotFlaws)
             VampireMeritsFlawsResolver.AddFlawFromCatalog(d, f);
@@ -157,7 +157,7 @@ public class MeritsFlawsFreebieImpactTests
         var d = new VampireCharacter { Clan = "Носферату" };
         VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");
         VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Глубокий сон");
-        Assert.Equal(17, VampireFinishingResolver.RemainingFreebies(d));
+        Assert.Equal(18, VampireFinishingResolver.RemainingFreebies(d));
 
         VampireMeritsFlawsResolver.RemoveFlaw(d, "Уродство");
         Assert.Equal(16, VampireFinishingResolver.RemainingFreebies(d));
@@ -185,32 +185,32 @@ public class MeritsFlawsFreebieImpactTests
     public void EffectiveFreebiePool_IncludesAll()
     {
         var d = new VampireCharacter { Clan = "Носферату" };
-        VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");                // +1
+        VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");                // +2
         VampireMeritsFlawsResolver.AddMerit(d, "Чуткое восприятие", cost: 1);          // −1
-        // Эффективный пул: 15 + 1 − 1 = 15.
-        Assert.Equal(15, VampireFinishingResolver.EffectiveFreebiePool(d));
+        // Эффективный пул: 15 + 2 − 1 = 16.
+        Assert.Equal(16, VampireFinishingResolver.EffectiveFreebiePool(d));
         // Consumed = 0 (Merit учтён в потолке, AllocateFreebie ещё не вызывался).
-        // Remaining = 15 − 0 = 15.
-        Assert.Equal(15, VampireFinishingResolver.RemainingFreebies(d));
+        // Remaining = 16 − 0 = 16.
+        Assert.Equal(16, VampireFinishingResolver.RemainingFreebies(d));
     }
 
     [Fact]
     public void AllocateFreebie_AfterMeritsAndFlaws_UsesEffectivePool()
     {
         var d = new VampireCharacter { Clan = "Носферату" };
-        // Берём 1 Flaw (+1) и 1 Merit (−1) → EffectivePool остаётся 15.
+        // Берём 1 Flaw (+2) и 1 Merit (−1) → EffectivePool = 16.
         VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");
         VampireMeritsFlawsResolver.AddMerit(d, "Чуткое восприятие", cost: 1);
 
         // Тратим: Атрибут 5 + Способность 2 + Дисциплина 7 = 14.
         // Consumed = 14 (Merit учтён в потолке, не здесь).
-        // Remaining = 15 − 14 = 1.
+        // Remaining = 16 − 14 = 2.
         Assert.True(VampireFinishingResolver.AllocateFreebie(d, VampireFinishingResolver.FreebieTarget.Attribute, "Сила", out _).IsSuccess);
         Assert.True(VampireFinishingResolver.AllocateFreebie(d, VampireFinishingResolver.FreebieTarget.Ability, "Атлетика", out _).IsSuccess);
         Assert.True(VampireFinishingResolver.AllocateFreebie(d, VampireFinishingResolver.FreebieTarget.Discipline, "Мощь", out _).IsSuccess);
-        Assert.Equal(1, VampireFinishingResolver.RemainingFreebies(d));
+        Assert.Equal(2, VampireFinishingResolver.RemainingFreebies(d));
 
-        // Тратим последний 1 пункт (Background = 1) → 0.
+        // Тратим 1 пункт (Background = 1) → 1.
         Assert.True(VampireFinishingResolver.AllocateFreebie(d, VampireFinishingResolver.FreebieTarget.Background, "Богатство", out _).IsSuccess);
 
         // Попытка взять ещё — отказ.
@@ -220,8 +220,10 @@ public class MeritsFlawsFreebieImpactTests
 
         _out.WriteLine($"После всех spent: Effective={VampireFinishingResolver.EffectiveFreebiePool(d)}, " +
                        $"Remaining={VampireFinishingResolver.RemainingFreebies(d)}");
-        Assert.Equal(0, VampireFinishingResolver.RemainingFreebies(d));
-        Assert.True(VampireFinishingResolver.FreebiesExhausted(d));
+        // После Background=1 остаётся 16 − 15 = 1 пункт (Merit «Чуткое восприятие» −1,
+        // Flaw «Уродство» +2 → потолок 16, потрачено 15).
+        Assert.Equal(1, VampireFinishingResolver.RemainingFreebies(d));
+        Assert.False(VampireFinishingResolver.FreebiesExhausted(d));
     }
 }
 

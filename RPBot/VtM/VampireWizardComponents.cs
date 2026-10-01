@@ -302,12 +302,12 @@ public static class VampireWizardComponents
                   .WithButton(clanDone ? FieldLabel("✓ Клан", "clan", "клан") : FieldLabel("Клан", "clan", "клан"),
                         BuildCustomId(VampireWizardAction.SetClan, draft.CharacterId),
                         ButtonStyle.Secondary, disabled: FieldDisabled("clan"), row: 0)
-                  .WithButton(demeanorDone ? FieldLabel("✓ Маска", "demeanor", "маска") : FieldLabel("Маска", "demeanor", "маска"),
-                        BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId),
-                        ButtonStyle.Secondary, disabled: FieldDisabled("demeanor"), row: 0)
                   .WithButton(natureDone ? FieldLabel("✓ Натура", "nature", "натура") : FieldLabel("Натура", "nature", "натура"),
                         BuildCustomId(VampireWizardAction.SetNature, draft.CharacterId),
                         ButtonStyle.Secondary, disabled: FieldDisabled("nature"), row: 0)
+                  .WithButton(demeanorDone ? FieldLabel("✓ Маска", "demeanor", "маска") : FieldLabel("Маска", "demeanor", "маска"),
+                        BuildCustomId(VampireWizardAction.SetDemeanor, draft.CharacterId),
+                        ButtonStyle.Secondary, disabled: FieldDisabled("demeanor"), row: 0)
                   .WithButton(chronicleDone ? FieldLabel("✓ Хроника", "chronicle", "хроника") : FieldLabel("Хроника", "chronicle", "хроника"),
                         BuildCustomId(VampireWizardAction.SetChronicle, draft.CharacterId),
                         ButtonStyle.Secondary, disabled: FieldDisabled("chronicle"), row: 0);
@@ -1844,7 +1844,7 @@ public static class VampireWizardComponents
             private static int GetBaseValue(VampireCharacter draft, string name)
             {
                 if (name == "Привлекательность"
-                    && (draft.Clan == "Носферату" || draft.Clan == "Последователь Сета"))
+                    && VampireParameterCatalog.NormalizeClan(draft.Clan) is "Носферату" or "Последователи Сета")
                 {
                     return 0;
                 }

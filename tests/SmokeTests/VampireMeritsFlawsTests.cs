@@ -143,7 +143,7 @@ namespace SmokeTests
             var d = NewDraft();
             var r = VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");
             Assert.True(r.IsSuccess, r.Message);
-            Assert.Equal(1, d.Flaws["Уродство"]);
+            Assert.Equal(2, d.Flaws["Уродство"]);
         }
 
         [Fact]
@@ -173,8 +173,8 @@ namespace SmokeTests
         {
             var d = NewDraft();
             VampireMeritsFlawsResolver.AddMeritFromCatalog(d, "Чуткое восприятие"); // 1
-            VampireMeritsFlawsResolver.AddMeritFromCatalog(d, "Гигант");            // 3
-            Assert.Equal(4, VampireMeritsFlawsResolver.MeritsCost(d));
+            VampireMeritsFlawsResolver.AddMeritFromCatalog(d, "Гигант");            // 4
+            Assert.Equal(5, VampireMeritsFlawsResolver.MeritsCost(d));
             Assert.Equal(2, VampireMeritsFlawsResolver.MeritsCount(d));
         }
 
@@ -182,9 +182,9 @@ namespace SmokeTests
         public void FlawsCost_SumsAll()
         {
             var d = NewDraft();
-            VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");            // 1
+            VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство");            // 2
             VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Вспыльчивость");      // 2
-            Assert.Equal(3, VampireMeritsFlawsResolver.FlawsCost(d));
+            Assert.Equal(4, VampireMeritsFlawsResolver.FlawsCost(d));
             Assert.Equal(2, VampireMeritsFlawsResolver.FlawsCount(d));
         }
 

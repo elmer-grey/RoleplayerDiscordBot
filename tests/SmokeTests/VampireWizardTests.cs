@@ -25,10 +25,11 @@ public class VampireWizardTests : IsolatedDataTestBase
     [Fact]
     public void Catalog_HasAll14CanonicalV20Clans()
     {
+        // V20 (стр. 85, обзор кланов) — канонические имена во множественном числе.
         var expected = new[]
         {
-            "Ассамит", "Бруха", "Вентру", "Гангрел", "Джованни", "Каитиф",
-            "Ласомбра", "Малкавиан", "Носферату", "Последователь Сета",
+            "Ассамиты", "Бруха", "Вентру", "Гангрелы", "Джованни", "Каитифы",
+            "Ласомбра", "Малкавиане", "Носферату", "Последователи Сета",
             "Равнос", "Тореадор", "Тремер", "Цимисхи",
         };
         foreach (var name in expected)
@@ -40,6 +41,31 @@ public class VampireWizardTests : IsolatedDataTestBase
     }
 
     [Fact]
+    public void Catalog_NormalizeClan_AcceptsBothSingularAndPlural()
+    {
+        // На Шаге 1 пользователь может ввести как каноническое множественное,
+        // так и разговорное единственное — оба варианта должны нормализоваться.
+        Assert.Equal("Ассамиты",        VampireParameterCatalog.NormalizeClan("Ассамит"));
+        Assert.Equal("Ассамиты",        VampireParameterCatalog.NormalizeClan("Ассамиты"));
+        Assert.Equal("Гангрелы",        VampireParameterCatalog.NormalizeClan("Гангрел"));
+        Assert.Equal("Гангрелы",        VampireParameterCatalog.NormalizeClan("Гангрелы"));
+        Assert.Equal("Каитифы",         VampireParameterCatalog.NormalizeClan("Каитиф"));
+        Assert.Equal("Каитифы",         VampireParameterCatalog.NormalizeClan("Каитифы"));
+        Assert.Equal("Малкавиане",      VampireParameterCatalog.NormalizeClan("Малкавиан"));
+        Assert.Equal("Малкавиане",      VampireParameterCatalog.NormalizeClan("Малкавиане"));
+        Assert.Equal("Последователи Сета", VampireParameterCatalog.NormalizeClan("Последователь Сета"));
+        Assert.Equal("Последователи Сета", VampireParameterCatalog.NormalizeClan("Последователи Сета"));
+        // Неизменяемые формы.
+        Assert.Equal("Вентру",          VampireParameterCatalog.NormalizeClan("Вентру"));
+        Assert.Equal("Носферату",       VampireParameterCatalog.NormalizeClan("Носферату"));
+        Assert.Equal("Тремер",          VampireParameterCatalog.NormalizeClan("Тремер"));
+        // Регистр игнорируется.
+        Assert.Equal("Гангрелы",        VampireParameterCatalog.NormalizeClan("ГАНГРЕЛ"));
+        // Мусор — null.
+        Assert.Null(VampireParameterCatalog.NormalizeClan("Танкреди"));
+    }
+
+    [Fact]
     public void Catalog_InvalidClan_ReturnsFalse()
     {
         Assert.False(VampireParameterCatalog.IsValidClan("Танкреди"));
@@ -47,20 +73,20 @@ public class VampireWizardTests : IsolatedDataTestBase
     }
 
     [Theory]
-    [InlineData("Ассамит",          "Стремительность,Сокрытие,Упокоение")]
-    [InlineData("Бруха",            "Стремительность,Мощь,Величие")]
-    [InlineData("Вентру",           "Доминирование,Стойкость,Величие")]
-    [InlineData("Гангрел",          "Анимализм,Стойкость,Метаморфозы")]
-    [InlineData("Джованни",         "Доминирование,Некромантия,Мощь")]
-    [InlineData("Каитиф",           "")]
-    [InlineData("Ласомбра",         "Доминирование,Затмение,Мощь")]
-    [InlineData("Малкавиан",        "Ясновидение,Помешательство,Сокрытие")]
-    [InlineData("Носферату",        "Анимализм,Сокрытие,Мощь")]
-    [InlineData("Последователь Сета", "Сокрытие,Величие,Серпентис")]
-    [InlineData("Равнос",           "Анимализм,Фантасмагория,Стойкость")]
-    [InlineData("Тореадор",         "Ясновидение,Стремительность,Величие")]
-    [InlineData("Тремер",           "Ясновидение,Доминирование,Тауматургия")]
-    [InlineData("Цимисхи",          "Анимализм,Ясновидение,Преображение")]
+    [InlineData("Ассамиты",          "Стремительность,Сокрытие,Упокоение")]
+    [InlineData("Бруха",             "Стремительность,Мощь,Величие")]
+    [InlineData("Вентру",            "Доминирование,Стойкость,Величие")]
+    [InlineData("Гангрелы",          "Анимализм,Стойкость,Метаморфозы")]
+    [InlineData("Джованни",          "Доминирование,Некромантия,Мощь")]
+    [InlineData("Каитифы",           "")]
+    [InlineData("Ласомбра",          "Доминирование,Затмение,Мощь")]
+    [InlineData("Малкавиане",        "Ясновидение,Помешательство,Сокрытие")]
+    [InlineData("Носферату",         "Анимализм,Сокрытие,Мощь")]
+    [InlineData("Последователи Сета", "Сокрытие,Величие,Серпентис")]
+    [InlineData("Равнос",            "Анимализм,Фантасмагория,Стойкость")]
+    [InlineData("Тореадор",          "Ясновидение,Стремительность,Величие")]
+    [InlineData("Тремер",            "Ясновидение,Доминирование,Тауматургия")]
+    [InlineData("Цимисхи",           "Анимализм,Ясновидение,Преображение")]
     public void Catalog_GetClanDisciplines_MatchesV20Pdf(string clan, string expectedCsv)
     {
         var actual = VampireParameterCatalog.GetClanDisciplines(clan);
@@ -70,11 +96,27 @@ public class VampireWizardTests : IsolatedDataTestBase
         Assert.Equal(expected, actual.ToArray());
     }
 
+    [Theory]
+    [InlineData("Ассамит")]   // единственное → канонические дисциплины
+    [InlineData("Гангрел")]
+    [InlineData("Каитиф")]
+    [InlineData("Малкавиан")]
+    [InlineData("Последователь Сета")]
+    public void Catalog_GetClanDisciplines_AcceptsSingularInput(string singular)
+    {
+        var canonical = VampireParameterCatalog.NormalizeClan(singular)!;
+        var fromSingular = VampireParameterCatalog.GetClanDisciplines(singular);
+        var fromCanonical = VampireParameterCatalog.GetClanDisciplines(canonical);
+        Assert.Equal(fromCanonical, fromSingular);
+    }
+
     [Fact]
     public void Catalog_CaitiffHasNoClanDisciplines()
     {
-        var d = VampireParameterCatalog.GetClanDisciplines("Каитиф");
+        var d = VampireParameterCatalog.GetClanDisciplines("Каитифы");
         Assert.Empty(d);
+        // Разговорная форма тоже работает.
+        Assert.Empty(VampireParameterCatalog.GetClanDisciplines("Каитиф"));
     }
 
     [Fact]
@@ -145,7 +187,8 @@ public class VampireWizardTests : IsolatedDataTestBase
     {
         var d = NewDraft();
         VampireCreateResolver.ApplyConceptField(d, "clan", "Каитиф");
-        Assert.Equal("Каитиф", d.Clan);
+        // После нормализации имя клана приводится к канонической форме V20 («Каитифы»).
+        Assert.Equal("Каитифы", d.Clan);
     }
 
     [Fact]

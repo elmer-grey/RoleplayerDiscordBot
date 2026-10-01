@@ -30,16 +30,16 @@ public class VampireClanFlawCatalogTests : IsolatedDataTestBase
     }
 
     [Theory]
-    [InlineData("Ассамит")]
+    [InlineData("Ассамиты")]
     [InlineData("Бруха")]
     [InlineData("Вентру")]
-    [InlineData("Гангрел")]
+    [InlineData("Гангрелы")]
     [InlineData("Джованни")]
-    [InlineData("Каитиф")]
+    [InlineData("Каитифы")]
     [InlineData("Ласомбра")]
-    [InlineData("Малкавиан")]
+    [InlineData("Малкавиане")]
     [InlineData("Носферату")]
-    [InlineData("Последователь Сета")]
+    [InlineData("Последователи Сета")]
     [InlineData("Равнос")]
     [InlineData("Тореадор")]
     [InlineData("Тремер")]
@@ -47,6 +47,18 @@ public class VampireClanFlawCatalogTests : IsolatedDataTestBase
     public void FindByName_ReturnsKnownClan(string clan)
     {
         Assert.NotNull(VampireClanFlawCatalog.FindByName(clan));
+    }
+
+    [Theory]
+    [InlineData("Ассамит")]              // единственное число — допустимая форма ввода
+    [InlineData("Гангрел")]
+    [InlineData("Каитиф")]
+    [InlineData("Малкавиан")]
+    [InlineData("Последователь Сета")]
+    public void FindByName_AcceptsSingularInput(string singular)
+    {
+        // На Шаге 1 пользователь может ввести единственное число — каталог должен найти.
+        Assert.NotNull(VampireClanFlawCatalog.FindByName(singular));
     }
 
     [Fact]

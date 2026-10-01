@@ -128,12 +128,12 @@ public class VtMFullCreationTests
         Assert.True(VampireAdvantagesResolver.IsDisciplinesComplete(draft));
 
         // 4.2 — ФАКТЫ БИОГРАФИИ (пул 5).
-        //   Связи 2, Наставник 1, Архив 1, Влияние 1.
-        VampireAdvantagesResolver.AddBackground(draft, "Связи");
-        VampireAdvantagesResolver.AddBackground(draft, "Наставник");
-        VampireAdvantagesResolver.AddBackground(draft, "Архив");
+        //   Информаторы 2, Ментор 1, Альтер эго 1, Влияние 1.
+        VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
+        VampireAdvantagesResolver.AddBackground(draft, "Ментор");
+        VampireAdvantagesResolver.AddBackground(draft, "Альтер эго");
         VampireAdvantagesResolver.AddBackground(draft, "Влияние");
-        VampireAdvantagesResolver.IncrementBackground(draft, "Связи");   // 1→2
+        VampireAdvantagesResolver.IncrementBackground(draft, "Информаторы");   // 1→2
         Step("Шаг 4.2", $"spent={VampireAdvantagesResolver.TotalBackgroundSpent(draft)}/5");
         Assert.True(VampireAdvantagesResolver.IsBackgroundsComplete(draft));
 
@@ -174,13 +174,13 @@ public class VtMFullCreationTests
         Assert.Equal(4, draft.Backgrounds.Count);
         Assert.Equal(0, draft.FreebieBackgrounds.Count);
 
-        // Связи 2→3 (+1), Наставник 1→2 (+1), Архив 1→2 (+1) = 3 BG-пункта.
+        // Информаторы 2→3 (+1), Ментор 1→2 (+1), Альтер эго 1→2 (+1) = 3 BG-пункта.
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Связи", out _);   // 2→3
+            VampireFinishingResolver.FreebieTarget.Background, "Информаторы", out _);   // 2→3
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Наставник", out _); // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Ментор", out _); // 1→2
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Архив", out _);    // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Альтер эго", out _);    // 1→2
 
         // Расследование 2→4 (+2) для специализации «улики».
         VampireFinishingResolver.AllocateFreebie(draft,
@@ -311,12 +311,12 @@ public class VtMFullCreationTests
         VampireAdvantagesResolver.IncrementDiscipline(draft, "Мощь");
         Assert.True(VampireAdvantagesResolver.IsDisciplinesComplete(draft));
 
-        // 4.2 — BG (пул 5): Слуги 2 (крысы), Связи 1, Стая 1, Хеймс 1.
-        VampireAdvantagesResolver.AddBackground(draft, "Слуги");
-        VampireAdvantagesResolver.AddBackground(draft, "Связи");
-        VampireAdvantagesResolver.AddBackground(draft, "Стая");
-        VampireAdvantagesResolver.AddBackground(draft, "Хеймс");
-        VampireAdvantagesResolver.IncrementBackground(draft, "Слуги");   // 1→2
+        // 4.2 — BG (пул 5): Подручные 2 (крысы), Информаторы 1, Стадо 1, Домен 1.
+        VampireAdvantagesResolver.AddBackground(draft, "Подручные");
+        VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
+        VampireAdvantagesResolver.AddBackground(draft, "Стадо");
+        VampireAdvantagesResolver.AddBackground(draft, "Домен");
+        VampireAdvantagesResolver.IncrementBackground(draft, "Подручные");   // 1→2
         Assert.True(VampireAdvantagesResolver.IsBackgroundsComplete(draft));
 
         // 4.3 — Добродетели (пул 7): Совесть 2, Самоконтроль 4, Смелость 4.
@@ -329,11 +329,11 @@ public class VtMFullCreationTests
         Assert.True(VampireAdvantagesResolver.IsVirtuesComplete(draft));
 
         // ШАГ 5 — Flaws (4 пункта) + Merits (3 пункта).
-        // Flaws: Глубокий сон (1) + Мягкосердечность (1) + Уродство (1) + Нервный тик (1) = 4.
+        // Flaws: Глубокий сон (1) + Мягкосердечность (1) + Нервный тик (1) + Коротышка (1) = 4.
         Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Глубокий сон").IsSuccess);
         Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Мягкосердечность").IsSuccess);
-        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Уродство").IsSuccess);
         Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Нервный тик").IsSuccess);
+        Assert.True(VampireMeritsFlawsResolver.AddFlawFromCatalog(draft, "Коротышка").IsSuccess);
         Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткое восприятие").IsSuccess);
         Assert.True(VampireMeritsFlawsResolver.AddMeritFromCatalog(draft, "Чуткий сон").IsSuccess);
         Step("Шаг 5: пул после Merits/Flaws (сц. B)",
@@ -347,11 +347,11 @@ public class VtMFullCreationTests
         VampireFinishingResolver.AllocateFreebie(draft,
             VampireFinishingResolver.FreebieTarget.Ability, "Скрытность", out _);
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Слуги", out _);
+            VampireFinishingResolver.FreebieTarget.Background, "Подручные", out _);
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Стая", out _);
+            VampireFinishingResolver.FreebieTarget.Background, "Стадо", out _);
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Хеймс", out _);
+            VampireFinishingResolver.FreebieTarget.Background, "Домен", out _);
         VampireFinishingResolver.AllocateFreebie(draft,
             VampireFinishingResolver.FreebieTarget.Ability, "Бдительность", out _);
         VampireFinishingResolver.AllocateFreebie(draft,
@@ -360,7 +360,7 @@ public class VtMFullCreationTests
             VampireFinishingResolver.FreebieTarget.Virtue,
             VampireParameterCatalog.VirtueSelfControl, out _);
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Связи", out _);
+            VampireFinishingResolver.FreebieTarget.Background, "Информаторы", out _);
         Step("Шаг 5: пул до подтверждения (сц. B)",
              $"Consumed={VampireFinishingResolver.ConsumedFreebies(draft)}, " +
              $"Remaining={VampireFinishingResolver.RemainingFreebies(draft)}, " +
@@ -466,12 +466,12 @@ public class VtMFullCreationTests
         VampireAdvantagesResolver.IncrementDiscipline(draft, "Сокрытие");
         Assert.True(VampireAdvantagesResolver.IsDisciplinesComplete(draft));
 
-        // 4.2 — BG (пул 5): Наставник 2, Наследие 1, Состояние 1, Связи 1.
-        VampireAdvantagesResolver.AddBackground(draft, "Наставник");
-        VampireAdvantagesResolver.AddBackground(draft, "Наследие");
-        VampireAdvantagesResolver.AddBackground(draft, "Состояние");
-        VampireAdvantagesResolver.AddBackground(draft, "Связи");
-        VampireAdvantagesResolver.IncrementBackground(draft, "Наставник"); // 1→2
+        // 4.2 — BG (пул 5): Ментор 2, Поколение 1, Богатство 1, Информаторы 1.
+        VampireAdvantagesResolver.AddBackground(draft, "Ментор");
+        VampireAdvantagesResolver.AddBackground(draft, "Поколение");
+        VampireAdvantagesResolver.AddBackground(draft, "Богатство");
+        VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
+        VampireAdvantagesResolver.IncrementBackground(draft, "Ментор"); // 1→2
         Assert.True(VampireAdvantagesResolver.IsBackgroundsComplete(draft));
 
         // 4.3 — Добродетели (пул 7): Совесть 3, Самоконтроль 3, Смелость 4.
@@ -508,7 +508,7 @@ public class VtMFullCreationTests
         Assert.Equal(14, VampireFinishingResolver.EffectiveFreebiePool(draft));
 
         // 5.3 — Добиваем 14 пунктов:
-        //   Наставник 2→3 (1) + Состояние 1→2 (1) + Связи 1→2 (1) + Наследие 1→2 (1) = 4 BG.
+        //   Ментор 2→3 (1) + Богатство 1→2 (1) + Информаторы 1→2 (1) + Поколение 1→2 (1) = 4 BG.
         //   Оккультизм 3→4 (2, для специализации «ритуалы»).
         //   Эмпатия 3→4 (2, для специализации «безумие»).
         //   Расследование 3→4 (2, для специализации «улики»).
@@ -516,13 +516,13 @@ public class VtMFullCreationTests
         //   Смелость 4→5 (2).
         // Итого 4 + 2 + 2 + 2 + 2 + 2 = 14 — пул добит.
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Наставник", out _);  // 2→3
+            VampireFinishingResolver.FreebieTarget.Background, "Ментор", out _);  // 2→3
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Состояние", out _);   // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Богатство", out _);   // 1→2
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Связи", out _);       // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Информаторы", out _);       // 1→2
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Наследие", out _);    // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Поколение", out _);    // 1→2
         VampireFinishingResolver.AllocateFreebie(draft,
             VampireFinishingResolver.FreebieTarget.Ability, "Оккультизм", out _);     // 3→4
         VampireFinishingResolver.AllocateFreebie(draft,

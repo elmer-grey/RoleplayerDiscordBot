@@ -113,7 +113,7 @@ public class VampireHelpBundleTests : IsolatedDataTestBase
         var bundle = VampireHelpBundleBuilder.Build(c);
         Assert.True(bundle.TryGetValue("archetype", out var txt));
         Assert.Contains("Борец", txt);
-        Assert.Contains("победив в честном поединке", txt);
+        Assert.Contains("ничто не в силах вас одолеть", txt);
     }
 
     /// <summary>Каталог содержит все ожидаемые разделы справки без дублей ключей.</summary>

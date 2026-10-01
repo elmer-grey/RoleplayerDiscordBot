@@ -63,11 +63,12 @@ public static class VampireAdvantagesCatalog
 
     /// <summary>
     /// Получить имена дисциплин, доступные для клана на Шаге 4.
+    /// Принимает и канонические имена («Каитифы»), и единственное число («Каитиф»).
     /// </summary>
     public static IReadOnlyList<string> GetDisciplineSlots(string? clanName)
     {
         if (string.IsNullOrEmpty(clanName)) return System.Array.Empty<string>();
-        if (clanName == "Каитиф") return CaitiffDisciplineSlots;
+        if (IsCaitiff(clanName)) return CaitiffDisciplineSlots;
         var fromClan = VampireParameterCatalog.GetClanDisciplines(clanName);
         return fromClan.Count == 0 ? CaitiffDisciplineSlots : fromClan;
     }
@@ -76,9 +77,13 @@ public static class VampireAdvantagesCatalog
     public static bool HasDisciplineSlots(string? clanName)
         => GetDisciplineSlots(clanName).Count > 0;
 
-    /// <summary>Является ли клан Каитифом (свободный ввод имён дисциплин).</summary>
+    /// <summary>
+    /// Является ли клан Каитифом (свободный ввод имён дисциплин).
+    /// Принимает и «Каитифы» (канон), и «Каитиф» (разговорное) — нормализует через
+    /// <see cref="VampireParameterCatalog.NormalizeClan"/>.
+    /// </summary>
     public static bool IsCaitiff(string? clanName)
-        => !string.IsNullOrEmpty(clanName) && clanName == "Каитиф";
+        => VampireParameterCatalog.NormalizeClan(clanName) == "Каитифы";
 
     /// <summary>
     /// Стандартные имена фонов VtM V20 (13 шт., см. <see cref="VampireParameterCatalog.Backgrounds"/>).

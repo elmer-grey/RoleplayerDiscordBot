@@ -61,7 +61,7 @@ public sealed record AtavismEntry(
     /// <summary>Краткая подпись типа для UI.</summary>
     public string KindLabel => Kind switch
     {
-        AtavismKind.GangrelBeastFeature => "Гангрел",
+        AtavismKind.GangrelBeastFeature => "Гангрелы",
         AtavismKind.DiablerieCraving    => "Людоедство",
         AtavismKind.BerserkPanic        => "Берсерк (Ротшрек)",
         AtavismKind.ClanSpecific        => "Клановый",

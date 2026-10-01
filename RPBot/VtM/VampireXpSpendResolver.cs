@@ -181,11 +181,12 @@ namespace RPBot.VtM
         /// <summary>
         /// Является ли дисциплина клановой для данного персонажа.
         /// Для Каитифа любая дисциплина считается клановой (правило «6 × текущее»).
+        /// Принимает как «Каитифы», так и «Каитиф» (через <see cref="VampireAdvantagesCatalog.IsCaitiff"/>).
         /// </summary>
         public static bool IsClanDisciplineFor(VampireCharacter c, string disciplineName)
         {
             if (c == null || string.IsNullOrEmpty(c.Clan)) return false;
-            if (c.Clan == "Каитиф") return true; // V20 стр. 131
+            if (VampireAdvantagesCatalog.IsCaitiff(c.Clan)) return true; // V20 стр. 131
             var clan = VampireParameterCatalog.GetClanDisciplines(c.Clan);
             return clan.Contains(disciplineName);
         }
@@ -197,7 +198,7 @@ namespace RPBot.VtM
         {
             if (c == null) return 0;
             int current = GetCurrentDisciplineLevel(c, disciplineName);
-            bool isCaitiff = c.Clan == "Каитиф";
+            bool isCaitiff = VampireAdvantagesCatalog.IsCaitiff(c.Clan);
             bool isClan = IsClanDisciplineFor(c, disciplineName);
             return DisciplineXp(current, isCaitiff, isClan);
         }

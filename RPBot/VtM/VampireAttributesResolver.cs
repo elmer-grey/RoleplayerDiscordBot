@@ -176,7 +176,7 @@ public static class VampireAttributesResolver
         public static void ApplyClanRules(VampireCharacter draft)
         {
             if (draft == null) throw new System.ArgumentNullException(nameof(draft));
-            if (draft.Clan == "Носферату" || draft.Clan == "Последователь Сета")
+            if (IsAppearanceClanZero(draft.Clan))
             {
                 if (draft.AttributesStruct.Appearance > 0)
                     draft.AttributesStruct.Appearance = 0;
@@ -530,11 +530,10 @@ public static class VampireAttributesResolver
         return list;
     }
 
-    /// <summary>База: для Привлекательности у Носферату/Самеди = 0, иначе 1.</summary>
+    /// <summary>База: для Привлекательности у Носферату/Последователей Сета = 0, иначе 1.</summary>
     private static int GetBaseValue(VampireCharacter draft, string attributeName)
     {
-        if (attributeName == "Привлекательность"
-            && (draft.Clan == "Носферату" || draft.Clan == "Последователь Сета"))
+        if (attributeName == "Привлекательность" && IsAppearanceClanZero(draft.Clan))
         {
             return 0;
         }
@@ -614,7 +613,7 @@ public static class VampireAttributesResolver
     }
 
     private static bool IsAppearanceClanZero(string? clan)
-        => clan == "Носферату" || clan == "Последователь Сета";
+        => VampireParameterCatalog.NormalizeClan(clan) is "Носферату" or "Последователи Сета";
 
     private static int GetTotalSpent(VampireCharacter draft)
     {

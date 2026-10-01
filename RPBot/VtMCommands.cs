@@ -664,7 +664,7 @@ public sealed class VampireCommands
                                                         var channel = await session.GetOrCreateDmChannelAsync(component.User);
                                                         var ask = await channel.SendMessageAsync(
                                                             "✏️ Введите имя нового факта биографии " +
-                                                            "(например, `Стая`, `Ресурсы`, `Союзники`):\n\n" +
+                                                            "(например, `Стадо`, `Богатство`, `Союзники`):\n\n" +
                                                             "_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
                                                         lock (session.Gate)
                                                         {

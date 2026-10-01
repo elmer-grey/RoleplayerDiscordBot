@@ -75,7 +75,7 @@ namespace RPBot.VtM
         {
             // Поле Clan может быть русским («Гангрел») или английским (fallback).
             var clan = character.Clan?.Trim() ?? "";
-            return string.Equals(clan, "Гангрел", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(VampireParameterCatalog.NormalizeClan(clan), "Гангрелы", StringComparison.Ordinal)
                 || string.Equals(clan, "Gangrel", StringComparison.OrdinalIgnoreCase);
         }
 

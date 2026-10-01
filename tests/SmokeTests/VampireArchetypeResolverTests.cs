@@ -17,22 +17,60 @@ public class VampireArchetypeResolverTests
     // ─── Каталог архетипов ──────────────────────────────────────────────
 
     [Fact]
-    public void Archetypes_ContainsTenItems()
+    public void Archetypes_ContainsFortyTwoItems()
     {
-        Assert.Equal(10, VampireParameterCatalog.Archetypes.Count);
+        Assert.Equal(42, VampireParameterCatalog.Archetypes.Count);
     }
 
     [Theory]
     [InlineData("Автократ")]
     [InlineData("Бонвиван")]
     [InlineData("Борец")]
+    [InlineData("Брюзга")]
+    [InlineData("Бунтарь")]
+    [InlineData("Визионер")]
+    [InlineData("Головорез")]
+    [InlineData("Гуру")]
+    [InlineData("Девиант")]
+    [InlineData("Загадка")]
+    [InlineData("Идеалист")]
+    [InlineData("Исследователь")]
+    [InlineData("Капиталист")]
+    [InlineData("Кающийся грешник")]
     [InlineData("Конформист")]
+    [InlineData("Мазохист")]
+    [InlineData("Махинатор")]
+    [InlineData("Мученик")]
+    [InlineData("Нарцисс")]
+    [InlineData("Наставник")]
+    [InlineData("Непоседа")]
+    [InlineData("Одиночка")]
+    [InlineData("Око бури")]
+    [InlineData("Опекун")]
+    [InlineData("Организатор")]
+    [InlineData("Перфекционист")]
+    [InlineData("Победитель")]
+    [InlineData("Подвижник")]
+    [InlineData("Ребёнок")]
+    [InlineData("Садист")]
+    [InlineData("Солдат")]
+    [InlineData("Сорвиголова")]
+    [InlineData("Социопат")]
+    [InlineData("Судья")]
+    [InlineData("Творец")]
+    [InlineData("Традиционалист")]
+    [InlineData("Трикстер")]
+    [InlineData("Фанатик")]
+    [InlineData("Фрик")]
+    [InlineData("Хамелеон")]
+    [InlineData("Чудовище")]
+    [InlineData("Эгоцентрист")]
+    // Legacy (мигрируют в канон):
     [InlineData("Консерватор")]
     [InlineData("Преступник")]
     [InlineData("Мудрец")]
     [InlineData("Калека")]
     [InlineData("Реформатор")]
-    [InlineData("Традиционалист")]
     public void IsValidArchetype_AcceptsAll(string name)
     {
         Assert.True(VampireParameterCatalog.IsValidArchetype(name));
@@ -56,7 +94,7 @@ public class VampireArchetypeResolverTests
     [InlineData("автократ")]
     [InlineData("Автократ ")]
     [InlineData("АВТОКРАТ")]
-    [InlineData(" мудрец")]
+    [InlineData(" исследователь")]
     public void IsValidArchetype_NormalizesCaseAndWhitespace(string name)
     {
         Assert.True(VampireParameterCatalog.IsValidArchetype(name));
@@ -64,11 +102,11 @@ public class VampireArchetypeResolverTests
     }
 
     [Theory]
-    [InlineData("Автократ", "добившись власти")]
-    [InlineData("Бонвиван", "«отрываясь по полной»")]
-    [InlineData("Борец", "победив в честном поединке")]
-    [InlineData("Мудрец", "узнав новое")]
-    [InlineData("Традиционалист", "придерживаясь традиций")]
+    [InlineData("Автократ",         "властвовать")]
+    [InlineData("Бонвиван",         "наслаждение")]
+    [InlineData("Борец",            "одолеть")]
+    [InlineData("Исследователь",    "загадка")]
+    [InlineData("Традиционалист",   "прежде")]
     public void GetArchetypeRestoreCondition_ReturnsDescription(string name, string expectedContains)
     {
         var desc = VampireParameterCatalog.GetArchetypeRestoreCondition(name);
@@ -101,7 +139,7 @@ public class VampireArchetypeResolverTests
     [Fact]
     public void CanRestore_NoWillpower()
     {
-        var c = MakeChar("Мудрец");
+        var c = MakeChar("Исследователь");
         var result = VampireArchetypeResolver.CanRestore(c, maxWillpower: 0, currentWillpower: 0);
         Assert.Equal(VampireArchetypeResolver.CanRestoreResult.NoWillpower, result);
     }
@@ -112,7 +150,7 @@ public class VampireArchetypeResolverTests
     [InlineData(10, 10)]
     public void CanRestore_AlreadyFull(int max, int current)
     {
-        var c = MakeChar("Мудрец");
+        var c = MakeChar("Исследователь");
         var result = VampireArchetypeResolver.CanRestore(c, max, current);
         Assert.Equal(VampireArchetypeResolver.CanRestoreResult.AlreadyFull, result);
     }
@@ -124,13 +162,13 @@ public class VampireArchetypeResolverTests
     [InlineData(1, 0)]
     public void CanRestore_Allowed_BelowMax(int max, int current)
     {
-        var c = MakeChar("Мудрец");
+        var c = MakeChar("Исследователь");
         var result = VampireArchetypeResolver.CanRestore(c, max, current);
         Assert.Equal(VampireArchetypeResolver.CanRestoreResult.Allowed, result);
     }
 
     [Fact]
-        public void CanRestore_AllTenArchetypes_AreAllowed()
+        public void CanRestore_AllArchetypes_AreAllowed()
         {
             // Без программного лимита: любой заданный архетип даёт Allowed при незаполненной Воле.
             foreach (var name in VampireParameterCatalog.Archetypes)

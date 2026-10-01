@@ -157,28 +157,28 @@ public class VampireAdvantagesDemoTest : IDisposable
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
 
-        VampireAdvantagesResolver.AddBackground(draft, "Соучастники");
+        VampireAdvantagesResolver.AddBackground(draft, "Союзники");
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
         DumpBackgrounds(draft, "Шаг 4.2 — после добавления 1 факта");
 
         // Повысим ранг
-        VampireAdvantagesResolver.IncrementBackground(draft, "Соучастники");
-        Say("=== После +1 ранг «Соучастники» ===");
+        VampireAdvantagesResolver.IncrementBackground(draft, "Союзники");
+        Say("=== После +1 ранг «Союзники» ===");
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
 
         // Добавим ещё пару фактов с разными рангами.
-        VampireAdvantagesResolver.AddBackground(draft, "Ресурсы");
-        VampireAdvantagesResolver.AddBackground(draft, "Контакты");
+        VampireAdvantagesResolver.AddBackground(draft, "Богатство");
+        VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
         Say("=== После добавления 3 фактов ===");
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
         DumpBackgrounds(draft, "Шаг 4.2 — 3/2/1 (распределено 6… нет, поправим)");
 
         // Перераспределим: пул 5, ранги 3+1+1=5.
-        VampireAdvantagesResolver.IncrementBackground(draft, "Соучастники"); // 3
-        Say($"  После +1 к Соучастники: {VampireAdvantagesResolver.GetBackgroundRank(draft, "Соучастники")} (потрачено 5/5)");
+        VampireAdvantagesResolver.IncrementBackground(draft, "Союзники"); // 3
+        Say($"  После +1 к Союзники: {VampireAdvantagesResolver.GetBackgroundRank(draft, "Союзники")} (потрачено 5/5)");
         Say("");
 
         // Попытка добавить ещё один факт — должен быть отказ (пул исчерпан).
@@ -188,20 +188,20 @@ public class VampireAdvantagesDemoTest : IDisposable
         Say("");
 
         // Переименование факта.
-        var rn = VampireAdvantagesResolver.RenameBackground(draft, "Ресурсы", "Богатство");
-        Say($"=== Переименование «Ресурсы» → «Богатство»: {rn.Message} ===");
+        var rn = VampireAdvantagesResolver.RenameBackground(draft, "Богатство", "Домен");
+        Say($"=== Переименование «Богатство» → «Домен»: {rn.Message} ===");
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
 
         // Попытка понизить ранг факта с 1 — должна быть ошибка.
-        var rankDown = VampireAdvantagesResolver.DecrementBackground(draft, "Контакты");
-        Say("=== Попытка понизить ранг факта «Контакты» с 1 ===");
+        var rankDown = VampireAdvantagesResolver.DecrementBackground(draft, "Информаторы");
+        Say("=== Попытка понизить ранг факта «Информаторы» с 1 ===");
         Say($"  Failure={rankDown.Failure}, Message={rankDown.Message}");
         Say("");
 
         // Удаление факта.
-        var rm = VampireAdvantagesResolver.RemoveBackground(draft, "Контакты");
-        Say($"=== Удаление «Контакты»: {rm.Message} ===");
+        var rm = VampireAdvantagesResolver.RemoveBackground(draft, "Информаторы");
+        Say($"=== Удаление «Информаторы»: {rm.Message} ===");
         Say(VampireAdvantagesResolver.BuildBackgroundsStatusMessage(draft));
         Say("");
         DumpBackgrounds(draft, "Шаг 4.2 — после переименования и удаления");
@@ -268,9 +268,9 @@ public class VampireAdvantagesDemoTest : IDisposable
         BumpDisc(draft, slots[0], 1);
         BumpDisc(draft, slots[1], 1);
         BumpDisc(draft, slots[2], 1);
-        VampireAdvantagesResolver.AddBackground(draft, "Соучастники");
-        VampireAdvantagesResolver.AddBackground(draft, "Ресурсы");
-        VampireAdvantagesResolver.AddBackground(draft, "Контакты");
+        VampireAdvantagesResolver.AddBackground(draft, "Союзники");
+        VampireAdvantagesResolver.AddBackground(draft, "Богатство");
+        VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
         // Добродетели: 7 пунктов = Смелость 1→5 (4) + Самоконтроль 1→3 (2) + Совесть 1→2 (1).
         BumpVirtue(draft, VampireParameterCatalog.VirtueCourage, 4);
         BumpVirtue(draft, VampireParameterCatalog.VirtueSelfControl, 2);

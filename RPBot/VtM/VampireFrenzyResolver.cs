@@ -308,7 +308,7 @@ public static class VampireFrenzyResolver
         FrenzyKind kind)
     {
         if (!rollAtavism) return null;
-        if (!string.Equals(character.Clan, "Гангрел", StringComparison.OrdinalIgnoreCase)) return null;
+        if (VampireParameterCatalog.NormalizeClan(character.Clan) != "Гангрелы") return null;
 
         var idx = rng.Next(1, 10); // 1..10
         var pick = picker ?? (i => DefaultAtavisms[(i - 1) % DefaultAtavisms.Count]);

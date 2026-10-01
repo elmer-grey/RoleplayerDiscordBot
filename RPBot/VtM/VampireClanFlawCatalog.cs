@@ -100,12 +100,18 @@ public static class VampireClanFlawCatalog
     public static IReadOnlyList<ClanFlawEntry> All()
         => Load().Clans.OrderBy(c => c.NameRu).ToList();
 
-    /// <summary>Найти запись по русскому имени клана. Регистронезависимо.</summary>
+    /// <summary>
+    /// Найти запись по русскому имени клана. Регистронезависимо.
+    /// Принимает и канонические имена (множественное число, напр. «Гангрелы»),
+    /// и единственное число («Гангрел») — нормализует через
+    /// <see cref="VampireParameterCatalog.NormalizeClan"/>.
+    /// </summary>
     public static ClanFlawEntry? FindByName(string? clanName)
     {
         if (string.IsNullOrWhiteSpace(clanName)) return null;
+        var canonical = VampireParameterCatalog.NormalizeClan(clanName) ?? clanName.Trim();
         return Array.Find(Load().Clans,
-            c => string.Equals(c.NameRu, clanName, StringComparison.OrdinalIgnoreCase));
+            c => string.Equals(c.NameRu, canonical, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Полный текст изъяна клана по имени. Пустая строка для неизвестных.</summary>

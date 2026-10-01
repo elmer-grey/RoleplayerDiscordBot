@@ -36,7 +36,7 @@ public static class VampireHelpCatalog
         VampireHelpDisciplinesCatalog.BuildSection(),
         VampireHelpBackgroundsCatalog.BuildSection(),
         VampireHelpClansCatalog.BuildSection(),
-        VampireHelpMeritsFlawsCatalog.BuildSection(),
+        VampireHelpMeritsFlawsCatalogFromJson.BuildSection(),
         VampireHelpWillpowerHealthCatalog.BuildSection(),
     };
 
