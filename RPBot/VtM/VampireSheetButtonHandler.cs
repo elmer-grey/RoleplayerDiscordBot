@@ -12,6 +12,15 @@ namespace RPBot;
 /// </summary>
 internal sealed class VampireSheetButtonHandler
 {
+    /// <summary>
+    /// Per-(guildId, playerId) lock для toggle-операций активного персонажа.
+    /// Защищает от ситуации, когда игрок жмёт «Активный» на двух листах
+    /// одновременно: SetActiveCharacterId идемпотентен по последней записи,
+    /// но без lock'а сообщение «сейчас активный X» может уйти проигравшему.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(ulong, ulong), object>
+        _toggleLocks = new();
+
     public async Task HandleSheetButtonAsync(SocketMessageComponent component)
     {
         // ── 1. Acknowledge сразу. До любых IO: storage.LoadAsync может занять
@@ -159,7 +168,20 @@ internal sealed class VampireSheetButtonHandler
                             await um.DeleteAsync();
                     }
                     catch { /* игнор */ }
-                    await index.ClearAsync(helpKey, DmBlockKind.Help);
+                    try
+                    {
+                        await index.ClearAsync(helpKey, DmBlockKind.Help);
+                    }
+                    catch (Exception ex)
+                    {
+                        // M13: не блокируем UX — если индекс не дочистился,
+                        // игрок всё равно увидит, что сообщение удалено.
+                        // Без этого юзер получал "Приложение не ответило"
+                        // при крэшах FileIndex.
+                        try { BotLogger.Warn(LogCategory.Discord,
+                            $"[vtm-help-close] index.ClearAsync failed: {ex.GetType().Name}: {ex.Message}"); }
+                        catch { /* логгер — best effort */ }
+                    }
                     // defer уже сделан в начале метода.
                     return;
                 }
@@ -190,33 +212,38 @@ internal sealed class VampireSheetButtonHandler
         var playerId = component.User.Id;
         var registry = VampireActiveRegistry.Instance;
 
-        var ownedByPlayer = storage.ListAll()
-            .Where(c => c.PlayerId == playerId)
-            .ToList();
-
-        if (ownedByPlayer.Count <= 1)
+        // M12: сериализуем параллельные клики одного игрока. Lock — per
+        // (guildId, playerId), на других игроков не влияет.
+        var gate = _toggleLocks.GetOrAdd((guildId, playerId), _ => new object());
+        string? reply = null;
+        lock (gate)
         {
-            await SafeFollowupAsync(component, deferred,
-                "ℹ️ У вас только один персонаж — кнопка активности не нужна.");
-            return;
+            var ownedByPlayer = storage.ListAll()
+                .Where(c => c.PlayerId == playerId)
+                .ToList();
+
+            if (ownedByPlayer.Count <= 1)
+            {
+                reply = "ℹ️ У вас только один персонаж — кнопка активности не нужна.";
+            }
+            else
+            {
+                var current = registry.GetActiveCharacterId(guildId, playerId);
+                if (current.HasValue && current.Value == charId)
+                {
+                    reply = $"Сейчас активный «{character.CharacterName}». " +
+                        "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.";
+                }
+                else
+                {
+                    registry.SetActiveCharacterId(guildId, playerId, charId);
+                    reply = $"Сейчас активный «{character.CharacterName}». " +
+                        "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.";
+                }
+            }
         }
 
-        // Активная кнопка на листе теперь disabled (см. vtm-multichar-D),
-        // но в старых сообщениях или при гонке кликов сюда всё же можно
-        // попасть — оставляем явный отказ вместо тишины.
-        var current = registry.GetActiveCharacterId(guildId, playerId);
-        if (current.HasValue && current.Value == charId)
-        {
-            await SafeFollowupAsync(component, deferred,
-                $"Сейчас активный «{character.CharacterName}». " +
-                "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.");
-            return;
-        }
-
-        registry.SetActiveCharacterId(guildId, playerId, charId);
-        await SafeFollowupAsync(component, deferred,
-            $"Сейчас активный «{character.CharacterName}». " +
-            "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.");
+        await SafeFollowupAsync(component, deferred, reply!);
     }
 
     /// <summary>

@@ -275,5 +275,91 @@ namespace SmokeTests
             // Потолок = 5 (ComputeWillpower → ClampWillpower).
             Assert.Contains("5", text);
         }
+
+        // ----- 4. L12 — IsRealDraft (bug 34 контракт) -----
+
+        private static VampireWizardSession NewWizardSession(
+            VampireWizardStep step,
+            string characterName)
+        {
+            return new VampireWizardSession
+            {
+                GuildId = 1,
+                PlayerId = 42,
+                PlayerName = "Tester",
+                Step = step,
+                Draft = new VampireCharacter
+                {
+                    CharacterId = Guid.NewGuid(),
+                    CharacterName = characterName,
+                    PlayerId = 42,
+                    PlayerName = "Tester",
+                },
+            };
+        }
+
+        [Fact]
+        public void IsRealDraft_NullSession_ReturnsFalse()
+        {
+            Assert.False(VampireCharacterCommands.IsRealDraft(null));
+        }
+
+        [Fact]
+        public void IsRealDraft_NullDraft_ReturnsFalse()
+        {
+            var s = new VampireWizardSession
+            {
+                GuildId = 1, PlayerId = 42,
+                Step = VampireWizardStep.Concept,
+                Draft = null,
+            };
+            Assert.False(VampireCharacterCommands.IsRealDraft(s));
+        }
+
+        [Fact]
+        public void IsRealDraft_EmptyName_ReturnsFalse()
+        {
+            // Игрок только начал и сразу закрыл визард — это «призрак»,
+            // и IsRealDraft должен вернуть false, чтобы в меню выбора
+            // была только «Создать нового» (см. bug 34).
+            var s = NewWizardSession(VampireWizardStep.Advantages, "");
+            Assert.False(VampireCharacterCommands.IsRealDraft(s));
+        }
+
+        [Fact]
+        public void IsRealDraft_WhitespaceName_ReturnsFalse()
+        {
+            var s = NewWizardSession(VampireWizardStep.Advantages, "   ");
+            Assert.False(VampireCharacterCommands.IsRealDraft(s));
+        }
+
+        [Fact]
+        public void IsRealDraft_CompletedStep_ReturnsFalse()
+        {
+            // Bug 34: после прохождения всех шагов Step оставался != Completed,
+            // и сессия восстанавливалась после рестарта, давая лишнюю кнопку
+            // «Продолжить создание». Контракт: Completed → не draft.
+            var s = NewWizardSession(VampireWizardStep.Completed, "Виктор");
+            Assert.False(VampireCharacterCommands.IsRealDraft(s));
+        }
+
+        [Fact]
+        public void IsRealDraft_ActiveStepWithName_ReturnsTrue()
+        {
+            var s = NewWizardSession(VampireWizardStep.Advantages, "Виктор");
+            Assert.True(VampireCharacterCommands.IsRealDraft(s));
+        }
+
+        [Fact]
+        public void IsRealDraft_LastFinishingStep_ReturnsTrue()
+        {
+            // Bug 34 был особенно неприятен на FinishingTouches: игрок
+            // прошёл всё, кнопка «Опубликовать» сработала, но Step не
+            // стал Completed — при рестарте визард «продолжался» с шага 5.1.
+            // Контракт: до тех пор, пока Step != Completed и имя задано —
+            // это draft.
+            var s = NewWizardSession(VampireWizardStep.FinishingTouches, "Виктор");
+            Assert.True(VampireCharacterCommands.IsRealDraft(s));
+        }
     }
 }

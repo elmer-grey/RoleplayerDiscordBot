@@ -21,6 +21,31 @@ namespace RPBot;
 /// </summary>
 internal sealed class VampireCharacterCommands
 {
+    /// <summary>
+    /// Считается ли сессия «настоящим черновиком» для кнопки «Продолжить создание»
+    /// в меню выбора <c>/vampire_create</c>.
+    /// </summary>
+    /// <remarks>
+    /// Возвращает true, только если:
+    /// <list type="bullet">
+    ///   <item>сессия существует и не помечена как <see cref="VampireWizardStep.Completed"/>;</item>
+    ///   <item>у неё есть <see cref="VampireWizardSession.Draft"/>;</item>
+    ///   <item>и игрок уже ввёл имя (иначе это «призрак», который нельзя
+    ///         продолжить с шага 5.1 без потери контекста).</item>
+    /// </list>
+    /// L12: выделено в static helper, чтобы можно было юнит-тестировать
+    /// без поднятия Discord-стека. Раньше условие было inline в HandleCreateAsync
+    /// и проверялось только end-to-end — bug 34 (draft не финализировался)
+    /// прошёл мимо регрессий.
+    /// </remarks>
+    internal static bool IsRealDraft(VampireWizardSession? session)
+    {
+        return session != null
+            && session.Step != VampireWizardStep.Completed
+            && session.Draft != null
+            && !string.IsNullOrWhiteSpace(session.Draft.CharacterName ?? "");
+    }
+
     /// <summary><c>/vampire_bind</c>.</summary>
     public async Task HandleBindAsync(SocketSlashCommand command)
     {
@@ -472,19 +497,10 @@ internal sealed class VampireCharacterCommands
         // Если ничего нет (ни драфта, ни готового) — молча идём дальше
         // по старой логике (открываем DM визарда).
         var wizardSession = VampireWizardRegistry.Instance.Get(guildId.Value, user.Id);
-        // Сессия считается «настоящим черновиком» для кнопки «Продолжить
-        // создание», только если:
-        //   • сессия существует и не помечена как Completed;
-        //   • у неё есть Draft;
-        //   • и игрок уже ввёл имя (иначе это просто «призрак»,
-        //     который нельзя продолжить с шага 5.1 без потери контекста).
-        // Если имя пустое — пользователь, скорее всего, только начал и
-        // сразу закрыл визард; лучше предложить «Создать нового», чем
-        // возвращать его на пустой Шаг 5.1.
-        bool hasDraft = wizardSession != null
-            && wizardSession.Step != VampireWizardStep.Completed
-            && wizardSession.Draft != null
-            && !string.IsNullOrWhiteSpace(wizardSession.Draft.CharacterName ?? "");
+        // L12: контракт «настоящего черновика» — см. IsRealDraft. Выделено
+        // в helper, чтобы можно было покрыть юнит-тестом (bug 34 прокрался
+        // именно потому, что условие было inline).
+        bool hasDraft = IsRealDraft(wizardSession);
         // Готовые (привязанные) персонажи игрока на этом гилде.
         List<VampireCharacter> readyCharacters = new();
         try

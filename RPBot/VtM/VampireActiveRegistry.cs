@@ -43,8 +43,16 @@ public sealed class VampireActiveRegistry
     /// <summary>
     /// Установить активный чарник игрока в гильдии.
     /// </summary>
+    /// <remarks>
+    /// Защита от «призрачных» записей: <paramref name="guildId"/> и
+    /// <paramref name="playerId"/> должны быть положительными. Запросы с
+    /// нулями (например, fallback из DM-кнопок без GuildId) молча
+    /// отбрасываются — иначе в реестре накапливаются пары (0,0) →
+    /// (CharacterId), которые потом ломают <see cref="GetLastGuildForPlayer"/>.
+    /// </remarks>
     public void SetActiveCharacterId(ulong guildId, ulong playerId, Guid characterId)
     {
+        if (guildId == 0 || playerId == 0 || characterId == Guid.Empty) return;
         var byPlayer = _byGuild.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, Guid>());
         byPlayer[playerId] = characterId;
     }
@@ -55,6 +63,7 @@ public sealed class VampireActiveRegistry
     /// </summary>
     public void ClearActiveCharacterId(ulong guildId, ulong playerId)
     {
+        if (guildId == 0 || playerId == 0) return;
         if (_byGuild.TryGetValue(guildId, out var byPlayer))
             byPlayer.TryRemove(playerId, out _);
     }
@@ -77,16 +86,21 @@ public sealed class VampireActiveRegistry
     /// Возвращает 0, если у игрока нет активных нигде. Используется в DM,
     /// когда кнопка листа пришла без GuildId (старый customId без поля guild).
     /// </summary>
+    /// <remarks>
+    /// Детерминированный выбор: возвращаем гильдию с **минимальным** id.
+    /// <see cref="ConcurrentDictionary{TKey,TValue}"/> не даёт стабильного
+    /// порядка перечисления, поэтому без явной сортировки результат зависел
+    /// от того, что первым попалось в итератор — это ломало воспроизводимость
+    /// в тестах и приводило к «прыгающим» переключениям в DM.
+    /// </remarks>
     public ulong GetLastGuildForPlayer(ulong playerId)
     {
-        // Возвращаем "любую" гильдию, где у игрока есть активный чарник.
-        // Точное соответствие не важно: storage-поиск по characterId всё равно
-        // делается по каждой гильдии отдельно.
+        ulong best = 0;
         foreach (var guildKvp in _byGuild)
         {
-            if (guildKvp.Value.ContainsKey(playerId))
-                return guildKvp.Key;
+            if (!guildKvp.Value.ContainsKey(playerId)) continue;
+            if (best == 0 || guildKvp.Key < best) best = guildKvp.Key;
         }
-        return 0;
+        return best;
     }
 }

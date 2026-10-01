@@ -385,6 +385,13 @@ namespace RPBot.VtM
                 if (_characters.TryGetValue(characterId, out var existing))
                 {
                     UnregisterIndices(existing);
+                    // M9: синхронизируем активный регистр, чтобы лист
+                    // удалённого персонажа не показывал «Активный». До этого
+                    // фикса UnbindAsync чистил, а RemoveAsync — нет, что
+                    // оставляло «зомби»-активного в VampireActiveRegistry
+                    // до перезапуска бота.
+                    try { VampireActiveRegistry.Instance.ClearByCharacterId(GuildId, characterId); }
+                    catch { /* best effort — реестр может быть недоступен в тестах */ }
                 }
                 return _characters.Remove(characterId);
             }

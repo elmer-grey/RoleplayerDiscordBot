@@ -942,7 +942,11 @@ public static class VampireWizardDmHandler
                 case VampireWizardStep.FinishingTouches:
                     await RenderFinishingStepAsync(dmChannel, session);
                     break;
-                case VampireWizardStep.Completed:
+                // M4: case Completed убран — по дизайну VampireWizardStep.Completed
+                // никогда не попадает в RenderCurrentStepAsync (сессия удаляется
+                // из реестра в PublishFinalSheetAsync до того, как возможен
+                // следующий рендер). Если каким-то образом Completed сюда
+                // дошёл — default-ветка откатит к Concept, как и раньше.
                 default:
                     // Сессия в неизвестном состоянии — откатываемся к Concept,
                     // но НЕ сбрасываем Draft (игрок может продолжить вручную).

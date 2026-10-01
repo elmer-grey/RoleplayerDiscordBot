@@ -494,7 +494,12 @@ public static class VampireSheetEmbed
             }
             string label = string.IsNullOrEmpty(slot.Alt) ? slot.Primary : $"{slot.Primary}/{slot.Alt}";
             sb.Append("`").Append(PadRight(label, 18)).Append("` ");
-            sb.AppendLine(DotsString(Math.Clamp(value, 0, 5), 5));
+            // M8: для неинициализированных добродетелей (value=0) показываем
+            // «—» вместо «○○○○○». Пустые точки визуально читаются как
+            // «персонаж имеет 0/5», хотя по факту поле ещё не заполнено
+            // визардом. Это вводило игроков в заблуждение.
+            string valueStr = value <= 0 ? "—" : DotsString(Math.Clamp(value, 0, 5), 5);
+            sb.AppendLine(valueStr);
         }
         return sb.ToString();
     }

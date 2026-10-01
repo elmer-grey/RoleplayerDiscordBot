@@ -310,6 +310,11 @@ public sealed class VampireWizardSession
         /// <para>Используется только для UI-уведомления "Найдена резервная
         /// копия листа". В файл sessions.json НЕ пишется — после рестарта
         /// сессия всё равно считается "свежей" в глазах игрока.</para>
+        /// <para><b>Session-only</b>: по дизайну <see cref="JsonIgnoreAttribute"/>
+        /// применяется намеренно — флаг теряется при рестарте бота.
+        /// Не пытайтесь «починить» это, засунув в персист; иначе
+        /// перенесёте «залогированное» состояние восстановления в новый
+        /// процесс и получите дубль UI-сообщения.</para>
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public DateTime? RecoveredAtUtc { get; set; }
@@ -321,6 +326,11 @@ public sealed class VampireWizardSession
         /// если бот упадёт в течение этих 7 дней, отсчёт начнётся заново
         /// с момента восстановления (приблизительно).
         /// </summary>
+        /// <remarks>
+        /// <b>Session-only</b> (<see cref="JsonIgnoreAttribute"/>). Это
+        /// сделано намеренно, чтобы после рестарта пользователь снова
+        /// увидел prompt восстановления, а не «подавленное» решение.
+        /// </remarks>
         [System.Text.Json.Serialization.JsonIgnore]
         public DateTime? DeclinedAtUtc { get; set; }
     }
