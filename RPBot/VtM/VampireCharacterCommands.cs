@@ -501,6 +501,10 @@ internal sealed class VampireCharacterCommands
         // в helper, чтобы можно было покрыть юнит-тестом (bug 34 прокрался
         // именно потому, что условие было inline).
         bool hasDraft = IsRealDraft(wizardSession);
+        BotLogger.Info(LogCategory.Cmd,
+            $"[VampireCreate] user={command.User.Id} guild={guildId.Value} " +
+            $"session={(wizardSession == null ? "null" : $"step={wizardSession.Step} name='{wizardSession.Draft?.CharacterName ?? ""}' char={wizardSession.Draft?.CharacterId} step5Finalized={wizardSession.Draft?.Step5Finalized}")} " +
+            $"hasDraft={hasDraft}");
         // Готовые (привязанные) персонажи игрока на этом гилде.
         List<VampireCharacter> readyCharacters = new();
         try

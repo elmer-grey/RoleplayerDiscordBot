@@ -7399,6 +7399,26 @@ await Task.CompletedTask;
 }
 
 /// <summary>
+/// Удалить ephemeral-ответ на нажатие кнопки через заданную задержку.
+/// Нужно, потому что <c>SocketMessageComponent.RespondAsync</c> не принимает
+/// <c>delaySeconds</c>, а без этого ephemeral-сообщение «висит» в канале
+/// бессрочно (bug 2026-10-01, Skip-аватарки).
+/// </summary>
+private static async Task DeleteEphemeralDelayedAsync(
+    SocketMessageComponent component, TimeSpan delay)
+{
+    try
+    {
+        await Task.Delay(delay);
+        await component.DeleteOriginalResponseAsync();
+    }
+    catch
+    {
+        // Уже удалено/протухло — ничего не делаем.
+    }
+}
+
+/// <summary>
 /// Обработка кнопок vtm_wizav:* из шага SaveSheet:
 /// «📷 Картинкой» / «🔗 Ссылкой» / «⏭ Пропустить».
 /// </summary>
@@ -7421,24 +7441,50 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
     if (action == VampireWizardAvatarComponents.Action.Skip)
     {
         VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        // Лист публикуем.
+        // Лист публикуем. Bug 2026-10-01 (avatar-skip-blank-sheet): старый
+        // код не удалял ephemeral «⏭ Пропускаю аватарку.» — оно висело в
+        // канале бессротно. RespondAsync не поддерживает delaySeconds, поэтому
+        // удаляем ответ фоновой таской через 3 секунды.
         await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+        _ = DeleteEphemeralDelayedAsync(component, TimeSpan.FromSeconds(3));
         var skipSession = VampireWizardRegistry.Instance.GetByUser(userId);
-        if (skipSession != null && skipSession.GuildId == component.GuildId.GetValueOrDefault())
+        if (skipSession == null)
         {
-            try
-            {
-                await VampireWizardCommands.PublishFinalSheetAsync(component.User, skipSession);
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Error(LogCategory.Discord,
-                    $"Ошибка публикации листа после Skip аватарки: {ex.Message}");
-            }
+            // Bug 2026-10-01 (avatar-skip-blank-sheet): если реестр Wizard
+            // не нашёл сессию, лист не опубликуется и Wizard «застрянет».
+            // Раньше это молча проглатывалось — пользователь видел только
+            // «⏭ Пропускаю аватарку.» и пустой DM. Теперь пишем в лог,
+            // чтобы при следующем воспроизведении было видно.
+            BotLogger.Error(LogCategory.Discord,
+                $"[VampireWizard/AvatarSkip] Не найдена сессия Wizard для user={userId} " +
+                $"(guild={component.GuildId.GetValueOrDefault()}). Публикация листа пропущена.");
+            return;
+        }
+        if (skipSession.GuildId != component.GuildId.GetValueOrDefault())
+        {
+            BotLogger.Error(LogCategory.Discord,
+                $"[VampireWizard/AvatarSkip] Несовпадение GuildId: session.GuildId={skipSession.GuildId} " +
+                $"vs component.GuildId={component.GuildId.GetValueOrDefault()} для user={userId}. Публикация пропущена.");
+            return;
+        }
+        BotLogger.Info(LogCategory.VtM,
+            $"[VampireWizard/AvatarSkip] Публикую лист для user={userId} char={skipSession.Draft?.CharacterId} " +
+            $"name='{skipSession.Draft?.CharacterName ?? ""}' step={skipSession.Step} step5Finalized={skipSession.Draft?.Step5Finalized}");
+        try
+        {
+            await VampireWizardCommands.PublishFinalSheetAsync(component.User, skipSession);
+            BotLogger.Info(LogCategory.VtM,
+                $"[VampireWizard/AvatarSkip] Публикация листа завершена для user={userId}");
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Error(LogCategory.Discord,
+                $"[VampireWizard/AvatarSkip] Ошибка публикации листа после Skip аватарки для user={userId}: " +
+                $"{ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
         }
         // Очищаем сохранённый PendingAskMessageId, чтобы 2-минутный таймер
         // не пытался удалить уже стёртое сообщение.
-        if (skipSession != null) skipSession.PendingAskMessageId = null;
+        skipSession.PendingAskMessageId = null;
         return;
     }
 
@@ -7527,6 +7573,25 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                         "❌ Не найден черновик для продолжения. Нажми /vampire_create ещё раз.",
                         flags: MessageFlags.Ephemeral); } catch { }
                     return;
+                }
+                // Bug 2026-10-01 (recreate-buttons-missing): если у Draft остался
+                // characterId от ранее СОХРАНЁННОГО персонажа (например, Армаделла),
+                // то последующий «Сохранить» в PublishFinalSheetAsync → UpsertDraftAsync
+                // ПЕРЕЗАПИШЕТ того персонажа по тому же ключу. Поэтому при продолжении
+                // генерируем НОВЫЙ CharacterId для черновика. Прогресс шагов и
+                // CharacterName/Clan/Sire и т.д. сохраняются.
+                if (session.Draft.CharacterId != Guid.Empty)
+                {
+                    var storageForCheck = await VampireStorageCache.GetAsync(guildId);
+                    var existingById = storageForCheck.GetByCharacterId(session.Draft.CharacterId);
+                    if (existingById != null && existingById.PlayerId == userId)
+                    {
+                        BotLogger.Info(LogCategory.VtM,
+                            $"[VampireWizard/ActionContinue] Переиспользован characterId={session.Draft.CharacterId} " +
+                            $"от сохранённого персонажа «{existingById.CharacterName}» ({existingById.Clan}). " +
+                            $"Генерирую новый CharacterId для черновика, чтобы не перезаписать.");
+                        session.Draft.CharacterId = Guid.NewGuid();
+                    }
                 }
                 var guild = (component.Channel as SocketGuildChannel)?.Guild;
                 var user = guild?.GetUser(userId);
@@ -8192,6 +8257,23 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
         await message.AddReactionAsync(new Emoji("❌"));
         lock (session.Gate) { session.PendingField = field; } // повторить
         return true;
+    }
+
+    // Bug 2026-10-01 (clan-change-discipline-name): при смене клана в
+    // ApplyConceptField сбрасываются draft.Disciplines / draft.FreebieDisciplines,
+    // но session.DisciplineSelected (хранится отдельно, используется для кнопок
+    // −/+ на Шаге 4.1) остаётся от старого клана — в UI подпись «− Тауматургия»
+    // висит, хотя в SelectMenu этого слота уже нет. Сбрасываем выбор при
+    // ClanChanged=true.
+    if (decision.ClanChanged)
+    {
+        lock (session.Gate)
+        {
+            session.DisciplineSelected = null;
+            session.PendingDisciplineRename = null;
+        }
+        BotLogger.Info(LogCategory.VtM,
+            $"[VampireWizard/ConceptStep] Клан сменён → сброшен DisciplineSelected для user={session.PlayerId}");
     }
 
     // Успех — удаляем «Введите…» и обновляем экран Шага 1 на месте (ModifyAsync),

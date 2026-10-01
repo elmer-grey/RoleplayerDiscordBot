@@ -33,7 +33,13 @@ public sealed record VampireCreateConceptDecision(
     VampireCreateConceptFailure Failure,
     string Message,
     VampireCharacter Draft,
-    bool ConceptComplete)
+    bool ConceptComplete,
+    // Bug 2026-10-01 (clan-change-discipline-name): сигнализирует вызывающему
+    // коду, что клан только что изменился и нужно сбросить «залипший» выбор
+    // дисциплины в session.DisciplineSelected. Без этого флага Шаг 4.1
+    // продолжает показывать кнопки «−/+ Тауматургия», хотя в новом клане
+    // этой дисциплины нет (баг репро в сессии domen_ 01.10).
+    bool ClanChanged = false)
 {
     public bool IsSuccess => Failure == VampireCreateConceptFailure.None && ConceptComplete;
 }
@@ -84,14 +90,16 @@ public static class VampireCreateResolver
                 // Шага 4.1, потому что клановые дисциплины у кланов разные.
                 // Без этого фикса игрок получал состояние «3/3 уже распределено»,
                 // хотя у нового клана в списке выбранной дисциплины уже нет.
+                bool clanChanged = false;
                 if (!string.Equals(draft.Clan, normalizedClan, System.StringComparison.Ordinal))
                 {
                     ResetDisciplinesOnClanChange(draft, normalizedClan);
+                    clanChanged = true;
                 }
                 draft.Clan = normalizedClan;
                 // Клановый изъян сохраняем в Weakness сразу — чтобы не вводить отдельно.
                 draft.Weakness = VampireParameterCatalog.GetClanFlawShort(normalizedClan);
-                break;
+                return CompleteCheck(draft, clanChanged);
 
             case "nature":
                 if (string.IsNullOrEmpty(value))
@@ -117,7 +125,12 @@ public static class VampireCreateResolver
 
                         case "sire":
                             // Sire опционален. Пустое значение трактуется как «очистить».
-                            draft.Sire = NormalizeTitleCase(value);
+                            // Используем NormalizeNameTitleCase (только первая буква
+                            // заглавная, остальное — as-is), а не NormalizeTitleCase,
+                            // который съедает регистр всего остального. Иначе
+                            // «Америн Яковлевич Мерин» превращается в
+                            // «Америн яковлевич мерин», что раздражает игрока.
+                            draft.Sire = NormalizeNameTitleCase(value);
                             break;
 
                                                 case "chronicle":
@@ -132,7 +145,8 @@ public static class VampireCreateResolver
                                                     }
                                                     else
                                                     {
-                                                        draft.Chronicle = NormalizeTitleCase(value);
+                                                        // Только первая буква заглавная, остальное as-is.
+                                                        draft.Chronicle = NormalizeNameTitleCase(value);
                                                     }
                                                     break;
 
@@ -273,12 +287,15 @@ public static class VampireCreateResolver
         string message)
         => new(code, message, draft, IsConceptComplete(draft));
 
-    private static VampireCreateConceptDecision CompleteCheck(VampireCharacter draft)
+    private static VampireCreateConceptDecision CompleteCheck(
+        VampireCharacter draft,
+        bool clanChanged = false)
         => new(
             VampireCreateConceptFailure.None,
             IsConceptComplete(draft) ? "Поля обновлены. Все обязательные заполнены." : "Поля обновлены.",
             draft,
-            IsConceptComplete(draft));
+            IsConceptComplete(draft),
+            clanChanged);
 
     /// <summary>
     /// Нормализовать пользовательский ввод в TitleCase: первая буква заглавная,

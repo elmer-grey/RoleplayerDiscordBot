@@ -1372,11 +1372,10 @@ public sealed class VampireCommands
                                                                                                             await component.FollowupEphemeralAsync("⚠️ Возврат на Шаг 5.1 доступен только с Шага 5.2.", delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
-                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                        {
-                                                                                                            await component.FollowupEphemeralAsync("🔒 Шаг 5.2 уже заморожен. Возврат на 5.1 недоступен.", delaySeconds: 5);
-                                                                                                            return;
-                                                                                                        }
+                                                                                                        // Заморозка Шага 5 НЕ блокирует навигацию между шагами —
+                                                                                                        // только выбор ДиН на Шаге 5.1. Иначе игрок застревает
+                                                                                                        // на 5.2 без возможности перейти к 5.1 / 4.3 / завершению.
+                                                                                                        // См. bug-freeze-blocks-5-1-nav.
                                                                                                         if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
                                                                                                         await CommitDraftAsync(component, session);
                                                                                                         lock (session.Gate)
@@ -1568,7 +1567,7 @@ public sealed class VampireCommands
                                                                                                             "⚠ Вы уверены? Тогда нераспределённые очки будут утеряны, " +
                                                                                                             "а выбор Достоинств и Недостатков на Шаге 5.1 будет заблокирован.",
                                                                                                             components: confirmApply,
-                                                                                                            delaySeconds: 30);
+                                                                                                            delaySeconds: 10);
                                                                                                         return;
                                                                                                     }
 
