@@ -965,6 +965,27 @@ internal sealed class VampireCharacterCommands
             var storage = await VampireStorageCache.GetAsync(guildId);
             var (showToggle, isActive) = VampireSheetComponents.ResolveActiveToggle(
                 storage, guildId, character);
+
+            // L4: если у персонажа уже есть зарегистрированный лист в DM —
+            // удаляем его, чтобы не плодить дубли при повторных вызовах
+            // /vampire_send. Старое сообщение могло уже быть удалено вручную;
+            // в этом случае просто убираем регистрацию через UnregisterAsync.
+            var oldSheet = displayIndex.GetDmSheetWithButtons(
+                character.CharacterId.ToString("N"));
+            if (oldSheet != null)
+            {
+                try
+                {
+                    var oldCh = await dm.GetMessageAsync(oldSheet.MessageId);
+                    if (oldCh is IUserMessage oldUm) await oldUm.DeleteAsync();
+                }
+                catch
+                {
+                    /* сообщение уже удалено — не критично */
+                }
+                await displayIndex.UnregisterAsync(oldSheet.ChannelId, oldSheet.MessageId);
+            }
+
             dmMessage = await dm.SendMessageAsync(
                 embed: VampireSheetEmbed.Build(character),
                 components: VampireSheetComponents.Build(

@@ -211,6 +211,19 @@ namespace RPBot.VtM
         }
 
         /// <summary>
+        /// Получить первую регистрацию сообщения-«листа в DM с кнопками»
+        /// для персонажа, либо null. Используется в <c>SendSheetToDmAsync</c>
+        /// чтобы перед отправкой нового листа удалить старый (иначе в DM
+        /// накапливаются дубли).
+        /// </summary>
+        public DisplayMessageRef? GetDmSheetWithButtons(string characterId)
+        {
+            if (string.IsNullOrEmpty(characterId)) return null;
+            if (!_data.TryGetValue(characterId, out var rec)) return null;
+            return rec.Messages.FirstOrDefault(m => m.Kind == SheetMessageKind.DmSheetWithButtons);
+        }
+
+        /// <summary>
         /// Удалить все регистрации персонажа (например, при удалении персонажа).
         /// Возвращает true, если персонаж был в индексе.
         /// </summary>

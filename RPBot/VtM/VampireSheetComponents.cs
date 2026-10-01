@@ -148,8 +148,7 @@ namespace RPBot.VtM
             VampireCharacter character)
         {
             if (storage == null || character == null) return (false, false);
-            var ownedByPlayer = storage.ListAll()
-                .Count(c => c.PlayerId == character.PlayerId);
+            var ownedByPlayer = storage.CountByPlayerId(character.PlayerId);
             if (ownedByPlayer <= 1) return (false, false);
             var activeId = VampireActiveRegistry.Instance
                 .GetActiveCharacterId(guildId, character.PlayerId);

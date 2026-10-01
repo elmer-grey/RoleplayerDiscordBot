@@ -216,6 +216,36 @@ namespace RPBot.VtM
         }
 
         /// <summary>
+        /// Сколько чарников принадлежит игроку. Используется для решения,
+        /// показывать ли кнопку «Активный персонаж» (см. bug 34).
+        /// </summary>
+        /// <remarks>
+        /// Линейный скан по <c>_characters</c>, но инвалидация кэша
+        /// (см. <see cref="ListAll"/>) и так делает сканирование под
+        /// <c>_gate</c>, так что O(N) — приемлемо: чарников на сервере
+        /// обычно &lt; 100. Метод нужен вместо ListAll+Count, чтобы
+        /// не выделять List&lt;&gt; на каждом вызове листа.
+        /// </remarks>
+        public int CountByPlayerId(ulong playerId)
+        {
+            if (playerId == 0) return 0;
+            _gate.Wait();
+            try
+            {
+                int n = 0;
+                foreach (var c in _characters.Values)
+                {
+                    if (c != null && c.PlayerId == playerId) n++;
+                }
+                return n;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        /// <summary>
         /// Найти персонажа по его стабильному UUID (CharacterId). Возвращает null,
         /// если такого Id нет в индексе.
         /// </summary>

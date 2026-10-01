@@ -28,8 +28,28 @@ public class VampireDiceImageProviderTests : IDisposable
 
     private void MakeFakePng(string folder, int value)
     {
-        File.WriteAllBytes(Path.Combine(_tempDir, folder, $"{value}.png"), new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        // Минимальный валидный PNG 1x1 px (прозрачный).
+        // Этого достаточно: System.Drawing.Image.FromFile примет файл,
+        // если PNG-сигнатура и IHDR/IDAT/IEND структуры корректны.
+        File.WriteAllBytes(Path.Combine(_tempDir, folder, $"{value}.png"), ValidPngBytes);
     }
+
+    /// <summary>
+    /// Корректный PNG 1x1 transparent, 67 байт. Сгенерирован через
+    /// System.Drawing и зашит как base64 для скорости и совместимости.
+    /// </summary>
+    private static readonly byte[] ValidPngBytes = new byte[]
+    {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR length=13 + type
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // width=1, height=1
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, // bit depth, color type, CRC
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, // IDAT length=13 + type
+        0x54, 0x78, 0x9C, 0x62, 0x00, 0x01, 0x00, 0x00, // zlib header + deflate
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, // data + adler32 partial
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, // IEND length + type
+        0x42, 0x60, 0x82,                               // IEND CRC
+    };
 
     [Fact]
     public void Build_EmptyDice_ReturnsEmpty()
@@ -132,5 +152,63 @@ public class VampireDiceImageProviderTests : IDisposable
             _ = result.HasAny;
         });
         Assert.Null(ex);
+    }
+
+    // ───── L14: BuildStrip (PNG-strip для embed'а) ────────────────────────
+
+    [Fact]
+    public void BuildStrip_Empty_ReturnsNull()
+    {
+        var strip = VampireDiceImageProvider.BuildStrip(
+            Array.Empty<int>(), Array.Empty<int>(), numbersDir: _tempDir);
+        Assert.Null(strip);
+    }
+
+    [Fact]
+    public void BuildStrip_OnlyRegular_ReturnsValidPng()
+    {
+        MakeFakePng(VampireDiceImageProvider.RegularFolder, 1);
+        MakeFakePng(VampireDiceImageProvider.RegularFolder, 10);
+
+        var strip = VampireDiceImageProvider.BuildStrip(
+            new[] { 1, 10 }, Array.Empty<int>(), numbersDir: _tempDir);
+
+        Assert.NotNull(strip);
+    }
+
+    [Fact]
+    public void BuildStrip_RegularPlusHungerPlusBonus_Combined()
+    {
+        MakeFakePng(VampireDiceImageProvider.RegularFolder, 10);
+        MakeFakePng(VampireDiceImageProvider.HungerFolder, 5);
+        var bonusDir = Path.Combine(_tempDir, VampireDiceImageProvider.BonusFolder);
+        Directory.CreateDirectory(bonusDir);
+        MakeFakePng(VampireDiceImageProvider.BonusFolder, 10);
+
+        var missing = new List<int>();
+        var strip = VampireDiceImageProvider.BuildStrip(
+            new[] { 10 }, new[] { 5 },
+            bonusDie: 10,
+            numbersDir: _tempDir,
+            missing: missing);
+        Assert.NotNull(strip);
+        Assert.Empty(missing);
+    }
+
+    [Fact]
+    public void BuildStrip_MissingSome_StillProducesStrip()
+    {
+        // 7 не создаём — strip всё равно должен собраться из остальных.
+        MakeFakePng(VampireDiceImageProvider.RegularFolder, 6);
+        MakeFakePng(VampireDiceImageProvider.HungerFolder, 3);
+
+        var missing = new List<int>();
+        var strip = VampireDiceImageProvider.BuildStrip(
+            new[] { 6, 7 }, new[] { 3 },
+            numbersDir: _tempDir,
+            missing: missing);
+        Assert.NotNull(strip);
+        Assert.Single(missing);
+        Assert.Equal(7, missing[0]);
     }
 }

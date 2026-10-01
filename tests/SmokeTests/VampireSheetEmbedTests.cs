@@ -412,7 +412,7 @@ public class VampireSheetEmbedTests
         var embed = VampireSheetEmbed.Build(NewCharacter());
         // Здоровье (с Изъяном внутри value) и Опыт — два блока.
         // Изъян приклеен к value поля «Здоровье», чтобы вписаться в Discord-лимит 25 полей.
-        var health = embed.Fields.First(f => f.Name == "**Здоровье**");
+        var health = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
         var healthBody = health.Value.ToString()!;
         Assert.Contains("Помят", healthBody);
         Assert.Contains("Совсем плох", healthBody);
@@ -422,7 +422,7 @@ public class VampireSheetEmbedTests
         // Отдельного поля «**Изъян**» больше нет — оно внутри Здоровья.
         Assert.DoesNotContain(embed.Fields, f => f.Name == "**Изъян**");
 
-        var xp = embed.Fields.First(f => f.Name == "**Опыт**");
+        var xp = embed.Fields.First(f => f.Name == VampireSheetEmbed.ExperienceFieldName);
         Assert.Contains("12 / 40", xp.Value.ToString());
     }
 
@@ -432,7 +432,7 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         c.Health = null;
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
+        var h = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
         // При Health == null показываем полноценную пустую шкалу из 7 уровней
         // (а не страшное "не инициализировано", как раньше).
         Assert.Contains("Помят", h.Value.ToString());
@@ -449,7 +449,7 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         c.Health!.ApplyNonLethal(1); // одна косая черта — штраф 0 по таблице
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
+        var h = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
         var body = h.Value.ToString()!;
         // Штраф = 0 при нелетальном → строка «Итого штраф по таблице» не появляется.
         Assert.DoesNotContain("Итого штраф по таблице", body);
@@ -461,7 +461,7 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         for (int i = 0; i < 7; i++) c.Health!.ApplyLethal(1);
         var embed = VampireSheetEmbed.Build(c);
-        var h = embed.Fields.First(f => f.Name == "**Здоровье**");
+        var h = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
         Assert.Contains("⚠ *Небоеспособен*", h.Value.ToString());
     }
 

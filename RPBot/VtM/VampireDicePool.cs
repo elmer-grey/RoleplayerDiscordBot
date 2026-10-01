@@ -494,19 +494,31 @@ namespace RPBot.VtM
             Outcome == HybridOutcome.MessyTriumph
             || Outcome == HybridOutcome.MessyFailure;
 
+        // ─── L9: локализованные подписи (для будущего i18n) ───────────────
+        public const string LabelMessyTriumph  = "🩸 Кровавый триумф";
+        public const string LabelMessyFailure  = "🩸 Кровавый провал";
+        public const string LabelBotch         = "⚫ Провал";
+        public const string LabelFailure       = "❌ Неудача";
+        public const string LabelConditional   = "✅ Условный успех";
+        public const string LabelModerate      = "✅ Умеренный успех";
+        public const string LabelUnconditional = "✅ Безусловный успех";
+        public const string LabelExceptional   = "✅ Исключительный успех";
+        public const string LabelPhenomenal    = "✅ Феноменальный успех";
+        public const string LabelUnknown       = "❔ Неизвестно";
+
         /// <summary>Короткая подпись под броском (emoji + текст).</summary>
         public string Label() => Outcome switch
         {
-            HybridOutcome.MessyTriumph   => "🩸 Кровавый триумф",
-            HybridOutcome.MessyFailure   => "🩸 Кровавый провал",
-            HybridOutcome.Botch          => "⚫ Провал",
-            HybridOutcome.Failure        => "❌ Неудача",
-            HybridOutcome.Conditional    => "✅ Условный успех",
-            HybridOutcome.Moderate       => "✅ Умеренный успех",
-            HybridOutcome.Unconditional  => "✅ Безусловный успех",
-            HybridOutcome.Exceptional    => "✅ Исключительный успех",
-            HybridOutcome.Phenomenal     => "✅ Феноменальный успех",
-            _ => "❔ Неизвестно",
+            HybridOutcome.MessyTriumph   => LabelMessyTriumph,
+            HybridOutcome.MessyFailure   => LabelMessyFailure,
+            HybridOutcome.Botch          => LabelBotch,
+            HybridOutcome.Failure        => LabelFailure,
+            HybridOutcome.Conditional    => LabelConditional,
+            HybridOutcome.Moderate       => LabelModerate,
+            HybridOutcome.Unconditional  => LabelUnconditional,
+            HybridOutcome.Exceptional    => LabelExceptional,
+            HybridOutcome.Phenomenal     => LabelPhenomenal,
+            _ => LabelUnknown,
         };
     }
 

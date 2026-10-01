@@ -36,6 +36,12 @@ public static class VampireSheetEmbed
     private const string DotFilled = "●";
     private const string DotEmpty = "○";
 
+    /// <summary>Имя поля «Здоровье» в embed'е (используется в тестах и UI-коде).</summary>
+    public const string HealthFieldName = "**Здоровье**";
+
+    /// <summary>Имя поля «Опыт» в embed'е (используется в тестах и UI-коде).</summary>
+    public const string ExperienceFieldName = "**Опыт**";
+
     /// <summary>Цвет рамки embed'а по умолчанию (тёмно-красный, в тон VtM).</summary>
     public static readonly Color DefaultColor = new Color(0x8B0000);
 
@@ -209,7 +215,7 @@ public static class VampireSheetEmbed
         // Кнопка «Мораль» в листе тогглит отдельный блок под листом.
                 eb.AddField(new EmbedFieldBuilder
                 {
-                    Name = "**Здоровье**",
+                    Name = HealthFieldName,
                     Value = (character.Health != null
                         ? BuildHealthTableV20(character.Health)
                         : BuildHealthTableV20(new HealthState(VampireFinishingResolver.HealthTrackSize)))
@@ -222,7 +228,7 @@ public static class VampireSheetEmbed
         // Опыт — отдельный full-width блок под здоровьем.
         eb.AddField(new EmbedFieldBuilder
         {
-            Name = "**Опыт**",
+            Name = ExperienceFieldName,
             Value = $"{character.ExperienceCurrent} / {character.ExperienceTotal}",
             IsInline = false,
         });

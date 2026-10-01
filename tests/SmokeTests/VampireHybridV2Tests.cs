@@ -243,6 +243,35 @@ public class VampireHybridV2Tests
     }
 
     [Fact]
+    public void EmptyHunger_WithSpec_RegularTen_Conditional()
+    {
+        // L8 (аудит): пустой hunger + специализация + одна «10» в regular.
+        // По правилу (c) одна «10» → 2 успеха после спецы.
+        // 0 единиц для отмен → total=2 → Умеренный.
+        var regular = A(10);
+        var hunger = System.Array.Empty<int>();
+        var r = VampireDicePool.EvaluateHybrid(regular, hunger, "тени");
+        Assert.False(r.IsMessy);
+        Assert.Equal(HybridOutcome.Moderate, r.Outcome);
+        Assert.Equal(2, r.Total);
+    }
+
+    [Fact]
+    public void EmptyHunger_WithSpec_RegularTenPlusOne_Conditional()
+    {
+        // L8 (аудит): пустой hunger + спеца + regular=[10, 1].
+        // reg_raw=2 (спеца даёт +1 за «10»). reg_ones=1 ест успех → 1.
+        // sum_ones=1 == sum_raw=1 → Неудача по таблице, но спеца даёт
+        // ещё 1 за «10» (правило (c)) → 1 → Условный.
+        var regular = A(10, 1);
+        var hunger = System.Array.Empty<int>();
+        var r = VampireDicePool.EvaluateHybrid(regular, hunger, "тени");
+        Assert.False(r.IsMessy);
+        Assert.Equal(HybridOutcome.Conditional, r.Outcome);
+        Assert.Equal(1, r.Total);
+    }
+
+    [Fact]
     public void EmptyRegular_MessyFailureIfHungerOne()
     {
         var regular = System.Array.Empty<int>();
@@ -299,12 +328,54 @@ public class VampireHybridV2Tests
     public void Label_RussianValues_AsSpecified()
     {
         var r1 = VampireDicePool.EvaluateHybrid(A(6), A(), null);
-        Assert.Equal("✅ Условный успех", r1.Label());
+        Assert.Equal(HybridRollResult.LabelConditional, r1.Label());
 
         var r2 = VampireDicePool.EvaluateHybrid(A(6, 6), A(), null);
-        Assert.Equal("✅ Умеренный успех", r2.Label());
+        Assert.Equal(HybridRollResult.LabelModerate, r2.Label());
 
         var r3 = VampireDicePool.EvaluateHybrid(A(6, 6, 6, 6, 6), A(), null);
-        Assert.Equal("✅ Феноменальный успех", r3.Label());
+        Assert.Equal(HybridRollResult.LabelPhenomenal, r3.Label());
+    }
+
+    // ───── L9: локализованные константы ──────────────────────────────────
+
+    [Theory]
+    [InlineData(HybridOutcome.MessyTriumph, "🩸 Кровавый триумф")]
+    [InlineData(HybridOutcome.MessyFailure, "🩸 Кровавый провал")]
+    [InlineData(HybridOutcome.Botch, "⚫ Провал")]
+    [InlineData(HybridOutcome.Failure, "❌ Неудача")]
+    [InlineData(HybridOutcome.Conditional, "✅ Условный успех")]
+    [InlineData(HybridOutcome.Moderate, "✅ Умеренный успех")]
+    [InlineData(HybridOutcome.Unconditional, "✅ Безусловный успех")]
+    [InlineData(HybridOutcome.Exceptional, "✅ Исключительный успех")]
+    [InlineData(HybridOutcome.Phenomenal, "✅ Феноменальный успех")]
+    public void Label_AllOutcomes_HaveExpectedText(HybridOutcome outcome, string expected)
+    {
+        var rec = new HybridRollResult(
+            outcome, Total: 0,
+            RegRaw: 0, HunRaw: 0,
+            RegOnes: 0, HunOnes: 0,
+            RegAfter: 0, HunAfter: 0,
+            SpecBonus: 0, HasHungerPool: true);
+        Assert.Equal(expected, rec.Label());
+    }
+
+    [Fact]
+    public void Label_AllConstants_AreUnique()
+    {
+        var labels = new[]
+        {
+            HybridRollResult.LabelMessyTriumph,
+            HybridRollResult.LabelMessyFailure,
+            HybridRollResult.LabelBotch,
+            HybridRollResult.LabelFailure,
+            HybridRollResult.LabelConditional,
+            HybridRollResult.LabelModerate,
+            HybridRollResult.LabelUnconditional,
+            HybridRollResult.LabelExceptional,
+            HybridRollResult.LabelPhenomenal,
+            HybridRollResult.LabelUnknown,
+        };
+        Assert.Equal(labels.Length, labels.Distinct().Count());
     }
 }

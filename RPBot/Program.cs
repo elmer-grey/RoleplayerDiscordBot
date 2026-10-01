@@ -3542,6 +3542,19 @@ private async Task SendPredictionMessage(ConnectionPredictor.PredictionResult pr
                     $"Не удалось восстановить сессии визарда: {ex.Message}");
             }
 
+            // L5: подгрузить реестр активных чарников (без этого игрок теряет
+            // свой «активный чарник» при рестарте и ему пришлось бы заново
+            // переключать кнопкой).
+            try
+            {
+                await VampireActiveRegistry.Instance.LoadAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.VtM,
+                    $"Не удалось загрузить реестр активных чарников: {ex.Message}");
+            }
+
             // Разослать игрокам prompt'ы «Найдена резервная копия листа» и
             // удалить черновики, пролежавшие дольше DeclinedTtl (7 дней).
             // Делается фоном — Discord-клиент уже поднят выше по OnReady.
