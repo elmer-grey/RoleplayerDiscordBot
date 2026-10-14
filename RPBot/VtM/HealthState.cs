@@ -117,8 +117,16 @@ public sealed class HealthState
     public int Size => _cells.Length;
 
     /// <summary>Текущие ячейки (только для чтения/диагностики).</summary>
+    /// <remarks>
+    /// Тип — массив, а не <c>IReadOnlyList&lt;…&gt;</c>: System.Text.Json при десериализации
+    /// через <c>[JsonConstructor]</c> требует, чтобы тип параметра ctor (<c>CellState[]?</c>)
+    /// совпадал с типом свойства. Иначе <c>InvalidOperationException: Each parameter…
+    /// must bind to an object property or field</c> — лечится сменой типа на массив.
+    /// Массив по-прежнему реализует <c>IReadOnlyList&lt;CellState&gt;</c>, так что
+    /// все существующие вызовы <c>h.Cells[i]</c> продолжают работать.
+    /// </remarks>
     [JsonPropertyName("cells")]
-    public IReadOnlyList<CellState> Cells => _cells;
+    public CellState[] Cells => _cells;
 
     /// <summary>
     /// Позиция последней X или A ячейки (наибольший индекс). Прокси для штрафа,
