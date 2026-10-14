@@ -33,7 +33,8 @@ namespace RPBot
         System,
     Rolls,
         VtM,
-    }
+            Beta,
+        }
 
     public static class LogCategoryExtensions
     {
@@ -398,7 +399,9 @@ namespace RPBot
         private static ConsoleColor CategoryColor(LogCategory category) => category switch
         {
             LogCategory.Rolls   => ConsoleColor.Magenta,
-            LogCategory.Music   => ConsoleColor.Green,
+                        LogCategory.VtM     => ConsoleColor.DarkRed,
+                        LogCategory.Beta    => ConsoleColor.DarkYellow,
+                        LogCategory.Music   => ConsoleColor.Green,
             LogCategory.Predict => ConsoleColor.DarkCyan,
             LogCategory.Points  => ConsoleColor.DarkMagenta,
             LogCategory.Session => ConsoleColor.DarkGreen,

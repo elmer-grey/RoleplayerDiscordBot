@@ -205,7 +205,8 @@ private Task? _dailyRestartTask;
                 client.Ready -= OnReady;
                 client.Disconnected -= OnDisconnected;
                 client.UserJoined -= UserJoined;
-                client.MessageReceived -= HandleCommandAsync;
+                                client.UserJoined -= BetaOnUserJoined;
+                                client.MessageReceived -= HandleCommandAsync;
                 client.SlashCommandExecuted -= OnSlashCommandExecuted;
                 client.SlashCommandExecuted -= BwonkCommand;
                 client.ModalSubmitted -= HandleModalSubmitted;
@@ -251,7 +252,8 @@ private Task? _dailyRestartTask;
                                 // «Unobserved: ...» из-за нестабильного WebSocket — см. баг с 503/101).
                                 _client.Log += OnDiscordClientLog;
                                 _client.UserJoined += UserJoined;
-                _client.MessageReceived += HandleCommandAsync;
+                                                _client.UserJoined += BetaOnUserJoined;
+                                                _client.MessageReceived += HandleCommandAsync;
                 _client.SlashCommandExecuted += OnSlashCommandExecuted;
                 _client.SlashCommandExecuted += BwonkCommand;
                 _client.ModalSubmitted += HandleModalSubmitted;
@@ -10223,6 +10225,11 @@ private Task LogStartup(string message)
 
         private async Task LogInfo(string infoMessage)
             => await BotLogger.InfoAsync(LogCategory.Discord, infoMessage).ConfigureAwait(false);
+
+        // Временная функция бета-теста VtM-модуля (см. RPBot/VtM/BetaTesterFlow.cs).
+        // Подписка: см. SetupDiscordEvents. УДАЛИТЬ после завершения беты.
+        private Task BetaOnUserJoined(SocketGuildUser user)
+            => RPBot.VtM.BetaTesterFlow.HandleUserJoinedAsync(user);
 
         private async Task UserJoined(SocketGuildUser user)
         {
