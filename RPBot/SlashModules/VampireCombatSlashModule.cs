@@ -79,8 +79,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     "Влияет только на текст подписи.")
                 .WithType(ApplicationCommandOptionType.String)
                 .AddChoice("лёгкое", "light")
-                .AddChoice("тяжёлое", "aggravated")
-                .AddChoice("губительное", "deadly")
+                .AddChoice("тяжёлое", "deadly")
+                .AddChoice("губительное", "aggravated")
                 .WithRequired(false))
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("label")
@@ -425,8 +425,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         var typeText = resolvedDamageTypeKey switch
         {
-            "aggravated" => "Тяжёлое повреждение (Х)",
-            "deadly" => "Губительное повреждение (Ж)",
+            "deadly" => "Тяжёлое повреждение (Х)",
+            "aggravated" => "Губительное повреждение (Ж)",
             _ => "Лёгкое повреждение (/)",
         };
         eb.AddField("Тип повреждения", typeText, inline: true);

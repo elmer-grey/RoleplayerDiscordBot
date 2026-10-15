@@ -3247,30 +3247,43 @@ public static class VampireWizardCommands
 /// </summary>
 internal static class VampireStorageCache
 {
-    private static readonly System.Collections.Generic.Dictionary<ulong, VampireStorage> _byGuild = new();
-    private static readonly object _gate = new();
+    // Lazy<Task<>> — фикс гонки: раньше инстанс клался в кеш ДО LoadAsync, и второй
+    // поток получал незагруженное хранилище: читал пустой реестр, делал Upsert,
+    // а завершившаяся LoadAsync заменяла словарь и теряла вставленного персонажа.
+    // Теперь все, кто пришёл во время загрузки, дожидаются ОДНОГО и того же task'а.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<
+        ulong, Lazy<Task<VampireStorage>>> _byGuild = new();
 
     public static async Task<VampireStorage> GetAsync(ulong guildId)
     {
-        if (_byGuild.TryGetValue(guildId, out var existing))
-            return existing;
+        var lazy = _byGuild.GetOrAdd(guildId, k => new Lazy<Task<VampireStorage>>(
+            () => CreateLoadedAsync(k),
+            System.Threading.LazyThreadSafetyMode.ExecutionAndPublication));
 
-        VampireStorage? created = null;
-        lock (_gate)
+        try
         {
-            if (_byGuild.TryGetValue(guildId, out existing)) return existing;
-            created = new VampireStorage(guildId);
-            _byGuild[guildId] = created;
+            return await lazy.Value.ConfigureAwait(false);
         }
+        catch
+        {
+            // Упавшее создание нельзя оставлять в кеше: Lazy кеширует faulted Task
+            // навсегда — убираем, чтобы следующее обращение повторило попытку.
+            _byGuild.TryRemove(System.Collections.Generic.KeyValuePair.Create(guildId, lazy));
+            throw;
+        }
+    }
 
-        await created.LoadAsync();
+    private static async Task<VampireStorage> CreateLoadedAsync(ulong guildId)
+    {
+        var created = new VampireStorage(guildId);
+        await created.LoadAsync().ConfigureAwait(false);
         return created;
     }
 
     /// <summary>Сбросить кеш (для тестов и для изменений конфигурации).</summary>
     public static void Invalidate(ulong guildId)
     {
-        lock (_gate) _byGuild.Remove(guildId);
+        _byGuild.TryRemove(guildId, out _);
     }
 
     /// <summary>
@@ -3279,10 +3292,8 @@ internal static class VampireStorageCache
     /// </summary>
     public static IEnumerable<ulong> EnumerateKnownGuildIds()
     {
-        lock (_gate)
-        {
-            return _byGuild.Keys.ToArray();
-        }
+        // ConcurrentDictionary.Keys — потокобезопасный снапшот.
+        return _byGuild.Keys.ToArray();
     }
 }
 

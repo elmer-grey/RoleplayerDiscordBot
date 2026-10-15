@@ -30,6 +30,11 @@ namespace RPBot.VtM
         private readonly string _filePath;
         private readonly SemaphoreSlim _gate = new(1, 1);
 
+        // Флаг «файл не смог загрузиться (битый JSON)»: до рестарта процесса
+        // запись на диск заблокирована, чтобы пустой восстановленный реестр
+        // не перетёр данные на диске. См. LoadAsync / SaveCoreAsync.
+        private bool _loadFailed;
+
         private static readonly JsonSerializerOptions _json = new()
         {
             WriteIndented = true,
@@ -90,6 +95,7 @@ namespace RPBot.VtM
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                _loadFailed = false;
                 if (!File.Exists(_filePath))
                 {
                     _characters = new Dictionary<Guid, VampireCharacter>();
@@ -135,14 +141,31 @@ namespace RPBot.VtM
                     if (anyChange)
                     {
                         // Сохраняем, чтобы новый формат/UUID/здоровье попали на диск, а жили только в RAM.
-                        var json = JsonSerializer.Serialize(_characters, _json);
-                        await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                        try
+                        {
+                            await SaveCoreAsync(ct).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            // Поля в RAM уже мигрированы, но на диске — старая версия.
+                            // Блокируем запись: следующее «пустое» сохранение затёрло бы файл.
+                            _loadFailed = true;
+                            BotLogger.Error(LogCategory.VtM,
+                                $"[VampireStorage:{GuildId}] Миграции не записались на диск: {ex.GetType().Name}: {ex.Message}");
+                        }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Битый JSON — не падаем, начинаем с пустого словаря.
+                    // Битый JSON: стартуем с пустого словаря, но (1) оставляем .corrupt-копию
+                    // для ручного восстановления и (2) блокируем SaveAsync до рестарта,
+                    // иначе следующее же изменение персонажа перетёрло бы файл пустым реестром.
+                    _loadFailed = true;
                     _characters = new Dictionary<Guid, VampireCharacter>();
+                    BackupCorruptFile();
+                    BotLogger.Error(LogCategory.VtM,
+                        $"[VampireStorage:{GuildId}] Битый JSON в {_filePath}: {ex.GetType().Name}: {ex.Message}. " +
+                        "Запись заблокирована до перезапуска, повреждённый файл скопирован в *.corrupt-*");
                 }
             }
             finally
@@ -185,12 +208,56 @@ namespace RPBot.VtM
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var json = JsonSerializer.Serialize(_characters, _json);
-                await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                await SaveCoreAsync(ct).ConfigureAwait(false);
             }
             finally
             {
                 _gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Ядро записи JSON: вызывать ТОЛЬКО при удерживаемом <see cref="_gate"/>
+        /// (SemaphoreSlim не рекурсивна — SaveAsync из UpsertAsync под gate дал бы дедлок).
+        /// </summary>
+        /// <remarks>
+        /// При <see cref="_loadFailed"/> запись отклоняется: пустой восстановленный
+        /// после сбоя реестр не должен перетирать файл на диске. Снятие блокировки —
+        /// только через следующую успешную <see cref="LoadAsync"/> (рестарт процесса).
+        /// </remarks>
+        private async Task SaveCoreAsync(CancellationToken ct)
+        {
+            if (_loadFailed)
+            {
+                BotLogger.Warn(LogCategory.VtM,
+                    $"[VampireStorage:{GuildId}] Запись отклонена: файл {_filePath} ранее не загрузился. " +
+                    "Восстанови данные из *.corrupt-* копии и перезапусти бота.");
+                return;
+            }
+
+            var json = JsonSerializer.Serialize(_characters, _json);
+            await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Скопировать повреждённый файл в *.corrupt-* (best effort, для ручного восстановления).</summary>
+        private void BackupCorruptFile()
+        {
+            try
+            {
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                var backupPath = _filePath + $".corrupt-{stamp}";
+                File.Copy(_filePath, backupPath, overwrite: false);
+                BotLogger.Warn(LogCategory.VtM,
+                    $"[VampireStorage:{GuildId}] Повреждённый файл сохранён как {backupPath}");
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    BotLogger.Warn(LogCategory.VtM,
+                        $"[VampireStorage:{GuildId}] Не удалось создать *.corrupt-* копию: {ex.Message}");
+                }
+                catch { /* лог — best effort */ }
             }
         }
 
@@ -393,6 +460,11 @@ namespace RPBot.VtM
 
                 _characters[character.CharacterId] = character;
 
+                // Персистентность: без записи здесь любые изменения персонажа
+                // (мораль, воля, урон, опыт, био…) жили только в RAM до ближайшей
+                // публикации листа и терялись при рестарте процесса.
+                await SaveCoreAsync(ct).ConfigureAwait(false);
+
                 // Состав/имена могли поменяться — per-guild кеш автокомплита
                 // имён нужно сбросить. Делаем best effort.
                 try { InvalidatedHook?.Invoke(GuildId); } catch { }
@@ -422,8 +494,13 @@ namespace RPBot.VtM
                     // до перезапуска бота.
                     try { VampireActiveRegistry.Instance.ClearByCharacterId(GuildId, characterId); }
                     catch { /* best effort — реестр может быть недоступен в тестах */ }
+
+                    _characters.Remove(characterId);
+                    await SaveCoreAsync(ct).ConfigureAwait(false);
+                    return true;
                 }
-                return _characters.Remove(characterId);
+
+                return false;
             }
             finally
             {
@@ -647,8 +724,7 @@ namespace RPBot.VtM
                 ch.PlayerId = userId;
                 _byPlayerId[userId] = ch.CharacterId;
 
-                var json = JsonSerializer.Serialize(_characters, _json);
-                await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                await SaveCoreAsync(ct).ConfigureAwait(false);
 
                 try { InvalidatedHook?.Invoke(GuildId); } catch { /* кеш — best effort */ }
 
@@ -700,8 +776,7 @@ namespace RPBot.VtM
                         $"[vtm-unbind] ClearByCharacterId failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
                 }
 
-                var json = JsonSerializer.Serialize(_characters, _json);
-                await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                await SaveCoreAsync(ct).ConfigureAwait(false);
 
                 try { InvalidatedHook?.Invoke(GuildId); } catch { /* кеш — best effort */ }
 
@@ -766,8 +841,7 @@ namespace RPBot.VtM
                     return false;
 
                 ch.Attributes[attributeName] = value;
-                var json = JsonSerializer.Serialize(_characters, _json);
-                await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                await SaveCoreAsync(ct).ConfigureAwait(false);
                 return true;
             }
             finally
@@ -793,8 +867,7 @@ namespace RPBot.VtM
                 if (!_characters.TryGetValue(characterId, out var ch))
                     return false;
                 ch.Hunger = hunger;
-                var json = JsonSerializer.Serialize(_characters, _json);
-                await SafeJsonIO.WriteAtomicAsync(_filePath, json, ct).ConfigureAwait(false);
+                await SaveCoreAsync(ct).ConfigureAwait(false);
                 return true;
             }
             finally

@@ -16,8 +16,8 @@ namespace RPBot.VtM
     /// <list type="bullet">
     /// <item>≥ 1 успех → показатель Человечности не меняется;</item>
     /// <item>0 успехов (неудача) → −1 к Человечности;</item>
-    /// <item>провал (botch, ни один кубик не выпал ≥ 6) → −1 к Человечности И −1 к совести
-    /// И подходящее психическое расстройство.</item>
+    /// <item>провал (botch, ноль успехов и хотя бы одна единица) → −1 к Человечности
+    /// И −1 к совести И подходящее психическое расстройство.</item>
     /// </list></para>
     ///
     /// <para>Этот класс — чистая логика без побочных эффектов; применять потери должен вызывающий код.</para>
@@ -36,7 +36,7 @@ namespace RPBot.VtM
             /// <summary>Ноль успехов, но не провал — −1 к Человечности.</summary>
             Failure,
 
-            /// <summary>Ни один кубик не выпал на 6+ и не было успехов — −1 к Человечности,
+            /// <summary>Ноль успехов при единицах на кубиках — −1 к Человечности,
             /// −1 к Совести, плюс подходящее расстройство.</summary>
             Botch,
         }
@@ -65,50 +65,47 @@ namespace RPBot.VtM
         /// Полный результат проверки совести с подсчётом успехов и определением исхода.
         /// </summary>
                 /// <remarks>
-                /// <para>По V20 стр. 333:
+                /// <para>Последствия (V20 стр. 331-332):
                 /// <list type="bullet">
                 /// <item>≥ 1 успех — Success;</item>
-                /// <item>0 успехов, но хотя бы один кубик ≥ 6 (тот же диапазон, что и проверки характеристик) — Failure;</item>
-                /// <item>0 успехов и ни один кубик &lt; 6 — Botch (провал с последствиями).</item>
-                /// </list>
-                /// Сложность используется для подсчёта успехов: всё, что ≥ difficulty (по умолчанию 8),
-                /// считается успехом. Для строгости V20 «провал» определяется по шкале 6 — оставляю
-                /// константу <see cref="BotchThreshold"/> настраиваемой, но по умолчанию 6 (что
-                /// соответствует «ни один кубик не выпал даже на успех обычной проверки»).</para>
+                /// <item>0 успехов — Failure;</item>
+                /// <item>провал (botch) — Botch: −1 Человечности, −1 Совести и расстройство.</item>
+                /// </list></para>
+                /// <para>Критерий провала — общее правило V20 (гл. 5 «Правила», стр. 262-263):
+                /// «Единиц больше, чем успехов, но успехи есть — проверка считается
+                /// просто неудачной»; «успехов нет, но есть единица, а это означает провал».
+                /// То есть при нуле успехов провалом считается бросок, в котором выпала
+                /// хотя бы одна единица. Порог вида «все кубики ниже 6» для провала
+                /// не применяется.</para>
                 /// </remarks>
                 /// <param name="diceRolls">Массив граней кубиков из пула (1..10).</param>
                 /// <param name="difficulty">Сложность проверки (по умолчанию 8).</param>
-                /// <param name="botchThreshold">Порог для проверки провала: если все кубики
-                /// строго меньше этого значения, считается ботч (по умолчанию 6).</param>
                 public static ConscienceRollResult Roll(int[] diceRolls,
-                    int difficulty = DefaultDifficulty,
-                    int botchThreshold = BotchThresholdDefault)
+                    int difficulty = DefaultDifficulty)
                 {
-                    if (diceRolls == null) diceRolls = Array.Empty<int>();
-                    if (botchThreshold < 2 || botchThreshold > 10)
-                        throw new ArgumentOutOfRangeException(nameof(botchThreshold));
+                    // Пустой/нулевый пул бросить нельзя — трактуем как катастрофический провал.
+                    if (diceRolls == null || diceRolls.Length == 0)
+                        return new ConscienceRollResult(0, ConscienceRollOutcome.Botch, difficulty);
 
                     int successes = 0;
-                    int maxDie = 0;
+                    int ones = 0;
                     foreach (var d in diceRolls)
                     {
                         if (d < 1 || d > 10)
                             throw new ArgumentOutOfRangeException(nameof(diceRolls),
                                 $"Грань кубика вне диапазона 1..10: {d}");
                         if (d >= difficulty) successes++;
-                        if (d > maxDie) maxDie = d;
+                        if (d == 1) ones++;
                     }
                     var outcome = successes switch
                     {
                         >= 1 => ConscienceRollOutcome.Success,
-                        0 when maxDie >= botchThreshold => ConscienceRollOutcome.Failure,
-                        _ => ConscienceRollOutcome.Botch,
+                        // V20 стр. 262-263: ноль успехов + хотя бы одна единица = провал.
+                        0 when ones > 0 => ConscienceRollOutcome.Botch,
+                        _ => ConscienceRollOutcome.Failure,
                     };
                     return new ConscienceRollResult(successes, outcome, difficulty);
                 }
-
-                /// <summary>Базовый порог для отличия обычной неудачи от боча: 6.</summary>
-                public const int BotchThresholdDefault = 6;
 
         /// <summary>Применить последствия исхода к персонажу.</summary>
         /// <remarks>

@@ -60,18 +60,36 @@ public class VampireConscienceResolverTests
     }
 
     [Fact]
-    public void Roll_NoSuccess_HasMaxDieIsFailure()
+    public void Roll_NoOnes_IsFailure()
     {
-        // нет кубиков >= 8, но максимум = 7 (>= 6) → Failure
-        var r = VampireConscienceResolver.Roll(new[] { 1, 3, 5, 7, 2 });
+        // V20 гл. 5 (стр. 262-263): ноль успехов без единиц — обычная неудача.
+        var r = VampireConscienceResolver.Roll(new[] { 3, 5, 7, 2 });
         Assert.Equal(0, r.Successes);
         Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Failure, r.Outcome);
     }
 
     [Fact]
+    public void Roll_NoSuccess_WithOnes_IsBotch()
+    {
+        // V20 гл. 5 (стр. 262-263): успехов нет, но есть единица — это провал.
+        var r = VampireConscienceResolver.Roll(new[] { 1, 3, 5, 7, 2 });
+        Assert.Equal(0, r.Successes);
+        Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Botch, r.Outcome);
+    }
+
+    [Fact]
+    public void Roll_SuccessesPresent_IgnoresOnes()
+    {
+        // Из книги: [9,1,1,8,1] — единиц больше, чем успехов, но успехи есть → успех.
+        var r = VampireConscienceResolver.Roll(new[] { 9, 1, 1, 8, 1 });
+        Assert.Equal(2, r.Successes);
+        Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Success, r.Outcome);
+    }
+
+    [Fact]
     public void Roll_NoSuccess_AllBelowSix_IsBotch()
     {
-        // все < 6 → Botch
+        // ноль успехов + единица есть → Botch
         var r = VampireConscienceResolver.Roll(new[] { 1, 2, 3, 4, 5 });
         Assert.Equal(0, r.Successes);
         Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Botch, r.Outcome);
@@ -118,20 +136,11 @@ public class VampireConscienceResolverTests
     }
 
     [Fact]
-    public void Roll_CustomBotchThreshold_Four_MakesEvenHighFailuresBotch()
+    public void Roll_NoOnesAtDifficultyEight_IsFailure()
     {
-        // при пороге 4 — кубик 3 = Botch, потому что он < 4
-        var r = VampireConscienceResolver.Roll(new[] { 3 }, difficulty: 8, botchThreshold: 4);
-        Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Botch, r.Outcome);
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(11)]
-    public void Roll_InvalidBotchThreshold_Throws(int threshold)
-    {
-        Assert.Throws<System.ArgumentOutOfRangeException>(
-            () => VampireConscienceResolver.Roll(new[] { 5 }, botchThreshold: threshold));
+        // кубик 3 (без единиц) при сложности 8 — обычная неудача, а не ботч.
+        var r = VampireConscienceResolver.Roll(new[] { 3 }, difficulty: 8);
+        Assert.Equal(VampireConscienceResolver.ConscienceRollOutcome.Failure, r.Outcome);
     }
 
     [Fact]

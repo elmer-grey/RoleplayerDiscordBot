@@ -433,4 +433,80 @@ public class VampireStorageTests : IsolatedDataTestBase
             var c = new VampireCharacter();
             Assert.Equal(Guid.Empty, c.CharacterId);
         }
+
+        // ─── Персистентность Upsert/Remove (раньше изменения жили только в RAM) ───
+
+        [Fact]
+        public async Task UpsertAsync_PersistsToDisk()
+        {
+            var s1 = NewStorage(guildId: 501);
+            await s1.LoadAsync();
+            var ch = new VampireCharacter
+            {
+                PlayerName = "iris",
+                PlayerId = 77UL,
+                CharacterName = "Ирис",
+                CharacterId = Guid.NewGuid()
+            };
+            await s1.UpsertAsync(ch);
+
+            // Новый инстанс того же пути обязан вернуть персонажа без явного SaveAsync.
+            var s2 = NewStorage(guildId: 501);
+            await s2.LoadAsync();
+            var loaded = s2.GetByCharacterId(ch.CharacterId);
+            Assert.NotNull(loaded);
+            Assert.Equal("Ирис", loaded!.CharacterName);
+        }
+
+        [Fact]
+        public async Task RemoveAsync_PersistsToDisk()
+        {
+            var s1 = NewStorage(guildId: 502);
+            await s1.LoadAsync();
+            var ch = new VampireCharacter
+            {
+                PlayerName = "kate",
+                PlayerId = 78UL,
+                CharacterName = "Kate",
+                CharacterId = Guid.NewGuid()
+            };
+            await s1.UpsertAsync(ch);
+
+            await s1.RemoveAsync(ch.CharacterId);
+
+            var s2 = NewStorage(guildId: 502);
+            await s2.LoadAsync();
+            Assert.Null(s2.GetByCharacterId(ch.CharacterId));
+        }
+
+        [Fact]
+        public async Task LoadAsync_CorruptJson_NoSilentOverwrite()
+        {
+            var guildId = 503UL;
+            var path = Path.Combine(
+                BotConfig.GetDataDirectory(), "vtm_characters", $"characters_{guildId}.json");
+
+            // Директорию создаёт конструктор хранения; кладём туда битый JSON.
+            var s = NewStorage(guildId);
+            File.WriteAllText(path, "{ this is not json");
+
+            await s.LoadAsync();
+            Assert.Empty(s.ListAll());
+
+            // Копия повреждённого файла сохранена рядом (для ручного восстановления).
+            // Без маски поиска: GetFiles("*.json*") в Windows не матчит "xxx.json.corrupt-...".
+            var dir = Path.GetDirectoryName(path)!;
+            var all = Directory.GetFiles(dir);
+            Assert.Contains(all, f => Path.GetFileName(f).Contains(".corrupt-"));
+
+            // Запись заблокирована: Upsert+Save не перетирают битый файл пустым реестром.
+            await s.UpsertAsync(new VampireCharacter
+            {
+                PlayerName = "x",
+                CharacterName = "X",
+                CharacterId = Guid.NewGuid()
+            });
+            Assert.True(File.ReadAllText(path).StartsWith("{ this is not json"),
+                "SaveAsync не должен перезаписывать файл после неудачной загрузки");
+        }
     }
