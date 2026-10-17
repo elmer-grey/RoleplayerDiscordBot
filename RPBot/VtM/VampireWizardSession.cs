@@ -303,9 +303,20 @@ public sealed class VampireWizardSession
         /// null означает, что игрок ещё не открыл ни один каталог.</summary>
         public VampireMfKind? MfSelectedKind { get; set; }
 
-        /// <summary>Шаг 5.1: фильтр по стоимости для каталога ДиН (формат: "1-2", "3-4", "5-6" или null=все).
-        /// Применяется, когда опций в выбранной категории > 25 (лимит Discord SelectMenu).</summary>
-        public string? MfCostBand { get; set; }
+        /// <summary>
+        /// Флаг «публикация финального листа уже запущена». Защита от
+        /// двойного нажатия «💾 Сохранить» (двойной лист в DM). Сбрасывается,
+        /// если публикация не началась (нет имени/аватарки — flow уходит
+        /// на ввод). <b>Session-only</b>: после рестарта флаг не нужен —
+        /// публикация в любом случае не переживает рестарт процесса.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool PublishInProgress { get; set; }
+
+        /// <summary>Шаг 5.1: активный блок каталога ДиН (0-based). Каталог
+        /// разбит на блоки по 22 пункта, т.к. лимит Discord SelectMenu — 25 опций.
+        /// Навигация «◀ Пред. блок» / «▶ След. блок» меняет это поле.</summary>
+        public int MfPage { get; set; }
 
         /// <summary>
         /// Момент, когда сессия была восстановлена с диска после рестарта бота
@@ -407,6 +418,29 @@ public sealed class VampireWizardRegistry
             }
             return null;
         }
+    }
+
+    /// <summary>
+    /// Найти сессию пользователя по конкретному персонажу (characterId из customId
+    /// кнопки/select-меню). Устраняет гонку «первая попавшаяся сессия» при наличии
+    /// у игрока визардов в нескольких гильдиях: каждая DM-кнопка несёт characterId
+    /// своей сессии, поэтому резолв всегда точный.
+    /// </summary>
+    public VampireWizardSession? GetByCharacter(ulong userId, Guid characterId)
+    {
+        if (characterId == Guid.Empty) return GetByUser(userId);
+        lock (_gate)
+        {
+            foreach (var kv in _byKey)
+            {
+                if (kv.Value.PlayerId == userId
+                    && kv.Value.Draft.CharacterId == characterId)
+                {
+                    return kv.Value;
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>Зарегистрировать новую сессию. Перезаписывает, если уже была.</summary>
@@ -527,15 +561,25 @@ public sealed class VampireWizardRegistry
     public async Task FlushAsync(CancellationToken ct = default)
     {
         List<VampireWizardSession> snapshot;
+        List<(ulong GuildId, ulong PlayerId)> dirtyKeys;
         lock (_gate)
         {
             if (_dirty.Count == 0) return; // идемпотентность: нечего писать
+            dirtyKeys = _dirty.ToList();
             // Берём только грязные сессии (но пишем все активные — проще
             // и в файле всегда полный актуальный снимок).
             snapshot = _byKey.Values.ToList();
-            _dirty.Clear();
         }
         var persistence = new VampireWizardPersistence();
         await persistence.SaveAllAsync(snapshot, ct).ConfigureAwait(false);
+
+        // dirty-ключи снимаем ТОЛЬКО после успешной записи: если SaveAllAsync
+        // упал (диск/IO), флаги остаются — фоновый flush-loop повторит попытку,
+        // тогда как прежний код чистил _dirty до записи и тихо терял изменения
+        // до следующей мутации сессии.
+        lock (_gate)
+        {
+            foreach (var key in dirtyKeys) _dirty.Remove(key);
+        }
     }
 }

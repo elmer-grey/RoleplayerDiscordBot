@@ -25,18 +25,8 @@ public enum VampireWizardAction
     SetDemeanor,
     /// <summary>Задать поле «Описание» (bio) — опционально.</summary>
     SetBio,
-    /// <summary>Пропустить описание (оставить Bio пустым).</summary>
-    SkipBio,
     /// <summary>Очистить поле «Описание».</summary>
     ClearBio,
-    /// <summary>Очистить поле «Амплуа».</summary>
-    ClearConcept,
-    /// <summary>Очистить поле «Клан».</summary>
-    ClearClan,
-    /// <summary>Очистить поле «Натура».</summary>
-    ClearNature,
-    /// <summary>Очистить поле «Маска».</summary>
-    ClearDemeanor,
     /// <summary>Задать поле «Сир» (Sire) — кто обратил. Опционально.</summary>
     SetSire,
     /// <summary>Очистить поле «Сир».</summary>
@@ -207,10 +197,6 @@ public enum VampireWizardAction
                 FinishingPickMfToRemove,
                 /// <summary>Шаг 5.1: удалить ранее выбранный ДиН. Action-arg = пусто (берётся из MfSelectedForRemoval).</summary>
                 FinishingRemoveMf,
-                /// <summary>Шаг 5.1: установить фильтр по стоимости ("1-2"/"3-4"/"5-6"). Action-arg = значение фильтра.</summary>
-                FinishingMfSetBand,
-                /// <summary>Шаг 5.1: сбросить фильтр по стоимости. Action-arg = пусто.</summary>
-                FinishingMfClearBand,
                 /// <summary>Шаг 5.1: «Сбросить этот шаг» — очистить Merits и Flaws.</summary>
                 FinishingResetMfStep,
                                 /// <summary>Шаг 5.1: подтверждение сброса (вторая стадия диалога).</summary>
@@ -427,28 +413,9 @@ public static class VampireWizardComponents
                 return cb.Build();
             }
 
-            /// <summary>
-            /// Шаг «Подтверждение сброса всего Шага 2»: две кнопки — «Отмена» (нейтральная)
-            /// и «Подтвердить сброс» (опасная). Показывается вместо обычного UI шага,
-            /// когда игрок нажал «Сбросить всё» — операция необратима.
-            /// </summary>
-            public static MessageComponent BuildForResetAttrAllConfirm(VampireCharacter draft)
-            {
-                if (draft == null) throw new ArgumentNullException(nameof(draft));
-                if (draft.CharacterId == Guid.Empty)
-                    throw new ArgumentException("CharacterId обязателен", nameof(draft));
-                var cb = new ComponentBuilder();
-                // Диалог сброса — две кнопки в одном ряду (лимит 5 кнопок/ряд, 5 рядов).
-                cb.WithButton("Отмена",
-                    BuildCustomId(VampireWizardAction.CancelResetAttrAll, draft.CharacterId),
-                    ButtonStyle.Secondary,
-                    row: 0);
-                cb.WithButton("✅ Сбросить",
-                    BuildCustomId(VampireWizardAction.ConfirmResetAttrAll, draft.CharacterId),
-                    ButtonStyle.Danger,
-                    row: 0);
-                return cb.Build();
-            }
+            /// <summary>Шаг «Подтверждение сброса всего Шага 2» реализован
+            /// inline в обработчике ResetAttrAll (VtMCommands): ephemeral-диалог
+            /// «Отмена / ✅ Сбросить» строится на месте нажатия кнопки.</summary>
 
             /// <summary>
             /// Собрать UI Шага 2 на конкретной странице (группе) с уже выбранным
@@ -480,9 +447,11 @@ public static class VampireWizardComponents
                 // Ряд 0: SelectMenu «Приоритет групп 7/5/3».
                 var priorityMenu = new SelectMenuBuilder()
                     .WithCustomId(BuildCustomId(VampireWizardAction.AttrPriority, draft.CharacterId))
-                    .WithPlaceholder(HasPriority(draft)
-                        ? $"Приоритет: {draft.AttributesPriority} (по группам)"
-                        : "Выберите приоритет групп (7/5/3)…");
+                    .WithPlaceholder(!HasPriority(draft)
+                        ? "Выберите приоритет групп (7/5/3)…"
+                        // Плейсхолдер — человеческое имя приоритета, а не сырой enum:
+                        // игрок видел «PhysicalPrim ...» вместо «Физические первичны».
+                        : $"Приоритет: {HumanPriority(draft.AttributesPriority)} (по группам)");
                 foreach (var p in VampireAttributePriorityExtensions.All)
                 {
                     priorityMenu.AddOption(p.HumanName(), p.ToString());
@@ -622,6 +591,22 @@ public static class VampireWizardComponents
                                 return !string.IsNullOrEmpty(d.AttributesPriority);
                             }
 
+                            /// <summary>
+                            /// Человекочитаемое имя приоритета атрибутов: из сырой строки
+                            /// draft.AttributesPriority (она хранит enum как string).
+                            /// Фолбэк — сама строка (не должна случиться).
+                            /// </summary>
+                            private static string HumanPriority(string? raw)
+                                => System.Enum.TryParse<VampireAttributePriority>(raw, out var p)
+                                    ? p.HumanName()
+                                    : raw ?? "";
+
+                            /// <summary>Аналогично для приоритета способностей.</summary>
+                            private static string HumanAbilityPriority(string? raw)
+                                => System.Enum.TryParse<VampireAbilityPriority>(raw, out var p)
+                                    ? p.HumanName()
+                                    : raw ?? "";
+
                                 // ── Шаг 3 «Способности 13/9/5» ─────────────────────────────────────
 
                                 /// <summary>
@@ -653,9 +638,9 @@ public static class VampireWizardComponents
                                     // Ряд 0: SelectMenu с приоритетами 13/9/5.
                                     var priorityMenu = new SelectMenuBuilder()
                                         .WithCustomId(BuildCustomId(VampireWizardAction.AbilityPriority, draft.CharacterId))
-                                        .WithPlaceholder(HasAbilityPriority(draft)
-                                            ? $"Приоритет: {draft.AbilitiesPriority} (по группам)"
-                                            : "Выберите приоритет групп (13/9/5)…");
+                                        .WithPlaceholder(!HasAbilityPriority(draft)
+                                            ? "Выберите приоритет групп (13/9/5)…"
+                                            : $"Приоритет: {HumanAbilityPriority(draft.AbilitiesPriority)} (по группам)");
                                     foreach (var p in VampireAbilityPriorityExtensions.All)
                                     {
                                         priorityMenu.AddOption(p.HumanName(), p.ToString());
@@ -1897,7 +1882,7 @@ public static class VampireWizardComponents
         VampireCharacter draft,
             string? selectedMfKey = null,
             VampireMfKind? selectedKind = null,
-            string? costBand = null)
+            int page = 0)
         {
             if (draft == null) throw new ArgumentNullException(nameof(draft));
             if (draft.CharacterId == Guid.Empty)
@@ -1939,106 +1924,47 @@ public static class VampireWizardComponents
                 .WithCustomId(BuildCustomIdWithArg(
                     meritSection ? VampireWizardAction.FinishingAddMerit : VampireWizardAction.FinishingAddFlaw,
                     draft.CharacterId, ""))
-                .WithPlaceholder(frozen
-                    ? "🔒 Выбор заблокирован"
-                    : !selectedKind.HasValue
-                        ? "Сначала выберите раздел выше"
-                        : (costBand != null
-                            ? $"Фильтр по стоимости: {costBand} (сбросить)"
-                            : (meritSection ? "Выберите достоинство:" : "Выберите недостаток:")))
                 .WithDisabled(!itemsMenuEnabled);
-        if (meritSection)
+        if (itemsMenuEnabled)
         {
-            // В V20 каноне 33 Merit — больше лимита Discord SelectMenu (25),
-            // поэтому при отсутствии фильтра показываем первые 22 + band-опции.
-            var allMerits = VampireMeritsFlawsCatalog.Merits;
-            const int DiscordSelectLimit = 25;
-            if (!string.IsNullOrEmpty(costBand))
+            // Пагинация плоскими блоками по 22 пункта (лимит Discord SelectMenu —
+            // 25 опций; 22 пункта + 2 навигационные опции «◀/▶» — с запасом).
+            // Прежний фильтр «стоимость 1–2 / 3–4 / 5–6» не работал: блок «1–2»
+            // содержит 42–58 пунктов — в лимит не влезает, а клики по band-опциям
+            // падали в обработчик добавления («band:1-2 нет в каталоге»). Навигация —
+            // опции "page:prev"/"page:next" внутри этого же меню (page — 0-based).
+            var entries = (meritSection
+                ? VampireMeritsFlawsCatalog.Merits.Select(m => (m.Name, m.Cost))
+                : VampireMeritsFlawsCatalog.Flaws.Select(f => (f.Name, f.Cost)))
+                .ToList();
+            const int mfPageSize = 22;
+            int totalPages = Math.Max(1, (int)Math.Ceiling(entries.Count / (double)mfPageSize));
+            page = Math.Clamp(page, 0, totalPages - 1);
+            int nextPage = page;
+            string sectionTitle = meritSection ? "Достоинства" : "Недостатки";
+
+            itemsMenu.WithPlaceholder(
+                $"{sectionTitle} · блок {page + 1} из {totalPages}: выберите пункт");
+            foreach (var (name, cost) in entries.Skip(page * mfPageSize).Take(mfPageSize))
             {
-                itemsMenu.AddOption("↩ Сбросить фильтр", "__clear_band__");
-                var meritFiltered = allMerits.Where(m => MatchesBand(m.Cost, costBand));
-                foreach (var m in meritFiltered)
-                {
-                    var label = $"{m.Name} — {m.Cost}";
-                    if (label.Length > 100) label = label.Substring(0, 99) + "…";
-                    itemsMenu.AddOption(label, m.Name);
-                }
+                var label = $"{name} — {cost}";
+                if (label.Length > 100) label = label.Substring(0, 99) + "…";
+                itemsMenu.AddOption(label, name);
             }
-            else if (allMerits.Count > DiscordSelectLimit)
-            {
-                // Без фильтра — пагинация по стоимости (как у Flaws).
-                int remaining = DiscordSelectLimit - 3;
-                int i = 0;
-                foreach (var m in allMerits)
-                {
-                    if (i >= remaining) break;
-                    var label = $"{m.Name} — {m.Cost}";
-                    if (label.Length > 100) label = label.Substring(0, 99) + "…";
-                    itemsMenu.AddOption(label, m.Name);
-                    i++;
-                }
-                itemsMenu.AddOption("🗂 Стоимость 1–2", "band:1-2");
-                itemsMenu.AddOption("🗂 Стоимость 3–4", "band:3-4");
-                itemsMenu.AddOption("🗂 Стоимость 5–6", "band:5-6");
-            }
-            else
-            {
-                foreach (var m in allMerits)
-                {
-                    var label = $"{m.Name} — {m.Cost}";
-                    if (label.Length > 100) label = label.Substring(0, 99) + "…";
-                    itemsMenu.AddOption(label, m.Name);
-                }
-            }
+            if (page > 0)
+                itemsMenu.AddOption(new SelectMenuOptionBuilder()
+                    .WithLabel("◀ Пред. блок").WithValue("page:prev")
+                .WithDescription($"К блоку {page}"));
+            if (page < totalPages - 1)
+                itemsMenu.AddOption(new SelectMenuOptionBuilder()
+                    .WithLabel("▶ След. блок").WithValue("page:next")
+                    .WithDescription($"К блоку {nextPage + 2}"));
         }
         else
         {
-            // Для Flaws опций > 25 (лимит Discord SelectMenu), поэтому фильтруем
-            // по стоимости через дополнительные опции band:* при отсутствии фильтра.
-            var allFlaws = VampireMeritsFlawsCatalog.Flaws;
-            var filtered = string.IsNullOrEmpty(costBand)
-                ? allFlaws
-                : allFlaws.Where(f => MatchesBand(f.Cost, costBand));
-            int addedFlaws = 0;
-            const int DiscordSelectLimit = 25;
-            // Если фильтр активен — добавим в начало опцию «Сбросить фильтр».
-            // Эта опция триггерит FinishingAddFlaw с arg = "__clear_band__",
-            // обработчик в VtMCommands распознаёт префикс и сбрасывает MfCostBand.
-            if (!string.IsNullOrEmpty(costBand))
-            {
-                itemsMenu.AddOption("↩ Сбросить фильтр", "__clear_band__");
-                addedFlaws++;
-            }
-            foreach (var f in filtered)
-            {
-                var label = $"{f.Name} — {f.Cost}";
-                if (label.Length > 100) label = label.Substring(0, 99) + "…";
-                itemsMenu.AddOption(label, f.Name);
-                addedFlaws++;
-                if (addedFlaws >= DiscordSelectLimit) break;
-            }
-            // Если без фильтра не влезает — заменяем лишние опции на «пагинаторы»
-            // band:1-2, band:3-4, band:5-6 (они триггерят FinishingMfSetBand).
-            if (string.IsNullOrEmpty(costBand) && allFlaws.Count > DiscordSelectLimit)
-            {
-                // Уже добавлено DiscordSelectLimit опций; остальные не помещаются.
-                // Добавляем band-опции, вытесняя самые редкие (последние добавленные).
-                // Реализация: перестраиваем меню заново с приоритетом band-опций.
-                itemsMenu.Options.Clear();
-                int remaining = DiscordSelectLimit - 3; // резервируем 3 слота под band-опции
-                int i = 0;
-                foreach (var f in filtered)
-                {
-                    if (i >= remaining) break;
-                    var label = $"{f.Name} — {f.Cost}";
-                    if (label.Length > 100) label = label.Substring(0, 99) + "…";
-                    itemsMenu.AddOption(label, f.Name);
-                    i++;
-                }
-                itemsMenu.AddOption("🗂 Стоимость 1–2", "band:1-2");
-                itemsMenu.AddOption("🗂 Стоимость 3–4", "band:3-4");
-                itemsMenu.AddOption("🗂 Стоимость 5–6", "band:5-6");
-            }
+            itemsMenu.WithPlaceholder(frozen
+                ? "🔒 Выбор заблокирован"
+                : "Сначала выберите раздел выше");
         }
         cb.WithSelectMenu(itemsMenu, row: 1);
 
@@ -2066,10 +1992,12 @@ public static class VampireWizardComponents
                 myMenu.AddOption(label, "flaw:" + kv.Key);
                 added++;
             }
-        // При выбранном для удаления пункте — он подсвечен в placeholder.
+        // При выбранном для удаления пункте — показываем его в плейсхолдере
+        // в «человеческом» виде («Достоинство «X»»), а не сырым ключом
+        // «merit:X», который раньше путал игроков.
         if (selectedMfKey != null)
         {
-            myMenu.WithPlaceholder($"Выбрано для удаления: {selectedMfKey}");
+            myMenu.WithPlaceholder($"Выбрано для удаления: {HumanizeMfKey(selectedMfKey)}");
         }
         if (added > 0) cb.WithSelectMenu(myMenu, row: 2);
 
@@ -2164,15 +2092,22 @@ public static class VampireWizardComponents
         => (c.Merits?.Count ?? 0) + (c.Flaws?.Count ?? 0);
 
     /// <summary>
-    /// Попадает ли стоимость ДиН в указанный band ("1-2", "3-4", "5-6")?
+    /// «merit:Имя» → «Достоинство «Имя»», «flaw:Имя» → «Недостаток «Имя»».
+    /// Для плейсхолдера меню удаления (иначе игрок видел сырой ключ).
     /// </summary>
-    private static bool MatchesBand(int cost, string band) => band switch
+    private static string HumanizeMfKey(string key)
     {
-        "1-2" => cost <= 2,
-        "3-4" => cost is 3 or 4,
-        "5-6" => cost >= 5,
-        _ => true,
-    };
+        var idx = key.IndexOf(':');
+        if (idx <= 0) return key;
+        var kind = key[..idx];
+        var name = key[(idx + 1)..];
+        return kind switch
+        {
+            "merit" => $"Достоинство «{name}»",
+            "flaw"  => $"Недостаток «{name}»",
+            _ => key
+        };
+    }
 
     public static string BuildCustomId(VampireWizardAction action, Guid characterId)
         => $"{Prefix}:{ActionToString(action)}:{characterId:N}";
@@ -2231,12 +2166,7 @@ public static class VampireWizardComponents
         VampireWizardAction.SetNature   => "set_nature",
         VampireWizardAction.SetDemeanor => "set_demeanor",
         VampireWizardAction.SetBio      => "set_bio",
-        VampireWizardAction.SkipBio     => "skip_bio",
         VampireWizardAction.ClearBio    => "clear_bio",
-        VampireWizardAction.ClearConcept => "clear_concept",
-        VampireWizardAction.ClearClan   => "clear_clan",
-        VampireWizardAction.ClearNature => "clear_nature",
-        VampireWizardAction.ClearDemeanor => "clear_demeanor",
         VampireWizardAction.SetSire      => "set_sire",
         VampireWizardAction.ClearSire    => "clear_sire",
         VampireWizardAction.SetChronicle => "set_chronicle",
@@ -2314,8 +2244,6 @@ public static class VampireWizardComponents
             VampireWizardAction.FinishingAddFlaw      => "finishing_add_flaw",
             VampireWizardAction.FinishingPickMfToRemove => "finishing_pick_mf_to_remove",
             VampireWizardAction.FinishingRemoveMf     => "finishing_remove_mf",
-            VampireWizardAction.FinishingMfSetBand    => "finishing_mf_set_band",
-            VampireWizardAction.FinishingMfClearBand  => "finishing_mf_clear_band",
             VampireWizardAction.FinishingResetMfStep  => "finishing_reset_mf",
             VampireWizardAction.ConfirmResetMfStep  => "confirm_reset_mf",
             VampireWizardAction.CancelResetMfStep   => "cancel_reset_mf",
@@ -2337,12 +2265,7 @@ public static class VampireWizardComponents
             case "set_nature":     action = VampireWizardAction.SetNature;    return true;
             case "set_demeanor":   action = VampireWizardAction.SetDemeanor;  return true;
             case "set_bio":        action = VampireWizardAction.SetBio;       return true;
-            case "skip_bio":       action = VampireWizardAction.SkipBio;      return true;
             case "clear_bio":      action = VampireWizardAction.ClearBio;     return true;
-            case "clear_concept":  action = VampireWizardAction.ClearConcept; return true;
-            case "clear_clan":     action = VampireWizardAction.ClearClan;    return true;
-            case "clear_nature":   action = VampireWizardAction.ClearNature;  return true;
-            case "clear_demeanor": action = VampireWizardAction.ClearDemeanor; return true;
             case "set_sire":       action = VampireWizardAction.SetSire;      return true;
             case "clear_sire":     action = VampireWizardAction.ClearSire;    return true;
                         case "set_chronicle":  action = VampireWizardAction.SetChronicle; return true;
@@ -2420,8 +2343,6 @@ public static class VampireWizardComponents
             case "finishing_add_flaw":     action = VampireWizardAction.FinishingAddFlaw;     return true;
             case "finishing_pick_mf_to_remove": action = VampireWizardAction.FinishingPickMfToRemove; return true;
             case "finishing_remove_mf":    action = VampireWizardAction.FinishingRemoveMf;    return true;
-            case "finishing_mf_set_band":  action = VampireWizardAction.FinishingMfSetBand;  return true;
-            case "finishing_mf_clear_band": action = VampireWizardAction.FinishingMfClearBand; return true;
             case "finishing_reset_mf":     action = VampireWizardAction.FinishingResetMfStep; return true;
             case "confirm_reset_mf":       action = VampireWizardAction.ConfirmResetMfStep; return true;
             case "cancel_reset_mf":        action = VampireWizardAction.CancelResetMfStep; return true;

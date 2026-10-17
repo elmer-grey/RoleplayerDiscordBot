@@ -14,6 +14,47 @@ public class MeritsFlawsFreebieImpactTests
     public MeritsFlawsFreebieImpactTests(ITestOutputHelper o) { _out = o; }
 
     [Fact]
+    public void RemoveFlaw_BlockedWhenSpendingsExceedShrunkPool()
+    {
+        // V20 стр. 92: пул считается ПОСЛЕ перерасчёта. Если траты шага 5.2
+        // уже «съели» пункты от недостатка, удаление недостатка должно
+        // отказать: иначе consumed > effective — перерасход.
+        var d = new VampireCharacter { Clan = "Носферату" };
+        VampireMeritsFlawsResolver.AddFlawFromCatalog(d, "Уродство"); // +2 → пул 17
+
+        // Факты биографии: +1 уровень = 1 freebie. 17 разрядов по 5 уровней
+        // в пределах 4 фактов (лимит на факт — 5).
+        var bgs = new[] { "Ресурсы", "Контакты", "Связи", "Эрудиция" };
+        for (int i = 0; i < 17; i++)
+        {
+            var dec = VampireFinishingResolver.AllocateFreebie(d, VampireFinishingResolver.FreebieTarget.Background, bgs[i / 5], out _);
+            Assert.True(dec.IsSuccess, $"Аллокация #{i + 1} неожиданно отклонена: {dec.Message}");
+        }
+        Assert.Equal(0, VampireFinishingResolver.RemainingFreebies(d));
+
+        var remove = VampireMeritsFlawsResolver.RemoveFlaw(d, "Уродство");
+        Assert.False(remove.IsSuccess);
+        Assert.Contains("Сначала верните потраченные", remove.Message);
+        Assert.True(d.Flaws.ContainsKey("Уродство"), "Недостаток не должен был удалиться.");
+
+        // Возвращаем одну трату (consumed=16 против пула после удаления 15)
+        // — снова отказ.
+        Assert.True(VampireFinishingResolver.DeallocateFreebie(d, VampireFinishingResolver.FreebieTarget.Background, bgs[0]).IsSuccess);
+        Assert.False(VampireMeritsFlawsResolver.RemoveFlaw(d, "Уродство").IsSuccess);
+
+        // Полный возврат трат — удаление снова возможно.
+        while (VampireFinishingResolver.RemainingFreebies(d) < 17)
+        {
+            bool refunded = bgs.Any(bg =>
+                VampireFinishingResolver.DeallocateFreebie(d, VampireFinishingResolver.FreebieTarget.Background, bg).IsSuccess);
+            Assert.True(refunded, "Не нашлось трат для возврата.");
+        }
+        var remove3 = VampireMeritsFlawsResolver.RemoveFlaw(d, "Уродство");
+        Assert.True(remove3.IsSuccess, $"Удаление после возврата трат должно пройти: {remove3.Message}");
+        Assert.False(d.Flaws.ContainsKey("Уродство"));
+    }
+
+    [Fact]
     public void FlawsEnlargeFreebiePool()
     {
         var d = new VampireCharacter { Clan = "Носферату" };

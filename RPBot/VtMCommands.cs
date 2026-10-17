@@ -171,13 +171,13 @@ public sealed class VampireCommands
 
             // Если у кнопки есть arg-часть (Шаг 2: имя атрибута), пробуем TryParseWithArg.
             if (VampireWizardComponents.TryParseWithArg(
-                    component.Data.CustomId, out var argAction, out var _, out var arg))
+                    component.Data.CustomId, out var argAction, out var argCharId, out var arg))
             {
-                await HandleWizardButtonWithArgAsync(component, argAction, arg);
+                await HandleWizardButtonWithArgAsync(component, argAction, arg, argCharId);
                 return;
             }
 
-            if (!VampireWizardComponents.TryParse(component.Data.CustomId, out var action, out var _))
+            if (!VampireWizardComponents.TryParse(component.Data.CustomId, out var action, out var btnCharId))
             {
                 await component.FollowupEphemeralAsync("⚠️ Не удалось разобрать кнопку визарда.", delaySeconds: 3);
                 return;
@@ -185,7 +185,7 @@ public sealed class VampireCommands
 
         // Визард живёт только в DM. Ищем сессию автора кнопки — в любой гильдии,
         // где у него есть активная сессия (для Этапа 1 — она одна).
-        var session = FindActiveSessionForUser(component.User.Id);
+        var session = FindActiveSessionForUser(component.User.Id, btnCharId);
         if (session == null)
         {
             await component.FollowupEphemeralAsync(
@@ -279,59 +279,13 @@ public sealed class VampireCommands
                             await ApplyConceptStepEditAsync(component, session);
                             return;
 
-                        case VampireWizardAction.SkipBio:
-                            lock (session.Gate)
-                            {
-                                VampireCreateResolver.ApplyConceptField(session.Draft, "bio", "");
-                            }
-                            await ApplyConceptStepEditAsync(component, session);
-                            await component.FollowupEphemeralAsync("✓ Описание пропущено.", delaySeconds: 2);
-                            return;
-
-            case VampireWizardAction.ClearBio:
+                        case VampireWizardAction.ClearBio:
                 lock (session.Gate)
                 {
                     VampireCreateResolver.ApplyConceptField(session.Draft, "bio", "");
                 }
                 await ApplyConceptStepEditAsync(component, session);
                 await component.FollowupEphemeralAsync("✓ Описание очищено.", delaySeconds: 2);
-                return;
-
-            case VampireWizardAction.ClearConcept:
-                // Сбросить concept — на случай если хочется переписать.
-                lock (session.Gate)
-                {
-                    VampireCreateResolver.ApplyConceptField(session.Draft, "concept", "");
-                }
-                await ApplyConceptStepEditAsync(component, session);
-                await component.FollowupEphemeralAsync("✓ Амплуа очищено.", delaySeconds: 2);
-                return;
-
-            case VampireWizardAction.ClearClan:
-                lock (session.Gate)
-                {
-                    VampireCreateResolver.ApplyConceptField(session.Draft, "clan", "");
-                }
-                await ApplyConceptStepEditAsync(component, session);
-                await component.FollowupEphemeralAsync("✓ Клан очищен.", delaySeconds: 2);
-                return;
-
-            case VampireWizardAction.ClearNature:
-                lock (session.Gate)
-                {
-                    VampireCreateResolver.ApplyConceptField(session.Draft, "nature", "");
-                }
-                await ApplyConceptStepEditAsync(component, session);
-                await component.FollowupEphemeralAsync("✓ Натура очищена.", delaySeconds: 2);
-                return;
-
-            case VampireWizardAction.ClearDemeanor:
-                lock (session.Gate)
-                {
-                    VampireCreateResolver.ApplyConceptField(session.Draft, "demeanor", "");
-                }
-                await ApplyConceptStepEditAsync(component, session);
-                await component.FollowupEphemeralAsync("✓ Маска очищена.", delaySeconds: 2);
                 return;
 
             case VampireWizardAction.Next:
@@ -436,6 +390,14 @@ public sealed class VampireCommands
                                                         lock (session.Gate)
                                                         {
                                                             VampireAbilitiesResolver.ResetGroup(session.Draft, activeGroup);
+                                                            // Выбранная способность может уйти в сбрасываемую
+                                                            // группу — чистим выбор, чтобы ± не действовали
+                                                            // на значение, которого больше нет (как на Шаге 2).
+                                                            var selGroup = VampireAbilitiesCatalog.FindGroup(session.AbilitySelected ?? string.Empty);
+                                                            if (selGroup.HasValue && selGroup.Value == activeGroup)
+                                                            {
+                                                                session.AbilitySelected = null;
+                                                            }
                                                         }
                                                         await ModifyCurrentWizardStepAsync(component, session);
                                                         return;
@@ -1083,6 +1045,16 @@ public sealed class VampireCommands
                                                         lock (session.Gate)
                                                         {
                                                             VampireFinishingResolver.ResetFreebies(session.Draft);
+                                                            // Полный сброс Шага 5 включает и Шаг 5.1 (ДиН):
+                                                            // обещание диалога — «распределение 5.2 и выбранные
+                                                            // ДиН будут потеряны». Раньше удалялись только траты
+                                                            // 5.2, а Достоинства/Недостатки молча оставались —
+                                                            // дезинформация.
+                                                            VampireMeritsFlawsResolver.RemoveAllMerits(session.Draft);
+                                                            VampireMeritsFlawsResolver.RemoveAllFlaws(session.Draft);
+                                                            session.MfSelectedKind = null;
+                                                            session.MfSelectedForRemoval = null;
+                                                            session.MfPage = 0;
                                                             session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
                                                             session.FinishingTarget = null;
                                                             session.FinishingSubgroup = null;
@@ -1207,15 +1179,15 @@ public sealed class VampireCommands
                                                                                                         // Переключение раздела: устанавливаем MfSelectedKind и
                                                                                                         // сбрасываем MfSelectedForRemoval — игрок сменил
                                                                                                         // раздел, прошлый выбор мог относиться к другому.
-                                                                                                        // Также сбрасываем MfCostBand — фильтр по стоимости
-                                                                                                        // актуален только в разделе Flaws (там >25 опций).
+                                                                                                        // Также сбрасываем MfPage — блок каталога
+                                                                                                        // актуален только в разделе, где открыли.
                                                                                                         lock (session.Gate)
                                                                                                         {
                                                                                                             session.MfSelectedKind = action == VampireWizardAction.FinishingOpenMeritsCatalog
                                                                                                                 ? VampireMfKind.Merit
                                                                                                                 : VampireMfKind.Flaw;
                                                                                                             session.MfSelectedForRemoval = null;
-                                                                                                            session.MfCostBand = null;
+                                                                                                            session.MfPage = 0;
                                                                                                         }
                                                                                                         await CommitDraftAsync(component, session);
                                                                                                         try
@@ -1455,8 +1427,23 @@ public sealed class VampireCommands
                                                         // спрашиваем аватарку (если пусто), иначе публикуем.
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сохранение доступно только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сохранение доступна только из Шага 5.");
                                                             return;
+                                                        }
+                                                        // Гард от двойного «💾»: второй клик до завершения
+                                                        // публикации создавал бы ДВА одинаковых листа в DM.
+                                                        bool alreadyPublishing;
+                                                        lock (session.Gate) { alreadyPublishing = session.PublishInProgress; }
+                                                        if (alreadyPublishing)
+                                                        {
+                                                            await component.FollowupEphemeralAsync(
+                                                                "⛔ Публикация уже запущена — дождитесь листа в личке.",
+                                                                delaySeconds: 5);
+                                                            return;
+                                                        }
+                                                        lock (session.Gate)
+                                                        {
+                                                            session.PublishInProgress = true;
                                                         }
                                                         await CommitDraftAsync(component, session);
 
@@ -1464,7 +1451,8 @@ public sealed class VampireCommands
                                                         {
                                                             // Имя пустое (или «Тестовый вампир» по умолчанию) —
                                                             // открываем ввод имени по той же логике, что
-                                                            // и поля Шага 1.
+                                                            // и поля Шага 1. Публикация НЕ началась — снимаем флаг.
+                                                            lock (session.Gate) { session.PublishInProgress = false; }
                                                             await AskAndStoreAsync(component, session, "character_name",
                                                                 "Введите **имя персонажа** для итогового листа.");
                                                             return;
@@ -1473,6 +1461,7 @@ public sealed class VampireCommands
                                                         // Если аватарка ещё не задана — спросим через кнопки.
                                                         if (string.IsNullOrWhiteSpace(session.Draft.AvatarUrl))
                                                         {
+                                                            lock (session.Gate) { session.PublishInProgress = false; }
                                                             await VampireWizardCommands.PromptForAvatarAsync(component.User, session);
                                                             await component.FollowupEphemeralAsync(
                                                                 "📨 Запросил аватарку в личке. Сделайте выбор или пропустите.",
@@ -1795,7 +1784,9 @@ public sealed class VampireCommands
                             // Шаг 2 отмены: игрок подтвердил. Снимаем сессию, в DM
                             // пишем финальное сообщение об отмене (отдельное, чтобы
                             // старое сообщение визарда не висело с устаревшим состоянием).
-                            var cancelRemoved = VampireWizardRegistry.Instance.RemoveByUser(component.User.Id);
+                            // Remove по scope (гильдия+игрок): RemoveByUser гасил бы
+                            // визарды во ВСЕХ гильдиях, если у игрока их несколько.
+                            var cancelRemoved = VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
                             // Сбрасываем sessions.json на диск, иначе после рестарта
                             // бота сессия «восстановится» из файла и /vampire_create
                             // снова покажет черновик как активный (баг vtm-draft-not-finalized).
@@ -1815,6 +1806,9 @@ public sealed class VampireCommands
                             try
                             {
                                 var dmConfirm = await component.User.CreateDMChannelAsync();
+                                // Чистим «хвосты» — ask/error-сообщения бота, если
+                                // игрок нажал «Отмена» во время ожидания ввода.
+                                await VampireWizardCommands.TryDeletePendingWizardMessagesAsync(dmConfirm, session);
                                 ulong? oldId;
                                 lock (session.Gate) { oldId = session.DmMessageId; }
                                 if (oldId.HasValue)
@@ -1861,9 +1855,10 @@ public sealed class VampireCommands
                     private async Task HandleWizardButtonWithArgAsync(
                         SocketMessageComponent component,
                         VampireWizardAction action,
-                        string arg)
+                        string arg,
+                        Guid characterId = default)
                     {
-                        var session = FindActiveSessionForUser(component.User.Id);
+                        var session = FindActiveSessionForUser(component.User.Id, characterId);
                         if (session == null)
                         {
                             await component.FollowupEphemeralAsync(
@@ -1943,31 +1938,6 @@ public sealed class VampireCommands
                                             $"⚠ Специализация параметра «{dec.RemovedSpecialization}» была удалена (значение упало ниже 4).",
                                             delaySeconds: 5);
                                     }
-                                    return;
-                                }
-                            case VampireWizardAction.AttrSelect:
-                                {
-                                    // arg = имя группы (Physical/Social/Mental).
-                                    // Запоминаем выбранный атрибут — это первый
-                                    // (и единственный) элемент Values SelectMenu.
-                                    var selected = component.Data.Values;
-                                    if (selected == null || selected.Count == 0)
-                                    {
-                                        await component.FollowupEphemeralAsync("⚠️ Атрибут не выбран.", delaySeconds: 3);
-                                        return;
-                                }
-                                    lock (session.Gate)
-                                    {
-                                        session.AttrSelected = selected.First();
-                                        // Синхронизируем страницу с группой выбранного атрибута,
-                                        // если он не из текущей.
-                                        var grp = VampireAttributeCatalog.FindGroup(session.AttrSelected);
-                                        if (grp.HasValue)
-                                        {
-                                            session.AttrPageIndex = (int)grp.Value;
-                                        }
-                                    }
-                                    await ModifyCurrentWizardStepAsync(component, session);
                                     return;
                                 }
                             case VampireWizardAction.AttrPageNext:
@@ -2230,28 +2200,13 @@ public sealed class VampireCommands
                                         delaySeconds: 5);
                                     return null;
                                 }
-                                // Специальные значения arg: "band:1-2"/"3-4"/"5-6" —
-                                // не ДиН, а переключение фильтра по стоимости
-                                // (нужно, потому что в разделах Merits/Flaws >25 опций и они
-                                // не помещаются в один Discord SelectMenu).
-                                if (!string.IsNullOrEmpty(arg) && arg.StartsWith("band:"))
+                                // Специальные значения arg "band:…"/"__clear_band__" от
+                                // устаревших сообщений с band-фильтром больше не являются
+                                // пунктами каталога — фильтр заменён пагинацией блоками.
+                                // Старые значения просто игнорируем (UI уже перерисован).
+                                if (!string.IsNullOrEmpty(arg)
+                                    && (arg.StartsWith("band:", StringComparison.Ordinal) || arg == "__clear_band__"))
                                 {
-                                    var band = arg.Substring("band:".Length);
-                                    lock (session.Gate)
-                                    {
-                                        session.MfCostBand = band;
-                                    }
-                                    await ModifyCurrentWizardStepAsync(component, session);
-                                    return null;
-                                }
-                                // "__clear_band__" — сбросить активный фильтр.
-                                if (arg == "__clear_band__")
-                                {
-                                    lock (session.Gate)
-                                    {
-                                        session.MfCostBand = null;
-                                    }
-                                    await ModifyCurrentWizardStepAsync(component, session);
                                     return null;
                                 }
                                 VampireMeritsFlawsResolver.Decision mfDec;
@@ -2265,27 +2220,6 @@ public sealed class VampireCommands
                                 {
                                     await component.FollowupEphemeralAsync("❌ " + mfDec.Message, delaySeconds: 3);
                                     return null;
-                                }
-                                // После успешного добавления фильтр теряет смысл — сбрасываем.
-                                lock (session.Gate)
-                                {
-                                    session.MfCostBand = null;
-                                }
-                                await ModifyCurrentWizardStepAsync(component, session);
-                                return null;
-                            }
-
-                        case VampireWizardAction.FinishingMfClearBand:
-                            {
-                                if (session.Step != VampireWizardStep.MeritsFlaws)
-                                {
-                                    await component.FollowupEphemeralAsync(
-                                        "⚠️ Сброс фильтра ДиН доступен только на Шаге 5.1.", delaySeconds: 3);
-                                    return null;
-                                }
-                                lock (session.Gate)
-                                {
-                                    session.MfCostBand = null;
                                 }
                                 await ModifyCurrentWizardStepAsync(component, session);
                                 return null;
@@ -2414,11 +2348,6 @@ public sealed class VampireCommands
             case VampireWizardAction.SetGeneration:
             case VampireWizardAction.ClearSire:
             case VampireWizardAction.ClearBio:
-            case VampireWizardAction.ClearConcept:
-            case VampireWizardAction.ClearClan:
-            case VampireWizardAction.ClearNature:
-            case VampireWizardAction.ClearDemeanor:
-            case VampireWizardAction.SkipBio:
             case VampireWizardAction.ResetGeneration:
             // Навигация/отмена — всегда разрешены.
             case VampireWizardAction.Cancel:
@@ -2678,9 +2607,14 @@ public sealed class VampireCommands
         }
     }
 
-    private static VampireWizardSession? FindActiveSessionForUser(ulong userId)
+    private static VampireWizardSession? FindActiveSessionForUser(
+        ulong userId, Guid characterId = default)
     {
-        // На Этапе 1 у пользователя одна сессия; ищем её.
+        // Сравниваем по characterId из customId кнопки (2-я часть): у игрока может
+        // быть активная сессия в нескольких гильдиях, и тогда GetByUser вернёт
+        // «первую попавшуюся» — клики одной сессии попадут в другую.
+        var byCharacter = VampireWizardRegistry.Instance.GetByCharacter(userId, characterId);
+        if (byCharacter != null) return byCharacter;
         return VampireWizardRegistry.Instance.GetByUser(userId);
     }
 
@@ -3167,9 +3101,8 @@ public static class VampireWizardCommands
                     ? "персонаж"
                     : session.Draft.CharacterName;
                 await dm.SendMessageAsync(
-                    $"Теперь Вам доступно переключение какой персонаж активный. " +
-                    $"сейчас активный — {charName}. " +
-                    "Для изменения нажмите на кнопку «Активный персонаж» на другом листе персонажа.");
+                    $"Теперь можно переключать активного персонажа: сейчас активный — **{charName}**. " +
+                    "Для смены нажмите кнопку «Активный персонаж» на другом листе персонажа.");
             }
             catch (Exception activeEx)
             {
@@ -3279,18 +3212,14 @@ public static class VampireWizardCommands
                     session.DmMessageId = null;
                 }
 
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Error(LogCategory.Discord, $"Ошибка при публикации листа: {ex.Message}");
-            }
-            finally
-            {
-                // Удаляем сессию из реестра — визард завершён.
-                // Обязательно сбрасываем sessions.json на диск: иначе
-                // сессия останется в файле и после рестарта бота
-                // /vampire_create снова покажет три кнопки, включая
-                // «Продолжить создание» (см. баг vtm-draft-not-finalized).
+                // Удаляем тестовый лист от /vampire_start — финальная публикация
+                // завершена, и подстреленный тестовый лист в DM больше не нужен.
+                await VampireStartService.TryDeleteTestSheetAsync(session.PlayerId, dm);
+
+                // Удаляем сессию из реестра — визард завершён. Только на УСПЕХЕ:
+                // раньше это было в finally, и при любом сбое публикации сессия
+                // исчезала без листа — игрок терял черновик навсегда. Теперь при
+                // ошибке сессия остаётся, можно снова нажать «💾 Сохранить».
                 var removed = VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
                 if (removed)
                 {
@@ -3305,6 +3234,13 @@ public static class VampireWizardCommands
                             $"({session.PlayerId}@{session.GuildId}): {flushEx.Message}");
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                // Публикация провалилась: снимаем флаг «идёт публикация», чтобы
+                // игрок мог повторить «💾 Сохранить» на живой сессии.
+                lock (session.Gate) { session.PublishInProgress = false; }
+                BotLogger.Error(LogCategory.Discord, $"Ошибка при публикации листа: {ex.Message}");
             }
         }
 

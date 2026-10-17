@@ -5330,18 +5330,43 @@ await Task.CompletedTask;
                                 ephemeral: true);
                             return;
                         }
-
-                        var dec = VampireAttributesResolver.SetPriority(session.Draft, priority);
-                        if (!dec.IsSuccess && dec.Failure != VampireAttributesFailure.None)
+                        // Step-check: клик по selectmenu со старого сообщения другого
+                        // шага не должен менять приоритет задним числом.
+                        if (session.Step != VampireWizardStep.Attributes)
                         {
-                            await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                            await component.FollowupAsync(
+                                "⚠️ Выбор приоритета доступен только на Шаге 2.",
+                                ephemeral: true);
+                            return;
+                        }
+                        // PendingField-гонка: пока бот ждёт текстовый ввод, любые клики
+                        // блокируем тем же сообщением, что и кнопки (см. IsAllowedWhilePendingField).
+                        if (session.PendingField != null)
+                        {
+                            await component.FollowupAsync(
+                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                ephemeral: true);
                             return;
                         }
 
-                        // Перерисовать DM.
+                        bool decOk;
+                        string decMsg = "";
+                        lock (session.Gate)
+                        {
+                            var dec = VampireAttributesResolver.SetPriority(session.Draft, priority);
+                            decOk = dec.IsSuccess;
+                            decMsg = dec.Message;
+                        }
+                        if (!decOk)
+                        {
+                            await component.FollowupAsync("❌ " + decMsg, ephemeral: true);
+                            return;
+                        }
+
+                        // Перерисовать DM (через кеш канала сессии).
                         try
                         {
-                            var dm = await component.User.CreateDMChannelAsync();
+                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
                             var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
                             if (msg is IUserMessage um)
                             {
@@ -5414,19 +5439,29 @@ await Task.CompletedTask;
                                                 ephemeral: true);
                                             return;
                                         }
-
-                                        session.AttrSelected = attrName;
-                                        // Если выбран атрибут из другой группы, чем текущая страница — переключаемся.
-                                        var grp = VampireAttributeCatalog.FindGroup(attrName);
-                                        if (grp.HasValue)
+                                        if (session.PendingField != null)
                                         {
-                                            session.AttrPageIndex = (int)grp.Value;
+                                            await component.FollowupAsync(
+                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                ephemeral: true);
+                                            return;
                                         }
 
-                                        // Перерисовать DM.
+                                        lock (session.Gate)
+                                        {
+                                            session.AttrSelected = attrName;
+                                            // Если выбран атрибут из другой группы, чем текущая страница — переключаемся.
+                                            var grp = VampireAttributeCatalog.FindGroup(attrName);
+                                            if (grp.HasValue)
+                                            {
+                                                session.AttrPageIndex = (int)grp.Value;
+                                            }
+                                        }
+
+                                        // Перерисовать DM (через кеш канала сессии).
                                         try
                                         {
-                                            var dm = await component.User.CreateDMChannelAsync();
+                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                             var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
                                             if (msg is IUserMessage um)
                                             {
@@ -5502,17 +5537,40 @@ await Task.CompletedTask;
                                                                     ephemeral: true);
                                                                 return;
                                                             }
-
-                                                            var dec = VampireAbilitiesResolver.SetPriority(session.Draft, priority);
-                                                            if (!dec.IsSuccess)
+                                                            // Step-check: старое сообщение другого шага не должно
+                                                            // менять приоритет задним числом.
+                                                            if (session.Step != VampireWizardStep.Abilities)
                                                             {
-                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                                                                await component.FollowupAsync(
+                                                                    "⚠️ Выбор приоритета доступен только на Шаге 3.",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+
+                                                            bool decOk;
+                                                            string decMsg = "";
+                                                            lock (session.Gate)
+                                                            {
+                                                                var dec = VampireAbilitiesResolver.SetPriority(session.Draft, priority);
+                                                                decOk = dec.IsSuccess;
+                                                                decMsg = dec.Message;
+                                                            }
+                                                            if (!decOk)
+                                                            {
+                                                                await component.FollowupAsync("❌ " + decMsg, ephemeral: true);
                                                                 return;
                                                             }
 
                                                             try
                                                             {
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
                                                                 if (msg is IUserMessage um)
                                                                 {
@@ -5588,19 +5646,29 @@ await Task.CompletedTask;
                                                                     "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: true);
                                                                 return;
                                                             }
-
-                                                            session.AbilityGroupIndex = (int)newGroup;
-                                                            // Сбрасываем выбранную способность, если она не в новой группе.
-                                                            if (!string.IsNullOrEmpty(session.AbilitySelected))
+                                                            if (session.PendingField != null)
                                                             {
-                                                                var currentNames = VampireAbilitiesCatalog.NamesInGroup(newGroup);
-                                                                if (!currentNames.Contains(session.AbilitySelected))
-                                                                    session.AbilitySelected = null;
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.AbilityGroupIndex = (int)newGroup;
+                                                                // Сбрасываем выбранную способность, если она не в новой группе.
+                                                                if (!string.IsNullOrEmpty(session.AbilitySelected))
+                                                                {
+                                                                    var currentNames = VampireAbilitiesCatalog.NamesInGroup(newGroup);
+                                                                    if (!currentNames.Contains(session.AbilitySelected))
+                                                                        session.AbilitySelected = null;
+                                                                }
                                                             }
 
                                                             try
                                                             {
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
                                                                 if (msg is IUserMessage um)
                                                                 {
@@ -5687,16 +5755,26 @@ await Task.CompletedTask;
                                                                     "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: true);
                                                                 return;
                                                             }
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
 
                                                             // Синхронизируем активную группу с группой выбранной способности
                                                             // (если пользователь как-то обошёл UI).
                                                             var expectedIndex = (int)group;
-                                                            session.AbilityGroupIndex = expectedIndex;
-                                                            session.AbilitySelected = abilityName;
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.AbilityGroupIndex = expectedIndex;
+                                                                session.AbilitySelected = abilityName;
+                                                            }
 
                                                             try
                                                             {
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
                                                                 if (msg is IUserMessage um)
                                                                 {
@@ -5767,8 +5845,18 @@ await Task.CompletedTask;
                                                                 await component.FollowupEphemeralAsync($"⚠️ Дисциплина «{disciplineName}» недоступна этому клану.", delaySeconds: 3);
                                                                 return;
                                                             }
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupEphemeralAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    delaySeconds: 5);
+                                                                return;
+                                                            }
 
-                                                            session.DisciplineSelected = disciplineName;
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.DisciplineSelected = disciplineName;
+                                                            }
                                                             try
                                                             {
                                                                 // ModifyAsync in-place: при выборе дисциплины
@@ -5867,13 +5955,23 @@ await Task.CompletedTask;
                                                                 await component.FollowupEphemeralAsync($"⚠️ Факт «{bgName}» не найден.", delaySeconds: 3);
                                                                 return;
                                                             }
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupEphemeralAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    delaySeconds: 5);
+                                                                return;
+                                                            }
 
-                                                            session.BackgroundSelected = bgName;
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.BackgroundSelected = bgName;
+                                                            }
                                                             try
                                                             {
                                                                 // ModifyAsync in-place: не пересоздаём сообщение,
                                                                 // иначе SelectMenu теряет выбор и DM «прыгает».
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyBackgroundsStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
@@ -6062,7 +6160,17 @@ await Task.CompletedTask;
                                                             // (знак задаётся через отдельные кнопки −/+,
                                                             // как на Шаге 3 и Шаге 4.2). Поэтому тут только
                                                             // сохраняем выбор и перерисовываем — без ±.
-                                                            session.VirtueSelected = virtueName;
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupEphemeralAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    delaySeconds: 5);
+                                                                return;
+                                                            }
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.VirtueSelected = virtueName;
+                                                            }
                                                             try
                                                             {
                                                                 // ModifyAsync in-place: убираем «пересоздание сообщения»
@@ -6113,6 +6221,16 @@ await Task.CompletedTask;
                                                                     ephemeral: true);
                                                                 return;
                                                             }
+                                                            // PendingField-гонка: пока бот ждёт текстовый ввод,
+                                                            // тратьте/возвращать пункты нельзя (иначе расхождение
+                                                            // с UI и двойной перерасход).
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
@@ -6145,24 +6263,30 @@ await Task.CompletedTask;
                                                             }
                                                             var target = (VampireFinishingResolver.FreebieTarget)targetNum;
 
-                                                            VampireFinishingResolver.Decision dec;
-                                                            string verb;
-                                                            if (sign == '+')
-                                                            {
-                                                                dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
-                                                                verb = appliedHumanity
-                                                                    ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
-                                                                    : $"✅ {field}: трата успешна.";
-                                                            }
-                                                            else if (sign == '−' || sign == '-')
-                                                            {
-                                                                dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
-                                                                verb = "↩ Возврат траты";
-                                                            }
-                                                            else
+                                                            if (sign != '+' && sign != '−' && sign != '-')
                                                             {
                                                                 await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: true);
                                                                 return;
+                                                            }
+
+                                                            VampireFinishingResolver.Decision dec;
+                                                            string verb;
+                                                            // Лок: Allocate/DeallocateFreebie мутируют Draft/расход пула;
+                                                            // двойной клик до перерисовки не должен перерасходовать пул.
+                                                            lock (session.Gate)
+                                                            {
+                                                                if (sign == '+')
+                                                                {
+                                                                    dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
+                                                                    verb = appliedHumanity
+                                                                        ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
+                                                                        : $"✅ {field}: трата успешна.";
+                                                                }
+                                                                else
+                                                                {
+                                                                    dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
+                                                                    verb = "↩ Возврат траты";
+                                                                }
                                                             }
 
                                                             if (!dec.IsSuccess)
@@ -6175,7 +6299,7 @@ await Task.CompletedTask;
                                                             {
                                                                 // ModifyAsync in-place: убираем «пересоздание сообщения»
                                                                 // при ± свободного пункта — DM не должен «прыгать».
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
@@ -6300,6 +6424,10 @@ await Task.CompletedTask;
 
                                                                                                                         lock (session.Gate)
                                                                                                                         {
+                                                                                                                            // Смена раздела → каталог начинаем с первого блока:
+                                                                                                                            // прежний номер блока мог выйти за пределы другого
+                                                                                                                            // раздела (у Недостатков блоков больше).
+                                                                                                                            if (session.MfSelectedKind != targetKind) session.MfPage = 0;
                                                                                                                             session.MfSelectedKind = targetKind;
                                                                                                                             session.MfSelectedForRemoval = null;
                                                                                                                         }
@@ -6394,6 +6522,17 @@ await Task.CompletedTask;
                                                                                                                                     ephemeral: true);
                                                                                                                             return;
                                                                                                                         }
+                                                                                                                        // PendingField-гонка: если бот ждёт текстовый ввод
+                                                                                                                        // (например, имени нового происхождения), клики по
+                                                                                                                        // select-меню блокируем тем же сообщением, что и кнопки.
+                                                                                                                        if (session.PendingField != null)
+                                                                                                                        {
+                                                                                                                            if (interactionAlive)
+                                                                                                                                await component.FollowupAsync(
+                                                                                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                                                                                    ephemeral: true);
+                                                                                                                            return;
+                                                                                                                        }
                                                                                                                         if (session.Step != VampireWizardStep.MeritsFlaws)
                                                                                                                         {
                                                                                                                             if (interactionAlive)
@@ -6432,6 +6571,47 @@ await Task.CompletedTask;
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         var arg = selected.First();
+
+                                                                                                                        // Навигация по блокам каталога (◀/▶) и клики по
+                                                                                                                        // остаткам прежнего band-фильтра в устаревших сообщениях.
+                                                                                                                        // Оба не являются пунктами каталога — перехватываем до Add.
+                                                                                                                        if (arg.StartsWith("page:", StringComparison.Ordinal)
+                                                                                                                            || arg == "__clear_band__"
+                                                                                                                            || arg.StartsWith("band:", StringComparison.Ordinal))
+                                                                                                                        {
+                                                                                                                            if (arg.StartsWith("band:", StringComparison.Ordinal)
+                                                                                                                                || arg == "__clear_band__")
+                                                                                                                            {
+                                                                                                                                if (interactionAlive)
+                                                                                                                                    await component.FollowupEphemeralAsync(
+                                                                                                                                        "ℹ️ Фильтр по стоимости больше не используется — листайте блоки через «▶ След. блок» / «◀ Пред. блок».",
+                                                                                                                                        delaySeconds: 8);
+                                                                                                                                return;
+                                                                                                                            }
+                                                                                                                            // page:prev / page:next
+                                                                                                                            if (session.MfSelectedKind == null)
+                                                                                                                            {
+                                                                                                                                if (interactionAlive)
+                                                                                                                                    await component.FollowupAsync(
+                                                                                                                                        "⚠️ Сначала выберите раздел в верхнем меню.", ephemeral: true);
+                                                                                                                                return;
+                                                                                                                            }
+                                                                                                                            int delta = arg == "page:prev" ? -1 : +1;
+                                                                                                                            lock (session.Gate)
+                                                                                                                            {
+                                                                                                                                session.MfPage = Math.Max(0, session.MfPage + delta);
+                                                                                                                            }
+                                                                                                                            try
+                                                                                                                            {
+                                                                                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                                                                                                await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
+                                                                                                                            }
+                                                                                                                            catch (Exception ex)
+                                                                                                                            {
+                                                                                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перелистывании блока Шага 5.1: {ex.Message}");
+                                                                                                                            }
+                                                                                                                            return;
+                                                                                                                        }
 
                                                                                                                         // Защита: второй ряд SelectMenu может отправить customId
                                                                                                                         // «противоположного» раздела, если игрок нажал «Достоинства»
@@ -6828,19 +7008,29 @@ await Task.CompletedTask;
                                                                 return;
                                                             }
                                                             var target = (VampireFinishingResolver.FreebieTarget)targetNum;
-                                                            session.FinishingTarget = target;
-                                                            session.FinishingSubgroup = null;
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.FinishingTarget = target;
+                                                                session.FinishingSubgroup = null;
 
-                                                            // Attribute и Ability имеют подгруппы → Step 2.
-                                                            // Остальные → сразу Step 3.
-                                                            session.FreebieCascadeStep = (target == VampireFinishingResolver.FreebieTarget.Attribute
-                                                                || target == VampireFinishingResolver.FreebieTarget.Ability)
-                                                                ? VampireFreebieCascadeStep.Subgroup
-                                                                : VampireFreebieCascadeStep.Field;
+                                                                // Attribute и Ability имеют подгруппы → Step 2.
+                                                                // Остальные → сразу Step 3.
+                                                                session.FreebieCascadeStep = (target == VampireFinishingResolver.FreebieTarget.Attribute
+                                                                    || target == VampireFinishingResolver.FreebieTarget.Ability)
+                                                                    ? VampireFreebieCascadeStep.Subgroup
+                                                                    : VampireFreebieCascadeStep.Field;
+                                                            }
 
                                                             try
                                                             {
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
@@ -6893,7 +7083,7 @@ await Task.CompletedTask;
                                                                 await component.FollowupAsync("⚠️ Не удалось разобрать customId подгруппы.", ephemeral: true);
                                                                 return;
                                                             }
-                                                            session.FinishingTarget = (VampireFinishingResolver.FreebieTarget)targetNum;
+                                                            var pickTarget = (VampireFinishingResolver.FreebieTarget)targetNum;
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
@@ -6903,9 +7093,9 @@ await Task.CompletedTask;
                                                             }
                                                             var subgroup = selected.First();
                                                             // Whitelist: подгруппа допустима только для Attribute/Ability и ограничена 6 значениями.
-                                                            var allowedSubgroups = session.FinishingTarget == VampireFinishingResolver.FreebieTarget.Attribute
+                                                            var allowedSubgroups = pickTarget == VampireFinishingResolver.FreebieTarget.Attribute
                                                                 ? new[] { "Physical", "Social", "Mental" }
-                                                                : session.FinishingTarget == VampireFinishingResolver.FreebieTarget.Ability
+                                                                : pickTarget == VampireFinishingResolver.FreebieTarget.Ability
                                                                     ? new[] { "Talents", "Skills", "Knowledges" }
                                                                     : System.Array.Empty<string>();
                                                             if (System.Array.IndexOf(allowedSubgroups, subgroup) < 0)
@@ -6913,12 +7103,23 @@ await Task.CompletedTask;
                                                                 await component.FollowupAsync($"⚠️ Некорректная подгруппа: {subgroup}", ephemeral: true);
                                                                 return;
                                                             }
-                                                            session.FinishingSubgroup = subgroup;
-                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.Field;
+                                                            if (session.PendingField != null)
+                                                            {
+                                                                await component.FollowupAsync(
+                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                    ephemeral: true);
+                                                                return;
+                                                            }
+                                                            lock (session.Gate)
+                                                            {
+                                                                session.FinishingTarget = pickTarget;
+                                                                session.FinishingSubgroup = subgroup;
+                                                                session.FreebieCascadeStep = VampireFreebieCascadeStep.Field;
+                                                            }
 
                                                             try
                                                             {
-                                                                var dm = await component.User.CreateDMChannelAsync();
+                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                 await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
                                                             }
                                                             catch (Exception ex)
@@ -6984,21 +7185,34 @@ await Task.CompletedTask;
                                                                                                                                                                                     var raw = selected.First();
                                                                                                                                                                                     if (raw == "+:new_background")
                                                                                                                                                                                     {
+                                                                                                                                                                                        if (session.PendingField != null)
+                                                                                                                                                                                        {
+                                                                                                                                                                                            await component.FollowupAsync(
+                                                                                                                                                                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                                                                                                                                                ephemeral: true);
+                                                                                                                                                                                            return;
+                                                                                                                                                                                        }
                                                                                                                                                                                         // ⚠️ На Шаге 5 (Freebie) текстовый ввод должен идти через
                                                                                                                                                                                         // AllocateFreebie(Background, field), а не через AddBackground
                                                                                                                                                                                         // (который проверяет обычный пул 4.2). Иначе при вводе имени
                                                                                                                                                                                         // игрок получал «Пул фактов исчерпан», хотя freebie ещё оставались.
-                                                                                                                                                                                        session.PendingFinishingBackgroundName = true;
-                                                                                                                                                                                        session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                                                                                                                                                        session.FinishingTarget = null;
-                                                                                                                                                                                        session.FinishingSubgroup = null;
+                                                                                                                                                                                        lock (session.Gate)
+                                                                                                                                                                                        {
+                                                                                                                                                                                            session.PendingFinishingBackgroundName = true;
+                                                                                                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
+                                                                                                                                                                                            session.FinishingTarget = null;
+                                                                                                                                                                                            session.FinishingSubgroup = null;
+                                                                                                                                                                                        }
                                                                                                                                                                                         try
                                                                                                                                                                                         {
-                                                                                                                                                                                            var dmNew = await component.User.CreateDMChannelAsync();
+                                                                                                                                                                                            var dmNew = await session.GetOrCreateDmChannelAsync(component.User);
                                                                                                                                                                                             var ask = await dmNew.SendMessageAsync("Введите имя нового факта биографии:");
-                                                                                                                                                                                            session.PendingAskMessageId = ask.Id;
-                                                                                                                                                                                            session.DmMessageId = ask.Id;
-                                                                                                                            }
+                                                                                                                                                                                            lock (session.Gate)
+                                                                                                                                                                                            {
+                                                                                                                                                                                                session.PendingAskMessageId = ask.Id;
+                                                                                                                                                                                                session.DmMessageId = ask.Id;
+                                                                                                                                                                                            }
+                                                                                                                                                                                        }
                                                                                                                                                                                         catch (Exception ex)
                                                                                                                                                                                         {
                                                                                                                                                                                             BotLogger.Error(LogCategory.Discord, $"Не удалось отправить Ask в DM: {ex.Message}");
@@ -7006,7 +7220,7 @@ await Task.CompletedTask;
                                                                                                                                                                                         await component.FollowupAsync("✏ Введите имя нового факта в DM.", ephemeral: true);
                                                                                                                                                                                         return;
                                                                                                                                                                                     }
-                                                                                                                        var sep1 = raw.IndexOf(':');
+                                        var sep1 = raw.IndexOf(':');
                                                                                                                         if (sep1 < 0 || sep1 >= raw.Length - 1)
                                                                                                                         {
                                                                                                                             await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: true);
@@ -7022,24 +7236,35 @@ await Task.CompletedTask;
                                                                                                                         }
                                                                                                                         var field = rest.Substring(sep2 + 1);
 
-                                                                                                                        VampireFinishingResolver.Decision dec;
-                                                                                                                        string verb;
-                                                                                                                        if (sign == '+')
-                                                                                                                        {
-                                                                                                                            dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
-                                                                                                                            verb = appliedHumanity
-                                                                                                                                ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
-                                                                                                                                : $"✅ {field}: трата успешна.";
-                                                                                                                        }
-                                                                                                                        else if (sign == '−' || sign == '-')
-                                                                                                                        {
-                                                                                                                            dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
-                                                                                                                            verb = "↩ Возврат траты";
-                                                                                                                        }
-                                                                                                                        else
+                                                                                                                        if (sign != '+' && sign != '−' && sign != '-')
                                                                                                                         {
                                                                                                                             await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: true);
                                                                                                                             return;
+                                                                                                                        }
+                                                                                                                        if (session.PendingField != null)
+                                                                                                                        {
+                                                                                                                            await component.FollowupAsync(
+                                                                                                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                                                                                                ephemeral: true);
+                                                                                                                            return;
+                                                                                                                        }
+
+                                                                                                                        VampireFinishingResolver.Decision dec;
+                                                                                                                        string verb;
+                                                                                                                        lock (session.Gate)
+                                                                                                                        {
+                                                                                                                            if (sign == '+')
+                                                                                                                            {
+                                                                                                                                dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
+                                                                                                                                verb = appliedHumanity
+                                                                                                                                    ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
+                                                                                                                                    : $"✅ {field}: трата успешна.";
+                                                                                                                            }
+                                                                                                                            else
+                                                                                                                            {
+                                                                                                                                dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
+                                                                                                                                verb = "↩ Возврат траты";
+                                                                                                                            }
                                                                                                                         }
 
                                                                                                                         if (!dec.IsSuccess)
@@ -7049,15 +7274,18 @@ await Task.CompletedTask;
                                                                                                                         }
 
                                                                                                                         // После успешной траты сбрасываем каскад на Step 1.
-                                                                                                                        session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                                                                                        session.FinishingTarget = null;
-                                                                                                                        session.FinishingSubgroup = null;
+                                                                                                                        lock (session.Gate)
+                                                                                                                        {
+                                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
+                                                                                                                            session.FinishingTarget = null;
+                                                                                                                            session.FinishingSubgroup = null;
+                                                                                                                        }
 
                                                                                                                         try
                                                                                                                         {
                                                                                                                             // ModifyAsync in-place: убираем «пересоздание сообщения»
                                                                                                                             // при ± свободного пункта — DM не должен «прыгать».
-                                                                                                                            var dm = await component.User.CreateDMChannelAsync();
+                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
                                                                                                                             await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
                                                                                                                         }
                                                                                                                         catch (Exception ex)
@@ -7478,11 +7706,19 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         VampireWizardAvatarRegistry.Instance.Cancel(userId);
         // Лист публикуем. Bug 2026-10-01 (avatar-skip-blank-sheet): старый
         // код не удалял ephemeral «⏭ Пропускаю аватарку.» — оно висело в
-        // канале бессротно. RespondAsync не поддерживает delaySeconds, поэтому
-        // удаляем ответ фоновой таской через 3 секунды.
-        await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+        // канале бессрочно. RespondAsync не поддерживает delaySeconds, поэтому
+        // удаляем ответ фоновой таской через 3 секунды. Если interaction уже
+        // ответил (двойной клик по кнопке) — идём через FollowupAsync.
+        if (component.HasResponded)
+            await component.FollowupAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+        else
+            await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
         _ = DeleteEphemeralDelayedAsync(component, TimeSpan.FromSeconds(3));
-        var skipSession = VampireWizardRegistry.Instance.GetByUser(userId);
+        // characterId из customId (3-я часть) — у игрока может быть несколько
+        // параллельных визардов (разные гильдии); GetByUser вернул бы «первую
+        // попавшуюся» сессию и публиковал бы лист не того персонажа.
+        var skipSession = VampireWizardRegistry.Instance.GetByCharacter(userId, characterId)
+                          ?? VampireWizardRegistry.Instance.GetByUser(userId);
         if (skipSession == null)
         {
             // Bug 2026-10-01 (avatar-skip-blank-sheet): если реестр Wizard
@@ -7510,6 +7746,12 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         BotLogger.Info(LogCategory.VtM,
             $"[VampireWizard/AvatarSkip] Публикую лист для user={userId} char={skipSession.Draft?.CharacterId} " +
             $"name='{skipSession.Draft?.CharacterName ?? ""}' step={skipSession.Step} step5Finalized={skipSession.Draft?.Step5Finalized}");
+        // PublishInProgress — от двойной публикации (кнопки визарда + skip
+        // одновременно): второй вход просто ничего не делает.
+        bool alreadyPublishing;
+        lock (skipSession.Gate) { alreadyPublishing = skipSession.PublishInProgress; }
+        if (alreadyPublishing) return;
+        lock (skipSession.Gate) { skipSession.PublishInProgress = true; }
         try
         {
             await VampireWizardCommands.PublishFinalSheetAsync(component.User, skipSession);
@@ -7524,7 +7766,7 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         }
         // Очищаем сохранённый PendingAskMessageId, чтобы 2-минутный таймер
         // не пытался удалить уже стёртое сообщение.
-        skipSession.PendingAskMessageId = null;
+        lock (skipSession.Gate) { skipSession.PendingAskMessageId = null; }
         return;
     }
 
@@ -7554,7 +7796,7 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
     try
     {
         var dm = await component.User.CreateDMChannelAsync();
-        var hint = await dm.SendMessageAsync(msg + "\n_Таймаут 2 минуты._");
+        var hint = await dm.SendMessageAsync(msg + "\n_У вас 2 минуты._");
         if (session != null) session.PendingAskMessageId = hint.Id;
     }
     catch (Exception ex)

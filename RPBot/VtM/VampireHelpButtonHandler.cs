@@ -66,7 +66,7 @@ namespace RPBot.VtM
                         // customId: vtm_help:page:<key>/<pageIndex>
                         if (!VampireHelpComponents.TryParsePage(sectionKey, out var pageSection, out var pageIndex))
                         {
-                            await component.RespondAsync("⚠️ Не удалось определить страницу справки.", ephemeral: true);
+                            await RespondOrFollowupAsync(component, "⚠️ Не удалось определить страницу справки.", deferred);
                             return;
                         }
                         await RenderAsync(component, pageSection, storage, deferred, pageIndex);
@@ -77,7 +77,7 @@ namespace RPBot.VtM
                         catch { /* Удалено / нет прав — игнор. */ }
                         return;
                     default:
-                        await component.RespondAsync($"⚠️ Неизвестное действие: {action}", ephemeral: true);
+                        await RespondOrFollowupAsync(component, $"⚠️ Неизвестное действие: {action}", deferred);
                         return;
                 }
             }
@@ -90,6 +90,31 @@ namespace RPBot.VtM
                     try { await component.RespondAsync("⚠️ Не удалось обработать кнопку.", ephemeral: true); }
                     catch { /* best-effort */ }
                 }
+                else
+                {
+                    await RespondOrFollowupAsync(component, "⚠️ Не удалось обработать кнопку.", deferred: true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Ephemeral-ответ, безопасный после DeferAsync: RespondAsync после deferral
+        /// бросает InvalidOperationException («already responded») — нужен
+        /// FollowupEphemeralAsync. До deferral обычный RespondAsync.
+        /// </summary>
+        private static async Task RespondOrFollowupAsync(
+            SocketMessageComponent component, string text, bool deferred)
+        {
+            try
+            {
+                if (deferred)
+                    await component.FollowupAsync(text, ephemeral: true);
+                else
+                    await component.RespondAsync(text, ephemeral: true);
+            }
+            catch
+            {
+                // Token expired / unknown interaction — молча.
             }
         }
 

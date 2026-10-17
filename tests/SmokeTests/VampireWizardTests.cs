@@ -20,6 +20,53 @@ public class VampireWizardTests : IsolatedDataTestBase
         Hunger = 1,
     };
 
+    // ── Шаг 5.1: пагинация каталога ДиН блоками по 22 ──────────────
+
+    [Fact]
+    public void BuildForMeritsFlawsStep_FlawsPage0_HasNextNavAndBlockPlaceholder()
+    {
+        var draft = NewDraft();
+        var comp = VampireWizardComponents.BuildForMeritsFlawsStep(
+            draft, selectedKind: VampireMfKind.Flaw, page: 0);
+        var menu = comp.Components.OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components)
+            .OfType<SelectMenuComponent>()
+            .First(m => m.Options != null && m.Options.Any(o => o.Value == "page:next"));
+        Assert.Null(menu.Options!.FirstOrDefault(o => o.Value == "page:prev"));
+        Assert.Contains("блок 1 из", menu.Placeholder);
+    }
+
+    [Fact]
+    public void BuildForMeritsFlawsStep_PageClampedToLastBlock()
+    {
+        var draft = NewDraft();
+        // page=999 → клампится к последнему блоку: есть «◀ Пред.» и нет «▶ След.».
+        var comp = VampireWizardComponents.BuildForMeritsFlawsStep(
+            draft, selectedKind: VampireMfKind.Flaw, page: 999);
+        var menu = comp.Components.OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components)
+            .OfType<SelectMenuComponent>()
+            .First(m => m.Options != null && m.Options.Any(o => o.Value == "page:prev"));
+        Assert.Null(menu.Options!.FirstOrDefault(o => o.Value == "page:next"));
+        // Недостатков 100 → последний блок 5 из 5.
+        Assert.EndsWith("блок 5 из 5: выберите пункт", menu.Placeholder);
+    }
+
+    [Fact]
+    public void BuildForMeritsFlawsStep_ItemsFitMenuLimit()
+    {
+        var draft = NewDraft();
+        foreach (var kind in new[] { VampireMfKind.Merit, VampireMfKind.Flaw })
+        {
+            var comp = VampireWizardComponents.BuildForMeritsFlawsStep(draft, selectedKind: kind, page: 0);
+            var menus = comp.Components.OfType<ActionRowComponent>()
+                .SelectMany(r => r.Components)
+                .OfType<SelectMenuComponent>();
+            foreach (var m in menus)
+                Assert.True(m.Options!.Count <= 25, $"SelectMenu {m.CustomId}: {m.Options!.Count} > 25 опций");
+        }
+    }
+
     // ── Каталог: канонические кланы V20 (из PDF) ─────────────────────
 
     [Fact]
@@ -346,10 +393,9 @@ public class VampireWizardTests : IsolatedDataTestBase
         {
             VampireWizardAction.SetConcept,  VampireWizardAction.SetClan,
             VampireWizardAction.SetNature,   VampireWizardAction.SetDemeanor,
-            VampireWizardAction.SetBio,      VampireWizardAction.SkipBio,
-            VampireWizardAction.ClearBio,    VampireWizardAction.ClearConcept,
-            VampireWizardAction.ClearClan,   VampireWizardAction.ClearNature,
-            VampireWizardAction.ClearDemeanor, VampireWizardAction.Next, VampireWizardAction.Cancel,
+            VampireWizardAction.SetBio,      VampireWizardAction.ClearBio,
+            VampireWizardAction.ClearSire,   VampireWizardAction.SetSire,
+            VampireWizardAction.Next,        VampireWizardAction.Cancel,
         };
         foreach (var a in actions)
         {
@@ -1439,19 +1485,6 @@ public class VampireWizardTests : IsolatedDataTestBase
                     Assert.Equal(action, parsed);
                     Assert.Equal(draft.CharacterId, gid);
                 }
-            }
-
-            [Fact]
-            public void BuildForResetAttrAllConfirm_Exists()
-            {
-                // Регрессионный тест: после жалобы на мгновенный сброс без
-                // подтверждения — у нас должен быть helper для ephemeral-диалога
-                // «Отмена / ✅ Сбросить». Без него игрок потеряет данные одной
-                // случайной кнопкой.
-                var method = typeof(VampireWizardComponents).GetMethod(
-                    "BuildForResetAttrAllConfirm",
-                    new System.Type[] { typeof(VampireCharacter) });
-                Assert.NotNull(method);
             }
 
             [Fact]

@@ -34,6 +34,32 @@ public static class VampireStartService
     /// </summary>
     private static readonly ConcurrentDictionary<ulong, ulong> TestSheetDmMessageIds = new();
 
+    /// <summary>
+    /// Удаляет тестовый лист игрока, отправленный последним /vampire_start,
+    /// и снимает его с учёта. Вызывается после успешной финальной публикации
+    /// листа визардом — игрок уходит в «боевой» режим, тестовый лист больше
+    /// не нужен. Ошибки глушатся: сообщение могло быть удалено вручную.
+    /// </summary>
+    public static async Task TryDeleteTestSheetAsync(ulong userId, IDMChannel dm)
+    {
+        if (dm == null) return;
+        if (TestSheetDmMessageIds.TryRemove(userId, out var prevId))
+        {
+            try
+            {
+                var prev = await dm.GetMessageAsync(prevId);
+                if (prev is IUserMessage um)
+                {
+                    await um.DeleteAsync();
+                }
+            }
+            catch
+            {
+                // Сообщение уже удалено пользователем или DM недоступен.
+            }
+        }
+    }
+
     public sealed class StartResult
     {
         /// <summary>Список событий по каталогам для шага 2 (диагностика).</summary>
@@ -43,10 +69,15 @@ public static class VampireStartService
         public bool TestRollPosted { get; set; }
         public string? ChannelName { get; set; }
         public string? Error { get; set; }
+        /// <summary>ID канала бросков ТОЙ гильдии, для которой выполнялся конкретный /vampire_start. Падает в отчёт вместо общемирового снапшота.</summary>
+        public ulong? RollChannelId { get; set; }
 
         public string ToHumanLines()
         {
             var lines = new System.Collections.Generic.List<string>();
+            // Канал берём из ЭТОГО запуска: снапшот может указывать на другую
+            // гильдию, если /vampire_start выполняли параллельно для двух серверов.
+            ulong? rollChannel = RollChannelId ?? VtMRollChannelIdSnapshot;
 
             if (StoppedAtVtMRollCheck)
             {
@@ -66,7 +97,7 @@ public static class VampireStartService
             }
 
             // Шаг 1 — VtMRollChannel задан.
-            lines.Add($"✅ **Шаг 1** — VtMRollChannel задан: <#{VtMRollChannelIdSnapshot}>.");
+            lines.Add($"✅ **Шаг 1** — VtMRollChannel задан: <#{rollChannel}>.");
 
             // Шаг 2 — JSON-справочники: галочка + список файлов одним блоком,
             // без отдельных эмодзи-маркеров (только `✅` на самом шаге).
@@ -102,9 +133,9 @@ public static class VampireStartService
 
             // Шаг 4 — тестовый бросок в VtMRollChannel.
             if (TestRollPosted)
-                lines.Add($"✅ **Шаг 4** — тестовый бросок опубликован в <#{VtMRollChannelIdSnapshot}>.");
+                lines.Add($"✅ **Шаг 4** — тестовый бросок опубликован в <#{rollChannel}>.");
             else if (ChannelName != null)
-                lines.Add($"⚠️ **Шаг 4** — канал <#{VtMRollChannelIdSnapshot}> недоступен.");
+                lines.Add($"⚠️ **Шаг 4** — канал <#{rollChannel}> недоступен.");
             return string.Join("\n", lines);
         }
 
@@ -144,6 +175,7 @@ public static class VampireStartService
             return result;
         }
         VtMRollChannelIdSnapshot = cfg.VtMRollChannelID;
+        result.RollChannelId = cfg.VtMRollChannelID;
 
         // ─── Шаг 2. JSON-справочники. ──────────────────────────────────
         // Один проход на каждый каталог: UpgradeIfStale сам делает

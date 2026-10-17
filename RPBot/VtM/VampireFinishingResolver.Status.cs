@@ -13,7 +13,7 @@ public static partial class VampireFinishingResolver
         if (draft == null) draft = new VampireCharacter();
         var sb = new StringBuilder();
         sb.AppendLine("**Шаг 5.2 — Свободные пункты**");
-        sb.AppendLine("Пул 15 свободных пунктов по ценам V20 (хар 5 / спос 2 / диск 7 / факт 1 / доброд 2 / Чел 2 / Воля 1).");
+        sb.AppendLine("База пула — 15 свободных пунктов по ценам V20 (хар 5 / спос 2 / диск 7 / факт 1 / доброд 2 / Чел 2 / Воля 1). С учётом купленных Достоинств и Недостатков итог может отличаться — см. строку ниже.");
         sb.AppendLine();
         sb.Append("Человечность: **").Append(ComputeHumanity(draft)).AppendLine("**");
         sb.Append("Воля:         **").Append(ComputeWillpower(draft)).AppendLine("**");

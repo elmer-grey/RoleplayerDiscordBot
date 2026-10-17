@@ -217,6 +217,18 @@ public static class VampireMeritsFlawsResolver
         if (canonical == null || !draft.Flaws.ContainsKey(canonical))
             return Decision.Fail(Failure.NotFound, $"«{name}» не найдено среди недостатков.");
 
+        // Удаление Flaw уменьшает пул (Base + Flaws − Merits). Если траты Шага 5.2
+        // уже «съели» освобождённые пункты, то после удаления Consumed станет
+        // больше эффективного пула — перерасход. Требуем сначала вернуть траты.
+        var postEffective = VampireFinishingResolver.BaseFreebiePool
+                            + (FlawsCost(draft) - draft.Flaws[canonical])
+                            - MeritsCost(draft);
+        var consumed = VampireFinishingResolver.ConsumedFreebies(draft);
+        if (consumed > postEffective)
+            return Decision.Fail(Failure.InsufficientFreebies,
+                $"❌ Сначала верните потраченные пункты на Шаге 5.2: после удаления «{canonical}» " +
+                $"пул станет {postEffective}, а потрачено уже {consumed}.");
+
         var newFlaws = new System.Collections.Generic.Dictionary<string, int>(
             draft.Flaws, StringComparer.Ordinal);
         newFlaws.Remove(canonical);

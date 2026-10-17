@@ -552,7 +552,7 @@ public static class VampireAdvantagesResolver
     {
         int sum = 0;
         foreach (var name in VampireParameterCatalog.Virtues)
-            sum += Math.Max(0, GetVirtueValue(draft, name) - 1);
+            sum += Math.Max(0, GetVirtueValue(draft, name) - VampireAdvantagesCatalog.MinVirtue);
         return sum;
     }
 

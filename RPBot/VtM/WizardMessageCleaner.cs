@@ -200,6 +200,8 @@ public static class WizardMessageCleaner
         while (_queue.Count >= MaxQueue)
         {
             if (!_queue.TryDequeue(out _)) break;
+            BotLogger.Warn(LogCategory.VtM,
+                "[WizardMessageCleaner] Очередь переполнена — самое старое сообщение дропнуто.");
         }
         _queue.Enqueue(task);
         try { _signal.Release(); } catch (SemaphoreFullException) { /* already signaled */ }

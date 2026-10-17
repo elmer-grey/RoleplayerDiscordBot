@@ -87,7 +87,7 @@ public static class VampireWizardDmHandler
     /// Сообщение об успешной отправке черновика на следующий шаг.
     /// </summary>
     public static string BuildAdvancedMessage() =>
-        "✅ Шаг 1 (Концепция) сохранён. Шаги 2-5 появятся в следующих обновлениях.";
+        "✅ Шаг 1 (Концепция) сохранён. Продолжаем — Шаг 2: Характеристики.";
 
         /// <summary>
         /// Шаг 2 «Характеристики 7/5/3» — рендер/правка DM-сообщения.
@@ -894,7 +894,7 @@ public static class VampireWizardDmHandler
                 session.Draft,
                             session.MfSelectedForRemoval,
                             session.MfSelectedKind,
-                            session.MfCostBand);
+                            session.MfPage);
 
                         await ReplaceAsync(dmChannel, session, "", components, embed);
                     }
@@ -1021,7 +1021,7 @@ public static class VampireWizardDmHandler
                 session.Draft,
                             session.MfSelectedForRemoval,
                             session.MfSelectedKind,
-                            session.MfCostBand);
+                            session.MfPage);
 
                         await ModifyAsync(dmChannel, session, "", components, embed);
                     }
