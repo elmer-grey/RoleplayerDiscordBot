@@ -97,6 +97,82 @@ public static class VampireRollChannelPublisher
     }
 
     /// <summary>
+    /// Гейт канала для slash-бросков VtM: команда разрешена только в канале
+    /// <c>VtMRollChannelID</c>; администраторам сервера — из любого канала.
+    /// </summary>
+    /// <remarks>
+    /// Возвращает true, когда бросок разрешён. false — публикация запрещена:
+    /// метод уже ответил ephemeral-ошибкой, и вызывающий обязан завершить
+    /// обработку. С «варианта 4» (решение владельца 2026-10-17) отдельного
+    /// поста-публикации больше нет — сам ответ slash-команды и есть статический
+    /// пост, поэтому гейт решает только «можно / нельзя».
+    /// </remarks>
+    public static async Task<bool> GateSlashChannelAsync(SocketSlashCommand command)
+    {
+        if (!command.GuildId.HasValue)
+        {
+            await RespondOrFollowupAsync(command, "VtM-броски работают только на сервере.");
+            return false;
+        }
+
+        var cfg = ConfigGetter(command.GuildId.Value);
+        if (cfg == null || cfg.VtMRollChannelID == 0UL)
+        {
+            await RespondOrFollowupAsync(command,
+                "⚠️ Канал не настроен. Установите vtm_roll_channel " +
+                "(BotUI или /set_server_property key:vtm_roll_channel).");
+            return false;
+        }
+
+        var userIsAdministrator =
+            command.User is SocketGuildUser { GuildPermissions.Administrator: true };
+
+        if (!MayRollFromChannel(command.Channel.Id, cfg.VtMRollChannelID, userIsAdministrator))
+        {
+            await RespondOrFollowupAsync(command,
+                "❌ Этот канал не предназначен для модуля Vampire" +
+                $" — броски публикуются в <#{cfg.VtMRollChannelID}>.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Политика канала вызова: не-администратор может бросать только в канале
+    /// VtM-бросков; администратору — из любого канала сервера.
+    /// </summary>
+    public static bool MayRollFromChannel(ulong callerChannelId, ulong rollChannelId, bool isAdministrator)
+        => callerChannelId == rollChannelId || isAdministrator;
+
+    /// <summary>
+    /// Публикация статического embed в канал VtM-бросков по guildId —
+    /// для контекстов, у которых нет SlashCommand (модалки, кнопки листа).
+    /// Возвращает false, если конфиг не загружен / канал не настроен /
+    /// канал недоступен / отправка не удалась — вызывающий сам решает,
+    /// что показать игроку.
+    /// </summary>
+    public static async Task<bool> PublishForGuildAsync(
+        ulong guildId, Embed embed, MessageComponent? components = null)
+    {
+        var cfg = ConfigGetter(guildId);
+        if (cfg == null || cfg.VtMRollChannelID == 0UL) return false;
+
+        var channel = ChannelGetter(cfg.VtMRollChannelID);
+        if (channel == null) return false;
+
+        try
+        {
+            await channel.SendMessageAsync(embed: embed, components: components);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Публикация embed в VtMRollChannel для шага 4 <c>/vampire_start</c>.
     /// <para>В отличие от <see cref="PublishAsync(SocketSlashCommand, Embed, MessageComponent?, IReadOnlyList{FileAttachment}?)"/>,
     /// <b>НЕ</b> вызывает <c>command.RespondAsync</c> — slash-команда
@@ -197,8 +273,14 @@ public static class VampireRollChannelPublisher
     }
 
     /// <summary>
-    /// Пост embed и (опц.) кнопок в канал VtM-бросков. В канале вызова
-    /// отправляет эфемерное подтверждение.
+    /// Ответ slash-команды = сам пост («вариант 4», решение владельца
+    /// 2026-10-17): статическое сообщение с эмбедом, (опц.) PNG-стрипа кубов
+    /// и (опц.) кнопками. Никаких отдельных публикаций и эфемерных
+    /// подтверждений; кнопки живут прямо под постом-ответом.
+    /// <para>Гейт <see cref="GateSlashChannelAsync"/> уже гарантирует, что
+    /// команда выполнена в канале VtM-бросков (либо вызвана администратором).</para>
+    /// <para>Возвращает сообщение-ответ (его ID записывается в реестр
+    /// перебросов) или null, если ответить не удалось (токен истёк).</para>
     /// </summary>
     public static async Task<IUserMessage?> PublishAsync(
         SocketSlashCommand command,
@@ -206,75 +288,56 @@ public static class VampireRollChannelPublisher
         MessageComponent? components = null,
         IReadOnlyList<FileAttachment>? extraAttachments = null)
     {
-        if (command.GuildId is not { } guildId)
+        var embeds = new[] { embed };
+        try
         {
-            await RespondOrFollowupAsync(command,
-                "VtM-броски работают только на сервере.");
+            if (extraAttachments is { Count: > 0 } && extraAttachments[0].Stream is { CanRead: true })
+            {
+                // Стрит кубов идёт вложением самого ответа команды:
+                // WithImageUrl("attachment://vampire_roll_strip.png") из
+                // BuildRollEmbed резолвится в этом же сообщении.
+                if (command.HasResponded)
+                    return await command.FollowupWithFileAsync(
+                        extraAttachments[0], embeds: embeds,
+                        ephemeral: false, components: components);
+                await command.RespondWithFileAsync(
+                    extraAttachments[0], embeds: embeds,
+                    ephemeral: false, components: components);
+                return await command.GetOriginalResponseAsync();
+            }
+
+            if (command.HasResponded)
+                return await command.FollowupAsync(
+                    embeds: embeds, ephemeral: false, components: components);
+            await command.RespondAsync(
+                embeds: embeds, ephemeral: false, components: components);
+            return await command.GetOriginalResponseAsync();
+        }
+        catch (Discord.Net.HttpException ex) when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Токен истёк — ответ не уйдёт; вызывающий залогирует null.
             return null;
         }
+    }
 
-        var cfg = ConfigGetter(guildId);
-        if (cfg == null)
+    /// <summary>
+    /// Если взаимодействие уже отвечено (через Defer) — FollowupAsync(embed),
+    /// иначе RespondAsync. Безопасно после DeferAsync и до него.
+    /// </summary>
+    private static async Task RespondOrFollowupAsync(
+        SocketSlashCommand command, Embed embed)
+    {
+        try
         {
-            await RespondOrFollowupAsync(command,
-                "Конфигурация сервера не загружена.");
-            return null;
+            if (command.HasResponded)
+                await command.FollowupAsync(embed: embed, ephemeral: true);
+            else
+                await command.RespondAsync(embed: embed, ephemeral: true);
         }
-
-        if (cfg.VtMRollChannelID == 0UL)
+        catch (Discord.Net.HttpException)
         {
-            await RespondOrFollowupAsync(command,
-                "⚠️ Не задан канал для таких бросков. " +
-                "Установите vtm_roll_channel в BotUI.");
-            return null;
+            // Токен истёк — ничего не делаем.
         }
-
-        var channel = ChannelGetter(cfg.VtMRollChannelID);
-        if (channel == null)
-        {
-            await RespondOrFollowupAsync(command,
-                $"⚠️ Канал VtM-бросков <#{cfg.VtMRollChannelID}> недоступен.");
-            return null;
-        }
-
-        // Стрит броска отправляется одним визуальным блоком:
-        // PNG-стрипа кубов встроена в embed как attachment (WithImageUrl на
-        // "attachment://vampire_roll_strip.png" задан в BuildRollEmbed),
-        // embed + компоненты — в одном сообщении. Discord.NET не отдаёт
-        // attachments как именованный параметр в SendMessageAsync, поэтому
-        // используем SendFilesAsync, у которого attachments — первый
-        // позиционный параметр и одновременно можно передать embed и
-        // components.
-        IUserMessage msg;
-        if (extraAttachments != null && extraAttachments.Count > 0)
-        {
-            msg = await channel.SendFilesAsync(
-                attachments: extraAttachments,
-                text: string.Empty,
-                isTTS: false,
-                embed: embed,
-                components: components);
-        }
-        else
-        {
-            msg = await channel.SendMessageAsync(
-                embed: embed,
-                components: components);
-        }
-
-        // Трекинг AttachmentsByRollMessageId больше не нужен — стрип идёт
-        // внутри embed, и при reroll переотправляется вместе с ним.
-
-        // Если slash-команда была вызвана прямо в VtMRollChannel — не плодим
-        // дубль: короткое упоминание, что бросок ушёл. Раньше здесь был
-        // пустой RespondAsync, но Discord отвечает 50006 «Cannot send an
-        // empty message» на пустой content — даже если ephemeral.
-        if (command.Channel.Id == cfg.VtMRollChannelID)
-            await RespondOrFollowupAsync(command, "✅ Бросок опубликован.");
-        else
-            await RespondOrFollowupAsync(command,
-                $"🎲 Бросок опубликован в {channel.Mention}.");
-        return msg;
     }
 
     /// <summary>

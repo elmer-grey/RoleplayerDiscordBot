@@ -139,83 +139,54 @@ internal sealed class VampireSoakCommands
             $"hungerCubes={result.HungerCubes} neutralized={result.Neutralized} remaining={result.Remaining} " +
             $"outcome={result.Evaluation?.Outcome.ToString() ?? "none"}");
 
+        // Политика вызова с листа: статический эмбед публикуется в канал
+        // бросков того сервера, где хранится лист; игроку в личку идёт
+        // ephemeral-дубликат того же эмбеда.
         // Поглощение не мутирует лист: занесение остатка — вручную кнопками здоровья.
-        await modal.RespondAsync(BuildResultText(character, result, note), embed: BuildResultEmbed(result), ephemeral: true);
+        var embed = BuildResultEmbed(result, note);
+        var published = await VampireRollChannelPublisher.PublishForGuildAsync(guildId, embed);
+        if (published)
+        {
+            await modal.RespondAsync(embed: embed, ephemeral: true);
+            return;
+        }
+
+        await modal.RespondAsync(
+            "⚠️ Канал не настроен. Установите vtm_roll_channel " +
+            "(BotUI или /set_server_property key:vtm_roll_channel).",
+            ephemeral: true);
     }
 
-    /// <summary>Текстовый итог поглощения для ephemeral-ответа.</summary>
-    private static string BuildResultText(VampireCharacter character, VampireSoakResolver.SoakResult r, string note)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append("🛡 **Поглощение ").Append(r.RawDamage).Append(" урон")
-          .Append(DamageTypeWord(r.DamageType)).Append("**: пул ")
-          .Append(r.Soakable ? r.PoolSize.ToString() : "0")
-          .Append(" (Выносливость ").Append(r.Stamina)
-          .Append(" + Стойкость ").Append(r.Fortitude);
-        if (r.ArmorProtection > 0)
-            sb.Append(" + броня ").Append(r.ArmorProtection);
-        sb.Append("), сложность ").Append(VampireSoakResolver.SoakDifficulty).Append('.');
-
-        if (!r.Soakable)
-        {
-            sb.Append("\n").Append(r.NotSoakableReason);
-        }
-        else if (r.Roll == null || r.Evaluation == null)
-        {
-            // Уже исключено в Resolve (Soakable ⇒ Roll != null), но держим безопасно.
-            sb.Append("\nПоглощение не выполнено.");
-        }
-        else
-        {
-            sb.Append("\nНейтрализовано: **").Append(r.Neutralized).Append("** из **").Append(r.RawDamage).Append("**.");
-            if (r.Roll.TotalSuccesses != r.Evaluation.Total)
-                sb.Append(" (гибрид: ").Append(r.Evaluation.Total).Append(')');
-            if (r.Evaluation.Outcome == HybridOutcome.MessyTriumph)
-                sb.Append("\n🩸 **Кровавый триумф** — нейтрализованы все сырые успехи.");
-            else if (r.Evaluation.Outcome == HybridOutcome.MessyFailure)
-                sb.Append("\n🩸 **Кровавый провал** — поглощение не нейтрализовало ни одного уровня.");
-            if (r.Halved)
-                sb.Append("\n⤷ Башинг: остаток делится пополам (вниз) → **").Append(r.Remaining).Append("**.");
-            else
-                sb.Append("\n⤷ Осталось занести: **").Append(r.Remaining).Append("**.");
-            if (r.Note != null)
-                sb.Append("\n").Append(r.Note);
-        }
-
-        var noteLine = string.IsNullOrEmpty(note) ? "" : $" — _{note}_";
-        sb.Append(noteLine);
-        return sb.ToString();
-    }
-
-    /// <summary>Служебный embed с разбором броска.</summary>
-    private static Embed BuildResultEmbed(VampireSoakResolver.SoakResult r)
+    /// <summary>
+    /// Статический embed броска поглощения: публикуется в канал бросков и
+    /// дублируется в личку игроку (ephemeral).
+    /// </summary>
+    private static Embed BuildResultEmbed(VampireSoakResolver.SoakResult r, string note)
     {
         var eb = new EmbedBuilder()
             .WithTitle("Проверка на прочность — бросок")
             .WithColor(r.Evaluation != null && r.Neutralized > 0 ? Color.Green : Color.Red);
         if (r.Roll == null)
         {
-            eb.WithDescription("Броска не было (пул пуст или тип несовместим).");
+            eb.WithDescription(r.NotSoakableReason ?? "Броска не было (пул пуст или тип несовместим).");
             return eb.Build();
         }
         var lines = new System.Text.StringBuilder()
             .AppendLine($"Кубы: {r.DiceText}")
             .AppendLine($"Пул: {r.PoolSize} → обычных {r.RollRegular().Count}, голодных {r.HungerCubes}")
-            .AppendLine($"Сложность: {r.Difficulty}");
+            .AppendLine($"Сложность: {r.Difficulty}")
+            .AppendLine($"Нейтрализовано: **{r.Neutralized}** из **{r.RawDamage}**");
         if (r.Evaluation != null)
         {
             lines.AppendLine($"Кровавая проверка: {(r.Evaluation.HasHungerPool ? r.Evaluation.Outcome.ToString() : "нет голодного пула")}");
-            lines.AppendLine($"Итог (нейтрализовано): {r.Evaluation.Total}");
         }
+        if (r.Halved)
+            lines.AppendLine($"⤷ Башинг: остаток делится пополам (вниз) → **{r.Remaining}**.");
+        else
+            lines.AppendLine($"⤷ Осталось занести: **{r.Remaining}**.");
+        if (!string.IsNullOrEmpty(note))
+            lines.AppendLine($"— _{note}_");
         eb.WithDescription(lines.ToString());
         return eb.Build();
     }
-
-    private static string DamageTypeWord(DamageType t) => t switch
-    {
-        DamageType.Bashing => " лёгких",
-        DamageType.Lethal => " тяжёлых",
-        DamageType.Aggravated => " губительных",
-        _ => "",
-    };
 }

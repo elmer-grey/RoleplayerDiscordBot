@@ -139,6 +139,11 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private async Task<bool> HandleRollAsync(SocketSlashCommand command)
     {
+        // Броски VtM выполняются только в канале VtM-бросков (администраторам
+        // — из любого канала); иначе ephemeral-отказ и завершение.
+        if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
+            return true;
+
         // Ack сразу — Discord ждёт ответа ≤3 сек. Без этого любой тяжёлый
         // путь (Discord API для публикации embed/файлов) роняет
         // «Cannot respond to an interaction after 3 seconds» (50035/таймаут).
@@ -321,8 +326,10 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             $"hasComponents={components != null} " +
             $"channel={command.Channel.Id}");
 
-        // По дизайн-решению: VtM-броски публикуются в выделенный канал
-        // ServerConfig.VtMRollChannelID, а не в канал вызова команды.
+        // По дизайн-решению («вариант 4», 2026-10-17): пост — сам ответ
+        // команды (статическое сообщение с эмбедом, стрип кубов вложением,
+        // кнопки переброса прямо под постом); отдельной публикации нет.
+        // Гейт уже обеспечил, что вызов из канала бросков (либо админ).
         var botMessage = await VampireRollChannelPublisher.PublishAsync(
             command, eb, components, images);
         if (botMessage == null)

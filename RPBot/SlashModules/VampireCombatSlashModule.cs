@@ -194,6 +194,11 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
     private static async Task<bool> HandleDamageAsync(SocketSlashCommand command)
     {
+        // Броски VtM выполняются только в канале VtM-бросков (администраторам
+        // — из любого канала); иначе ephemeral-отказ и завершение.
+        if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
+            return true;
+
         // DeferAsync СРАЗУ, до резолвов и публикации: обработчик ищет активного
         // персонажа/оружие и синхронно отправляет пост в канал — суммарно это
         // занимает часто > 3 секунд (лог 2026-10-14 21:21:29: «Cannot respond
@@ -608,6 +613,11 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     /// </summary>
     private static async Task<bool> HandleSoakAsync(SocketSlashCommand command)
     {
+        // Броски VtM выполняются только в канале VtM-бросков (администраторам
+        // — из любого канала); иначе ephemeral-отказ и завершение.
+        if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
+            return true;
+
         // DeferAsync СРАЗУ: бросок/публикация синхронные, риск уйти за 3 с.
         try { await command.DeferAsync(ephemeral: true); }
         catch

@@ -152,11 +152,11 @@ internal sealed class VampireMoralityCommands
         // публичный канал бросков). Прокидываем guildId явно через
         // SetPendingGuildId.
         VampireRollChannelPublisher.SetPendingGuildId(resolvedGuildId);
-        if (await VampireRollChannelPublisher.PublishAsync(component, embed))
-            return;
+        var published = await VampireRollChannelPublisher.PublishAsync(component, embed);
 
-        // Публикация не удалась (канал не настроен и т.п.) — fallback.
-        // Идём через Followup, т.к. defer уже сделан.
+        // Политика вызова с листа: статический эмбед уходит в канал бросков,
+        // а игроку в личку — ephemeral-дубликат того же эмбеда (всегда,
+        // независимо от успеха публикации).
         try
         {
             if (deferred)
@@ -165,6 +165,14 @@ internal sealed class VampireMoralityCommands
                 await component.RespondAsync(embed: embed, ephemeral: true);
         }
         catch { /* token expired */ }
+
+        if (published)
+            return;
+
+        // Публикация не удалась (канал не настроен и т.п.) — сообщаем об этом.
+        await SafeFollowupAsync(component, deferred,
+            "⚠️ Канал не настроен. Установите vtm_roll_channel " +
+            "(BotUI или /set_server_property key:vtm_roll_channel).");
     }
 
     public async Task HandleMoralitySelectAsync(SocketMessageComponent component)
