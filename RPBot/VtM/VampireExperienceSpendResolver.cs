@@ -93,7 +93,7 @@ public static class VampireExperienceSpendResolver
     /// <param name="ErrorKey">Ключ ошибки (локализация на стороне UI).
     /// Возможные значения: target_required, ability_unknown,
     /// virtue_unknown, not_enough_xp, needs_wizard_step, write_failed,
-    /// free_purchase.</param>
+    /// free_purchase, above_max.</param>
     /// <param name="ErrorParams">Доп. параметры для сообщения об ошибке.</param>
     /// <param name="NoteMessage">Свободное примечание (например, имя пути).</param>
     public sealed record SpendOutcome(
@@ -128,9 +128,10 @@ public static class VampireExperienceSpendResolver
                     _                              => Math.Max(0, currentValue) * 5,
                 };
             case ExperienceSpendKind.SecondaryThaumaturgyPath:
-                                                                      // Вторичный путь: current+1, минимум ×1, чтобы
-                                                                      // избежать бесплатной покупки при current=0.
-                                                                      return Math.Max(0, currentValue + 1) * 4;
+                // V20 стр. 141: «Вторичный путь Некромантии или Тауматургии —
+                // текущее значение ×4». Путь с current=0 = «новый путь», цена 7.
+                // (Ранее здесь была домашняя надстройка (current+1)×4 — противоречила книге.)
+                return currentValue == 0 ? NewThaumPathCost : currentValue * 4;
             case ExperienceSpendKind.VirtueIncrease:      return Math.Max(0, currentValue) * 2;
             case ExperienceSpendKind.HumanityOrPath:      return Math.Max(0, currentValue) * 2;
             case ExperienceSpendKind.WillpowerIncrease:   return Math.Max(0, currentValue) * 1;
@@ -218,30 +219,66 @@ public static class VampireExperienceSpendResolver
             }
             case ExperienceSpendKind.VirtueIncrease:
             {
+                // Книжный кэп добродетели 5 (V20: шкала добродетелей 1..5).
+                if (newValue > 5)
+                {
+                    return Result(false, kind, fieldName, currentValue, currentValue,
+                        "above_max", new[] { "5" });
+                }
                 character.Virtues[trimmed] = newValue;
+                // Сноска ‡ V20 стр. 131: «Развитие добродетелей за пункты опыта
+                // не влияет на значение привязанных к ним параметров
+                // Человечности, Пути и воли». Связь осталась в модели
+                // (Человечность = Совесть+Самоконтроль+HumanityBonus,
+                // Воля = Смелость+WillpowerBonus) — компенсируем бонусом,
+                // чтобы покупка не подняла Чел/Волю.
+                if (trimmed.Equals(VampireParameterCatalog.VirtueConscience, StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals(VampireParameterCatalog.VirtueSelfControl, StringComparison.OrdinalIgnoreCase))
+                {
+                    character.HumanityBonus -= 1;
+                }
+                else if (trimmed.Equals(VampireParameterCatalog.VirtueCourage, StringComparison.OrdinalIgnoreCase))
+                {
+                    character.WillpowerBonus -= 1;
+                }
                 break;
             }
             case ExperienceSpendKind.HumanityOrPath:
             {
                 // Человечность = Совесть + Самоконтроль + HumanityBonus, кэп 1..10.
                 // Повышение на +1 в листе даётся через бамп HumanityBonus.
-                            // Путь Просветления: PathRating++ (HumanityBonus не используется
-                            // для иных путей — пересчёт в UI).
-                            var isHumanity = trimmed.Equals("Человечность", StringComparison.OrdinalIgnoreCase) ||
-                                             trimmed.Equals("Humanity", StringComparison.OrdinalIgnoreCase);
-                            if (isHumanity)
-                            {
-                                character.HumanityBonus += 1;
-                            }
-                            else
-                            {
-                                character.PathRating = Math.Max(0, character.PathRating + 1);
-                            }
-                            break;
-                        }
+                var isHumanity = trimmed.Equals("Человечность", StringComparison.OrdinalIgnoreCase) ||
+                                 trimmed.Equals("Humanity", StringComparison.OrdinalIgnoreCase);
+                if (isHumanity)
+                {
+                    // Книжный кэп В20: шкала 1..10.
+                    if (currentValue + 1 > 10)
+                    {
+                        return Result(false, kind, fieldName, currentValue, currentValue,
+                            "above_max", new[] { "10" });
+                    }
+                    character.HumanityBonus += 1;
+                }
+                else
+                {
+                    // Путь Просветления — та же шкала 0..10.
+                    if (character.PathRating + 1 > 10)
+                    {
+                        return Result(false, kind, fieldName, currentValue, currentValue,
+                            "above_max", new[] { "10" });
+                    }
+                    character.PathRating = Math.Max(0, character.PathRating + 1);
+                }
+                break;
+            }
                         case ExperienceSpendKind.WillpowerIncrease:
                         {
                             // Воля = Смелость + WillpowerBonus (кэп 1..10), расчёт в FinishingResolver.
+                            if (currentValue + 1 > 10)
+                            {
+                                return Result(false, kind, fieldName, currentValue, currentValue,
+                                    "above_max", new[] { "10" });
+                            }
                             character.WillpowerBonus += 1;
                             break;
                         }
@@ -260,11 +297,17 @@ public static class VampireExperienceSpendResolver
                     return Result(false, kind, fieldName, currentValue, currentValue,
                         "no_attributes_struct", null);
                 }
-                // Лимит по правилам V20: характеристики 1..5 (для людей), 1..10 для сверхъестественных.
-                if (newValue > 10)
+                // Книжный кэп по поколению (V20 стр. 289): 3-е→10, 4-е→9, 5-е→8,
+                // 6-е→7, 7-е→6, 8-е и младше→5. Итог = Шаг 2 + freebie-бонус Шага 5,
+                // поэтому суммируем оба источника.
+                int freebie = 0;
+                if (character.Attributes != null && character.Attributes.TryGetValue(trimmed, out var fb))
+                    freebie = Math.Max(0, fb);
+                var cap = ResolveAttributeCap(character.Generation);
+                if (currentValue + freebie + 1 > cap)
                 {
                     return Result(false, kind, fieldName, currentValue, currentValue,
-                        "above_max", new[] { "10" });
+                        "above_max", new[] { cap.ToString(CultureInfo.InvariantCulture) });
                 }
                 VampireAttributesResolver.SetAttributeValue(
                     character.AttributesStruct, trimmed, newValue);
@@ -278,11 +321,15 @@ public static class VampireExperienceSpendResolver
                     return Result(false, kind, fieldName, currentValue, currentValue,
                         "no_abilities_struct", null);
                 }
-                // Лимит V20: способности 1..5.
-                if (newValue > 5)
+                // Предел параметра по поколению (V20 стр. 289) применяется и к
+                // способностям: «любого отдельно взятого параметра (кроме
+                // Человечности/Пути и воли)». На генерации максимум 5, но за
+                // опыт способности растут до предела поколения.
+                var cap = ResolveAttributeCap(character.Generation);
+                if (newValue > cap)
                 {
                     return Result(false, kind, fieldName, currentValue, currentValue,
-                        "above_max", new[] { "5" });
+                        "above_max", new[] { cap.ToString(CultureInfo.InvariantCulture) });
                 }
                 VampireAbilitiesResolver.SetAbilityValue(
                     character.AbilitiesStruct, trimmed, newValue);
@@ -398,6 +445,19 @@ public static class VampireExperienceSpendResolver
                 errorParams = new[] { kind.ToString() };
                 return false;
         }
+    }
+
+    /// <summary>Предел характеристик по поколению (V20 стр. 289).
+    /// По умолчанию поколение 13 → кэп 5.</summary>
+    private static int ResolveAttributeCap(int generation)
+    {
+        if (generation <= 0) return 5; // поколение не заполнено — считаем обычным (13-м)
+        if (generation <= 3) return 10;
+        if (generation == 4) return 9;
+        if (generation == 5) return 8;
+        if (generation == 6) return 7;
+        if (generation == 7) return 6;
+        return 5;
     }
 
     private static string? NormalizeVirtue(string input)

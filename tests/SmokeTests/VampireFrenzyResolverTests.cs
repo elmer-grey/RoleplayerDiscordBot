@@ -48,6 +48,41 @@ public class VampireFrenzyResolverTests
         Assert.Equal(5, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
     }
 
+    // Решение владельца 17.10.2026 (адаптация V20 стр. 287):
+    // пул ярости = Самоконтроль − (Голод − 1), минимум 0.
+    [Fact]
+    public void ComputePoolSize_Frenzy_CappedByHunger()
+    {
+        var c = Make(selfControl: 4);
+        c.Hunger = 3; // 4 − (3−1) = 2
+        Assert.Equal(2, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+    }
+
+    [Fact]
+    public void ComputePoolSize_Frenzy_HungerOneLeavesPoolIntact()
+    {
+        var c = Make(selfControl: 3);
+        c.Hunger = 1; // 3 − 0 = 3
+        Assert.Equal(3, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+    }
+
+    [Fact]
+    public void ComputePoolSize_Frenzy_HungerFloorsPoolAtZero()
+    {
+        var c = Make(selfControl: 1);
+        c.Hunger = 5; // 1 − 4 < 0 → 0
+        Assert.Equal(0, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+    }
+
+    [Fact]
+    public void ComputePoolSize_Rotschreck_NotCappedByHunger()
+    {
+        // Книга ограничивает кровью только самоконтроль/инстинкты; смелость — нет.
+        var c = Make(courage: 3);
+        c.Hunger = 5;
+        Assert.Equal(3, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Rötschreck));
+    }
+
     [Fact]
     public void ComputeDifficulty_AddsBrujahBonus()
     {
@@ -150,6 +185,32 @@ public class VampireFrenzyResolverTests
         Assert.Equal(2, result.RoundsContained);
         Assert.Equal(2, result.AccumulatedSuccesses);
         Assert.Null(result.ActiveAtavism); // не Гангрел
+    }
+
+    [Fact]
+    public void Roll_HighDifficulty_SixCubeIsNotSuccess()
+    {
+        var c = Make(selfControl: 3);
+        // Сложность 8 (Ротшрек — солнце): куб 6 не даёт успеха, куб 8 — даёт.
+        var fake = new FixedDiceRandom(new[] { 6, 7, 8 });
+
+        var result = VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Rötschreck, 8, 0, fake);
+
+        Assert.Equal(VampireFrenzyResolver.FrenzyRollOutcome.PartiallyContained, result.Outcome);
+        Assert.Equal(1, result.Successes);
+    }
+
+    [Fact]
+    public void Roll_LowDifficulty_FiveCubeIsSuccess()
+    {
+        var c = Make(selfControl: 3);
+        // Сложность 3 (Запах крови): кубы 5 и 4 дают два успеха.
+        var fake = new FixedDiceRandom(new[] { 5, 4 });
+
+        var result = VampireFrenzyResolver.Roll(c, VampireFrenzyResolver.FrenzyKind.Frenzy, 3, 0, fake);
+
+        Assert.Equal(VampireFrenzyResolver.FrenzyRollOutcome.PartiallyContained, result.Outcome);
+        Assert.Equal(2, result.Successes);
     }
 
     [Fact]

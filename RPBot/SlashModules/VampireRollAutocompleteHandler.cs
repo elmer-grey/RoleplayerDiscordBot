@@ -111,6 +111,7 @@ public static class VampireRollAutocompleteHandler
             ("vampire_maneuver", "name") => BuildManeuverCandidates(),
             ("vampire_weapon", "name") => BuildWeaponCandidates(),
             ("vampire_armor", "name") => BuildArmorCandidates(),
+            ("vampire_soak", "броня") => BuildArmorCandidates(),
             _ => null,
         };
     }

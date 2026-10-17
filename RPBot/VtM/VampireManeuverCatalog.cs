@@ -175,8 +175,31 @@ public static class VampireManeuverCatalog
         return null;
     }
 
-    public static ArmorClass? FindArmor(string key) =>
-        ArmorClass.Find(Armor, key) ?? ArmorClass.FindByName(Armor, key);
+    public static ArmorClass? FindArmor(string key)
+    {
+        var normalized = NormalizeArmorKey(key);
+        return ArmorClass.Find(Armor, normalized) ?? ArmorClass.FindByName(Armor, normalized);
+    }
+
+    /// <summary>
+    /// Короткие алиасы брони: цифры «1»..«5» и римские «I»..«V» разворачиваются в ключ «класс_N».
+    /// Остальное возвращается без изменений (поиск по ключу/названию идёт дальше).
+    /// </summary>
+    private static string NormalizeArmorKey(string key)
+    {
+        var t = key?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(t)) return key ?? "";
+        var n = t switch
+        {
+            "1" or "i" => 1,
+            "2" or "ii" => 2,
+            "3" or "iii" => 3,
+            "4" or "iv" => 4,
+            "5" or "v" => 5,
+            _ => 0,
+        };
+        return n > 0 ? $"класс_{n}" : key;
+    }
 
     /// <summary>Все ключи манёвров и оружия для выпадающих списков slash-команд.</summary>
     public static IEnumerable<string> AllKeys()

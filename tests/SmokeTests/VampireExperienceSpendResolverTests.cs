@@ -13,6 +13,7 @@ public class VampireExperienceSpendResolverTests
 {
     // ── Чистый расчёт цены ────────────────────────────────────────────
 
+    // Вторичный путь: книга — current ×4 (V20 стр. 141); «новый» (current=0) = фикс 7.
     [Theory]
     [InlineData(ExperienceSpendKind.NewAbility,         0,  3)]
     [InlineData(ExperienceSpendKind.NewDiscipline,      0, 10)]
@@ -23,8 +24,9 @@ public class VampireExperienceSpendResolverTests
     [InlineData(ExperienceSpendKind.VirtueIncrease,      3,  6)]
     [InlineData(ExperienceSpendKind.HumanityOrPath,     7, 14)]
     [InlineData(ExperienceSpendKind.WillpowerIncrease,   5,  5)]
-    [InlineData(ExperienceSpendKind.SecondaryThaumaturgyPath, 0, 4)]
-        [InlineData(ExperienceSpendKind.SecondaryThaumaturgyPath, 2, 12)]
+    [InlineData(ExperienceSpendKind.SecondaryThaumaturgyPath, 0, 7)]
+    [InlineData(ExperienceSpendKind.SecondaryThaumaturgyPath, 1, 4)]
+    [InlineData(ExperienceSpendKind.SecondaryThaumaturgyPath, 2, 8)]
         public void CalculateCost_MatchesV20Table(ExperienceSpendKind kind,
             int currentValue, int expectedCost)
         {
@@ -266,7 +268,180 @@ public class VampireExperienceSpendResolverTests
         Assert.Equal(2, c.GetAttributeValue("Сила"));
     }
 
+    // ── Книжные кэпы (V20 стр. 131, 141, 289) ──────────────────────────
+
+    [Fact]
+    public void Apply_VirtueIncrease_AtFive_ReturnsAboveMax()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.Virtues[VampireParameterCatalog.VirtueConscience] = 5;
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.VirtueIncrease, "Совесть",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+        Assert.Contains("5", outcome.ErrorParams!);
+        Assert.Equal(100, c.ExperienceCurrent); // XP не списаны
+    }
+
+    [Fact]
+    public void Apply_VirtueIncrease_DoesNotRaiseHumanityOrPath()
+    {
+        // Сноска ‡ стр. 131: развитие добродетели за опыт не влияет на
+        // привязанные Человечность/Путь/Волю — бот компенсирует бонусом.
+        var c = MakeCharacter(xp: 100);
+        c.Virtues[VampireParameterCatalog.VirtueConscience] = 2;
+        c.Virtues[VampireParameterCatalog.VirtueSelfControl] = 2;
+        c.HumanityBonus = 2;
+        var before = VampireFinishingResolver.ComputeHumanity(c);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.VirtueIncrease, "Совесть",
+            DisciplineSpendOrigin.Clan);
+        Assert.True(outcome.Ok);
+        Assert.Equal(before, VampireFinishingResolver.ComputeHumanity(c));
+        // Воля тоже не растёт от Совести/Самоконтроля (Воля = Смелость).
+    }
+
+    [Fact]
+    public void Apply_VirtueIncrease_Courage_DoesNotRaiseWillpower()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.Virtues[VampireParameterCatalog.VirtueCourage] = 3;
+        c.WillpowerBonus = 3;
+        var before = VampireFinishingResolver.ComputeWillpower(c);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.VirtueIncrease, "Смелость",
+            DisciplineSpendOrigin.Clan);
+        Assert.True(outcome.Ok);
+        Assert.Equal(before, VampireFinishingResolver.ComputeWillpower(c));
+    }
+
+    [Fact]
+    public void Apply_WillpowerIncrease_AtTen_ReturnsAboveMax()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.Virtues[VampireParameterCatalog.VirtueCourage] = 5;
+        c.WillpowerBonus = 5; // Воля = 10
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.WillpowerIncrease, "Воля",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+        Assert.Equal(100, c.ExperienceCurrent);
+    }
+
+    [Fact]
+    public void Apply_Humanity_AtTen_ReturnsAboveMax()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.Virtues[VampireParameterCatalog.VirtueConscience] = 5;
+        c.Virtues[VampireParameterCatalog.VirtueSelfControl] = 5;
+        c.HumanityBonus = 0; // Человечность = 10
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.HumanityOrPath, "Человечность",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+        Assert.Equal(100, c.ExperienceCurrent);
+    }
+
+    [Fact]
+    public void Apply_Path_AtTen_ReturnsAboveMax()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.PathRating = 10;
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.HumanityOrPath, "Путь: Свет",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+    }
+
+    [Fact]
+    public void Apply_AttributeIncrease_GenerationThirteen_CappedAtFive()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.AttributesStruct = CreateAttributesWith("Сила", 5);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.AttributeIncrease, "Сила",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+        Assert.Contains("5", outcome.ErrorParams!);
+    }
+
+    [Fact]
+    public void Apply_AttributeIncrease_GenerationSix_CappedAtSeven()
+    {
+        var c = MakeCharacter(xp: 100);
+        c.Generation = 6;
+        c.AttributesStruct = CreateAttributesWith("Сила", 5);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.AttributeIncrease, "Сила",
+            DisciplineSpendOrigin.Clan);
+        Assert.True(outcome.Ok); // 6 ≤ 7
+        Assert.Equal(6, c.GetAttributeValue("Сила"));
+    }
+
+    [Fact]
+    public void Apply_AttributeIncrease_CountsFreebieBonusTowardCap()
+    {
+        // Итог = Шаг 2 (struct) + Шаг 5 (freebie): 4 + 2 = 6 > 5 → отказ.
+        var c = MakeCharacter(xp: 100);
+        c.AttributesStruct = CreateAttributesWith("Сила", 4);
+        c.Attributes["Сила"] = 2;
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.AttributeIncrease, "Сила",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+    }
+
+    [Fact]
+    public void Apply_AbilityIncrease_AboveCap_UsesGenerationCap()
+    {
+        // Предел параметра по поколению (V20 стр. 289) касается и способностей.
+        // 6-е поколение → кэп 6: способность 5 → 6 допустима.
+        var c = MakeCharacter(xp: 100);
+        c.Generation = 6;
+        c.AbilitiesStruct = CreateAbilityWith("Юриспруденция", 5);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.AbilityIncrease, "Юриспруденция",
+            DisciplineSpendOrigin.Clan);
+        Assert.True(outcome.Ok);
+        Assert.Equal(6, c.GetAbilityValue("Юриспруденция"));
+        Assert.Equal(90, c.ExperienceCurrent); // 5 × 2 = 10
+    }
+
+    [Fact]
+    public void Apply_AbilityIncrease_AtCap_StandardGeneration_Rejected()
+    {
+        // 13-е поколение → кэп 5: способность 5 → 6 отклоняется.
+        var c = MakeCharacter(xp: 100);
+        c.AbilitiesStruct = CreateAbilityWith("Юриспруденция", 5);
+        var outcome = VampireExperienceSpendResolver.Apply(c,
+            ExperienceSpendKind.AbilityIncrease, "Юриспруденция",
+            DisciplineSpendOrigin.Clan);
+        Assert.False(outcome.Ok);
+        Assert.Equal("above_max", outcome.ErrorKey);
+        Assert.Equal(100, c.ExperienceCurrent); // XP не списаны
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────
+
+    private static VampireAttributes CreateAttributesWith(string name, int value)
+    {
+        var s = new VampireAttributes();
+        VampireAttributesResolver.SetAttributeValue(s, name, value);
+        return s;
+    }
+
+    private static VampireAbilities CreateAbilityWith(string name, int value)
+    {
+        var s = new VampireAbilities();
+        VampireAbilitiesResolver.SetAbilityValue(s, name, value);
+        return s;
+    }
 
     private static VampireCharacter MakeCharacter(int xp)
     {

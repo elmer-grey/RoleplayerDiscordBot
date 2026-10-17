@@ -41,9 +41,6 @@ public sealed record FrenzyStimulus(
 /// </remarks>
 public static class VampireFrenzyResolver
 {
-    /// <summary>Минимальный порог успеха для кубов d10 (V20: 6+).</summary>
-    public const int SuccessThreshold = 6;
-
     /// <summary>Кэп сложности проверок сопротивления ярости/Ротшреку.</summary>
     public const int MaxDifficulty = 10;
 
@@ -150,7 +147,17 @@ public static class VampireFrenzyResolver
         int value = 0;
         if (character.Virtues != null && character.Virtues.TryGetValue(virtueName, out var v))
             value = v;
-        return Math.Clamp(value, 0, 5);
+        value = Math.Clamp(value, 0, 5);
+        // V20 стр. 287: «пул проверки самоконтроля или инстинктов не может
+        // превышать текущего запаса пунктов крови». В гибриде кровь не трекается
+        // (есть Голод 1–5), адаптация владельца 17.10.2026: пул = Добродетель − (Голод − 1).
+        // Книга ограничивает только самоконтроль/инстинкты — смелость Ротшрека не урезаем.
+        if (kind == FrenzyKind.Frenzy)
+        {
+            var hunger = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
+            value = Math.Max(0, Math.Min(value, value - Math.Max(0, hunger - 1)));
+        }
+        return value;
     }
 
     /// <summary>Является ли персонаж «инстинктом» (не самоконтролем)?
@@ -210,7 +217,7 @@ public static class VampireFrenzyResolver
         var pool = ComputePoolSize(character, kind);
         var dice = new int[pool];
         for (var i = 0; i < pool; i++) dice[i] = rng.Next(1, 10);
-        var successes = dice.Count(d => d >= SuccessThreshold);
+        var successes = dice.Count(d => d >= difficulty);
 
         // 3. Определяем исход.
         var total = accumulatedSuccesses + successes;

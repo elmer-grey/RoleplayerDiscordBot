@@ -101,6 +101,7 @@ private MusicPlaylistStore? _playlistStore;
 private MusicQueueStore? _musicQueueStore;
 private MusicStats? _musicStats;
 private VampireCommands? _vampireCommands;
+private VampireSoakCommands? _vampireSoakCommands;
 private VampireRollButtonHandler? _vampireRollButtonHandler;
 private VampireRollRegistry? _vampireRollRegistry;
 private DiscordSocketMessageAccessor? _vampireMessageAccessor;
@@ -4558,6 +4559,16 @@ await Task.CompletedTask;
                     return;
                 }
 
+                // VtM: модалка поглощения (vtm_soak_modal:<characterId>) — результат
+                // только рассчитан, лист не мутирует: debounce не нужен, ответ
+                // ephemeral показан сразу.
+                if (parts[0] == VampireSoakModal.Prefix)
+                {
+                    var soak = _vampireSoakCommands ??= new VampireSoakCommands();
+                    await soak.HandleSoakModalAsync(modal);
+                    return;
+                }
+
                 // Handle bet modal: pred_bet_modal:<guildId>
                 if (parts[0] == "pred_bet_modal")
                 {
@@ -7352,6 +7363,15 @@ await Task.CompletedTask;
                     }
                     if (cid.StartsWith(VampireHealthComponents.Prefix, StringComparison.Ordinal))
                     {
+                        // SoakOpen открывает модалку — модалка сама подтверждает
+                        // interaction (defer запрещён для RespondWithModalAsync).
+                        if (VampireHealthComponents.TryParse(cid, out var healthAction, out _)
+                            && healthAction == HealthAction.SoakOpen)
+                        {
+                            var soakCommands = _vampireSoakCommands ??= new VampireSoakCommands();
+                            await soakCommands.HandleSoakButtonAsync(component);
+                            return;
+                        }
                         await vampire.HandleHealthButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
                         return;

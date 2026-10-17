@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -34,6 +34,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         "vampire_maneuver",
         "vampire_weapon",
         "vampire_armor",
+        "vampire_soak",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -117,6 +118,32 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             "Описание класса брони по V20 (стр. 310).",
             ArmorChoices()));
 
+        builder.Add(new SlashCommandBuilder()
+            .WithName("vampire_soak")
+            .WithDescription(
+                "Проверка на прочность (поглощение) V20, стр. 292: Вын+Стойк, " +
+                "для губительных — только Стойкость. Сложность 6.")
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName("урон")
+                .WithDescription("Уровней урона по персонажу (0..30).")
+                .WithType(ApplicationCommandOptionType.Integer)
+                .WithRequired(true))
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName("тип")
+                .WithDescription("Тип повреждений.")
+                .WithType(ApplicationCommandOptionType.String)
+                .WithRequired(true)
+                .AddChoice("лёгкие", "light")
+                .AddChoice("тяжёлые", "deadly")
+                .AddChoice("губительные", "aggravated"))
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName("броня")
+                .WithDescription(
+                    "Класс брони (опция): 1..5, класс_N или название. Износом брони следит игрок.")
+                .WithType(ApplicationCommandOptionType.String)
+                .WithRequired(false)
+                .WithAutocomplete(true)));
+
         return builder;
     }
 
@@ -160,6 +187,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             "vampire_maneuver" => HandleManeuverAsync(command),
             "vampire_weapon" => HandleWeaponAsync(command),
             "vampire_armor" => HandleArmorAsync(command),
+            "vampire_soak" => HandleSoakAsync(command),
             _ => UnknownAsync(command),
         };
     }
@@ -570,6 +598,134 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         DamageType.Lethal => "deadly",
         DamageType.Aggravated => "aggravated",
         _ => "light",
+    };
+
+    /// <summary>
+    /// /vampire_soak — проверка на прочность по V20 стр. 292 и
+    /// files/v20-damage-soak-rules-v1.md. Бросок идёт через гибрид
+    /// (RollV5 + EvaluateHybrid без специализации). Результат НЕ применяется
+    /// к треку здоровья: остаток игрок заносит кнопками панели здоровья.
+    /// </summary>
+    private static async Task<bool> HandleSoakAsync(SocketSlashCommand command)
+    {
+        // DeferAsync СРАЗУ: бросок/публикация синхронные, риск уйти за 3 с.
+        try { await command.DeferAsync(ephemeral: true); }
+        catch
+        {
+            // Уже отвечен/задеферен — продолжаем через RespondEphemeralAsync.
+        }
+
+        if (!TryGetInt(command, "урон", out var rawDamage) || rawDamage < 0)
+        {
+            await RespondEphemeralAsync(command, "Параметр `урон` — целое неотрицательное число (0..30).");
+            return true;
+        }
+        if (rawDamage > 30)
+        {
+            await RespondEphemeralAsync(command, "Параметр `урон` не может превышать 30.");
+            return true;
+        }
+        var typeKey = TryGetString(command, "тип");
+        var damageType = typeKey switch
+        {
+            "deadly" => DamageType.Lethal,
+            "aggravated" => DamageType.Aggravated,
+            _ => DamageType.Bashing,
+        };
+        var armorKey = TryGetString(command, "броня")?.Trim();
+        ArmorClass? armor = null;
+        if (!string.IsNullOrEmpty(armorKey))
+        {
+            try
+            {
+                armor = VampireSoakModal.ResolveArmor(armorKey);
+            }
+            catch (ArgumentException ex)
+            {
+                await RespondEphemeralAsync(command, ex.Message);
+                return true;
+            }
+            if (armor == null)
+            {
+                await RespondEphemeralAsync(command,
+                    $"Броня «{armorKey}» не найдена. Используй автокомплит.");
+                return true;
+            }
+        }
+
+        var lookup = RollContext.ActiveCharacterLookup;
+        if (lookup == null || !command.GuildId.HasValue)
+        {
+            await RespondEphemeralAsync(command,
+                "Поглощение по листу работает только на сервере и требует активного чарника. " +
+                "Сначала используй /vampire_bind в канале.");
+            return true;
+        }
+        var active = await lookup(command.GuildId.Value, command.User.Id);
+        if (active == null || active.Character == null)
+        {
+            await RespondEphemeralAsync(command,
+                "Не нашёл активного персонажа. Используй /vampire_bind на сервере.");
+            return true;
+        }
+
+        var result = VampireSoakResolver.Resolve(active.Character, rawDamage, damageType, armor, new SystemRandomAdapter());
+
+        BotLogger.Info(LogCategory.VtM,
+            $"[Soak][SLASH] char={active.Character.CharacterId} user={command.User.Id} type={damageType} raw={rawDamage} " +
+            $"pool={result.PoolSize} (Вын={result.Stamina} Стойк={result.Fortitude} броня={result.ArmorProtection}) " +
+            $"neutralized={result.Neutralized} remaining={result.Remaining}");
+
+        var eb = new EmbedBuilder { Color = new Color(0x2E7D32) };
+        var ownerName = string.IsNullOrWhiteSpace(active.Character.CharacterName)
+            ? "персонаж"
+            : active.Character.CharacterName;
+        eb.Title = $"🛡 Поглощение — {ownerName}";
+        eb.AddField("Входящий урон", $"{result.RawDamage} — {DamageTypeName(damageType)}", inline: true);
+        eb.AddField("Пул поглощения",
+            result.Soakable
+                ? $"**{result.PoolSize}** = Вын {result.Stamina} + Стойк {result.Fortitude}" +
+                  (result.ArmorProtection > 0 ? $" + броня {result.ArmorProtection}" : "")
+                : "—", inline: true);
+        eb.AddField("Сложность", VampireSoakResolver.SoakDifficulty.ToString(), inline: true);
+
+        if (result.Roll != null && result.Evaluation != null)
+        {
+            eb.AddField("🎲 Кубы", result.DiceText, inline: false);
+            var outcomeLine = result.Evaluation.Outcome switch
+            {
+                HybridOutcome.MessyTriumph => "🩸 Кровавый триумф — нейтрализованы все сырые успехи",
+                HybridOutcome.MessyFailure => "🩸 Кровавый провал — поглощение не нейтрализовало ни одного уровня",
+                _ => "—",
+            };
+            eb.AddField("Кровавая проверка", outcomeLine, inline: false);
+        }
+        else
+        {
+            eb.AddField("Бросок", result.NotSoakableReason ?? "—", inline: false);
+        }
+        eb.AddField("Нейтрализовано", result.Soakable ? $"{result.Neutralized} из {result.RawDamage}" : "0", inline: true);
+        eb.AddField("Осталось занести",
+            result.Halved
+                ? $"**{result.Remaining}** (башинг: остаток ({result.RawDamage}−{result.Neutralized}) делится пополам)"
+                : $"**{result.Remaining}**", inline: false);
+        if (result.Note != null)
+            eb.AddField("Примечание", result.Note, inline: false);
+        eb.Footer = new EmbedFooterBuilder
+        {
+            Text = "Занеси остаток кнопками панели здоровья (/, Х, Ж). V20 стр. 292-293, 305.",
+        };
+
+        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
+            return true;
+        return true;
+    }
+
+    private static string DamageTypeName(DamageType t) => t switch
+    {
+        DamageType.Lethal => "тяжёлый урон (Х)",
+        DamageType.Aggravated => "губительный урон (Ж)",
+        _ => "лёгкий урон (/)",
     };
 
     private static async Task<bool> HandleHelpAsync(SocketSlashCommand command)

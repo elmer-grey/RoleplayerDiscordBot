@@ -98,8 +98,11 @@ public sealed class VampireActiveRegistry
             foreach (var kv in loaded)
             {
                 if (!Guid.TryParse(kv.Value, out var cid)) continue;
-                _flat[kv.Key] = cid;
-                AddToGuildIndexUnsafe(kv.Key, cid);
+                // Перезаливаем только ОТСУТСТВУЮЩИЕ ключи: если что-то уже
+                // записали в память до первой загрузки (lazy-load из
+                // SaveAsync), диск не должен откатывать свежие значения.
+                if (_flat.TryAdd(kv.Key, cid))
+                    AddToGuildIndexUnsafe(kv.Key, cid);
             }
         }
         catch
@@ -204,7 +207,7 @@ public sealed class VampireActiveRegistry
         if (!ulong.TryParse(parts[0], out var guildId)) return;
         if (!ulong.TryParse(parts[1], out var playerId)) return;
         var byPlayer = _byGuild.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, Guid>());
-        byPlayer[playerId] = cid;
+        byPlayer.TryAdd(playerId, cid);
     }
 
     /// <summary>
