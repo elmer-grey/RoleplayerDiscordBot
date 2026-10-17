@@ -43,31 +43,41 @@ namespace RPBot.VtM
             }
             else if (section.Items != null && section.Items.Count > 0)
             {
-                // Краткий режим (без draft или без личных данных):
-                // показываем весь каталог чанками по 7.
-                int perField = 7;
-                int shown = 0;
+                // Краткий режим (без draft или без личных данных): показываем
+                // каталог чанками, ограниченными и составом, и длиной поля —
+                // Discord допускает максимум 1024 символа на поле; 7 записей
+                // по ~200 символов легко перерастали лимит (лог 2026-10-14
+                // 20:59:12 «Field value length must be less than or equal to 1024»).
+                const int MaxFieldValueChars = 1000;
                 var itemsList = section.Items.ToList();
-                while (shown < itemsList.Count)
+                bool firstField = true;
+                var sb = new System.Text.StringBuilder();
+                void FlushField()
                 {
-                    int take = System.Math.Min(perField, itemsList.Count - shown);
-                    var chunk = itemsList.GetRange(shown, take);
-                    var sb = new System.Text.StringBuilder();
-                    foreach (var item in chunk)
-                    {
-                        sb.Append("• **").Append(item.Name).Append("**");
-                        if (!string.IsNullOrEmpty(item.Description))
-                        {
-                            if (item.Description.Length > 200)
-                                sb.Append(" — ").Append(TruncateAtWord(item.Description, 199)).Append("…");
-                            else
-                                sb.Append(" — ").Append(item.Description);
-                        }
-                        sb.AppendLine();
-                    }
-                    eb.AddField(shown == 0 ? "Список" : "…продолжение", sb.ToString(), inline: false);
-                    shown += take;
+                    if (sb.Length == 0) return;
+                    eb.AddField(firstField ? "Список" : "…продолжение", sb.ToString(), inline: false);
+                    firstField = false;
+                    sb.Clear();
                 }
+                foreach (var item in itemsList)
+                {
+                    var line = "• **" + item.Name + "**";
+                    if (!string.IsNullOrEmpty(item.Description))
+                    {
+                        line += " — " + (item.Description.Length > 200
+                            ? TruncateAtWord(item.Description, 199) + "…"
+                            : item.Description);
+                    }
+                    // Робастность: одна запись длиннее лимита — жёсткая обрезка.
+                    if (line.Length > MaxFieldValueChars)
+                        line = line.Substring(0, MaxFieldValueChars - 1) + "…";
+                    // Если строка целиком не влезает в текущее поле — закрываем
+                    // его и открываем «…продолжение».
+                    if (sb.Length > 0 && sb.Length + line.Length + 2 > MaxFieldValueChars)
+                        FlushField();
+                    sb.AppendLine(line);
+                }
+                FlushField();
             }
 
             return eb.Build();

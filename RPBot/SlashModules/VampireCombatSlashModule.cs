@@ -166,10 +166,22 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
     private static async Task<bool> HandleDamageAsync(SocketSlashCommand command)
     {
+        // DeferAsync СРАЗУ, до резолвов и публикации: обработчик ищет активного
+        // персонажа/оружие и синхронно отправляет пост в канал — суммарно это
+        // занимает часто > 3 секунд (лог 2026-10-14 21:21:29: «Cannot respond
+        // to an interaction after 3 seconds» уже на финальном ephemeral-ответе,
+        // т.е. публикация прошла, а ack не успел).
+        try { await command.DeferAsync(ephemeral: true); }
+        catch
+        {
+            // Interaction уже отвечен/задеферен — продолжаем; все ответы ниже
+            // идут через RespondEphemeralAsync (Respond до дефера, Followup после).
+        }
+
         // attack всегда обязателен.
         if (!TryGetInt(command, "attack", out var attack))
         {
-            await command.RespondAsync(
+            await RespondEphemeralAsync(command, 
                 "Параметр `attack` должен быть целым числом " +
                 "(количество успехов проверки атаки, не число кубиков).",
                 ephemeral: true);
@@ -177,7 +189,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         }
         if (attack < 0)
         {
-            await command.RespondAsync(
+            await RespondEphemeralAsync(command, 
                 "Параметр `attack` не может быть отрицательным " +
                 "(это количество успехов проверки атаки).",
                 ephemeral: true);
@@ -194,7 +206,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         var hasManualOverride = hasBase || !string.IsNullOrWhiteSpace(damageTypeRaw);
         if (!string.IsNullOrEmpty(maneuverKey) && hasManualOverride)
         {
-            await command.RespondAsync(
+            await RespondEphemeralAsync(command, 
                 "Указаны и `манёвр`, и `base`/`damage_type`. " +
                 "Выбери что-то одно: либо манёвр (бот сам подставит базу и тип), " +
                 "либо ручные `base`+`damage_type`.",
@@ -217,7 +229,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
             if (resolvedManeuver == null)
             {
-                await command.RespondAsync(
+                await RespondEphemeralAsync(command, 
                     $"Манёвр «{maneuverKey}» не найден. Используй автокомплит.",
                     ephemeral: true);
                 return true;
@@ -231,7 +243,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     var str = await ResolveActiveStrengthAsync(command);
                     if (str < 0)
                     {
-                        await command.RespondAsync(
+                        await RespondEphemeralAsync(command, 
                             "Манёвр «Сила» требует активного персонажа с заполненной Силой.",
                             ephemeral: true);
                         return true;
@@ -243,7 +255,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     // Требуется опция `оружие`.
                     if (string.IsNullOrEmpty(weaponKey))
                     {
-                    await command.RespondAsync(
+                    await RespondEphemeralAsync(command, 
                         $"Манёвр «{resolvedManeuver.Name}» требует указания оружия. " +
                         "Добавь опцию `оружие`.",
                         ephemeral: true);
@@ -252,7 +264,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     resolvedWeapon = ResolveWeapon(weaponKey);
                     if (resolvedWeapon == null)
                     {
-                        await command.RespondAsync(
+                        await RespondEphemeralAsync(command, 
                         $"Оружие «{weaponKey}» не найдено. Используй автокомплит.",
                         ephemeral: true);
                     return true;
@@ -263,7 +275,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     var s2 = await ResolveActiveStrengthAsync(command);
                     if (s2 < 0)
                     {
-                        await command.RespondAsync(
+                        await RespondEphemeralAsync(command, 
                             $"Оружие «{resolvedWeapon.Name}» требует активного персонажа.",
                             ephemeral: true);
                         return true;
@@ -274,7 +286,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
                 case "—":
                 case "Особый":
-                    await command.RespondAsync(
+                    await RespondEphemeralAsync(command, 
                     $"Манёвр «{resolvedManeuver.Name}» не наносит урона числом — " +
                     "это защитное или особое действие.",
                     ephemeral: true);
@@ -285,7 +297,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     if (!TryParseDamageFormula(resolvedManeuver.DamageFormula,
                         out var fixedPart, out var usesStrength))
                     {
-                    await command.RespondAsync(
+                    await RespondEphemeralAsync(command, 
                         $"Не удалось разобрать формулу урона «{resolvedManeuver.DamageFormula}» " +
                         $"для манёвра «{resolvedManeuver.Name}». " +
                         "Укажи `base` и `damage_type` вручную.",
@@ -299,7 +311,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                     var s = await ResolveActiveStrengthAsync(command);
                     if (s < 0)
                     {
-                        await command.RespondAsync(
+                        await RespondEphemeralAsync(command, 
                             $"Манёвр «{resolvedManeuver.Name}» использует Силу, " +
                             "но активный персонаж не привязан.",
                             ephemeral: true);
@@ -323,7 +335,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             resolvedWeapon = ResolveWeapon(weaponKey);
             if (resolvedWeapon == null)
             {
-                await command.RespondAsync(
+                await RespondEphemeralAsync(command, 
                     $"Оружие «{weaponKey}» не найдено. Используй автокомплит.",
                     ephemeral: true);
                 return true;
@@ -336,7 +348,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             // Ручной режим.
             if (baseVal < 0)
             {
-                await command.RespondAsync(
+                await RespondEphemeralAsync(command, 
                     "Параметр `base` не может быть отрицательным.",
                     ephemeral: true);
                 return true;
@@ -346,7 +358,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         }
         else
         {
-            await command.RespondAsync(
+            await RespondEphemeralAsync(command, 
                 "Укажи либо `манёвр` (и при необходимости `оружие`), либо `base` + `damage_type`.",
                 ephemeral: true);
             return true;
@@ -354,7 +366,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         if (resolvedBase < 0)
         {
-            await command.RespondAsync(
+            await RespondEphemeralAsync(command, 
                 "Итоговая база урона не может быть отрицательной.",
                 ephemeral: true);
             return true;
@@ -383,7 +395,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                 }
                 catch (ArgumentOutOfRangeException ex)
                 {
-                    await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: true);
+                    await RespondEphemeralAsync(command, $"Параметр вне диапазона: {ex.Message}", ephemeral: true);
                     return true;
                 }
 
@@ -439,6 +451,27 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
             return true;
         return true;
+    }
+
+    /// <summary>
+    /// Ephemeral-ответ, безопасный при уже сделанном defer:
+    /// RespondAsync до дефера, FollowupAsync — после него.
+    /// Параметр ephemeral оставлен для совместимости с исходными вызовами
+    /// RespondAsync (все вызовы в HandleDamageAsync передают ephemeral: true).
+    /// </summary>
+    private static async Task RespondEphemeralAsync(SocketSlashCommand command, string text, bool ephemeral = true)
+    {
+        try
+        {
+            if (command.HasResponded)
+                await command.FollowupAsync(text, ephemeral: ephemeral);
+            else
+                await command.RespondAsync(text, ephemeral: ephemeral);
+        }
+        catch (Discord.Net.HttpException)
+        {
+            // Токен взаимодействия истёк / unknown interaction — тихо глотаем.
+        }
     }
 
     /// <summary>

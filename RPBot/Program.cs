@@ -5083,10 +5083,36 @@ await Task.CompletedTask;
                                                                                 else if (VampireFrenzyStimulusComponents.IsOurMenu(cid))
                                                                                 {
                                                                                     // SelectMenu «стимул ярости/Ротшрека» — итерация 3.
-                                                                                    // Определяем гильдию либо из interaction, либо по последней активной гильдии игрока.
+                                                                                    // Гильдия: interaction → реестр активных → поиск по characterId
+                                                                                    // из customId (wizard в DM не ставит активность — лог 2026-10-14
+                                                                                    // 21:12: «не удалось определить гильдию» ×3 при работе в DM).
                                                                                     ulong stimGuildId = component.GuildId.HasValue
                                                                                         ? component.GuildId.Value
                                                                                         : VampireActiveRegistry.Instance.GetLastGuildForPlayer(component.User.Id);
+                                                                                    if (stimGuildId == 0 &&
+                                                                                        VampireFrenzyStimulusComponents.TryParseMenu(cid, out _, out var stmFzCharId))
+                                                                                    {
+                                                                                        // Персонаж в customId — ищем его хранилище по известным
+                                                                                        // гильдиям (кэш хранилищ + все сконфигурированные серверы).
+                                                                                        var candidateGuilds = new HashSet<ulong>(
+                                                                                            VampireStorageCache.EnumerateKnownGuildIds());
+                                                                                        foreach (var cfgGuild in _serverConfigs.Keys)
+                                                                                            candidateGuilds.Add(cfgGuild);
+                                                                                        foreach (var cg in candidateGuilds)
+                                                                                        {
+                                                                                            try
+                                                                                            {
+                                                                                                var cst = await VampireStorageCache.GetAsync(cg);
+                                                                                                var fch = cst?.GetByCharacterId(stmFzCharId);
+                                                                                                if (fch != null && fch.PlayerId == component.User.Id)
+                                                                                                {
+                                                                                                    stimGuildId = cg;
+                                                                                                    break;
+                                                                                                }
+                                                                                            }
+                                                                                            catch { /* хранилище не загрузилось — пробуем следующее */ }
+                                                                                        }
+                                                                                    }
                                                                                     if (stimGuildId == 0)
                                                                                     {
                                                                                         BotLogger.Warn(LogCategory.Discord,
@@ -7462,11 +7488,16 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
                 $"(guild={component.GuildId.GetValueOrDefault()}). Публикация листа пропущена.");
             return;
         }
-        if (skipSession.GuildId != component.GuildId.GetValueOrDefault())
+        // Взаимодействие из DM не несёт GuildId (0): это НЕ несовпадение —
+        // доверяем гильдии сессии Wizard. Сравниваем только если GuildId
+        // реально известен (лог 2026-10-14 21:10:48: skip в DM отбрасывал
+        // публикацию листа из-за ложного «Несовпадение GuildId»).
+        var skipComponentGuildId = component.GuildId.GetValueOrDefault();
+        if (skipComponentGuildId != 0 && skipComponentGuildId != skipSession.GuildId)
         {
             BotLogger.Error(LogCategory.Discord,
                 $"[VampireWizard/AvatarSkip] Несовпадение GuildId: session.GuildId={skipSession.GuildId} " +
-                $"vs component.GuildId={component.GuildId.GetValueOrDefault()} для user={userId}. Публикация пропущена.");
+                $"vs component.GuildId={skipComponentGuildId} для user={userId}. Публикация пропущена.");
             return;
         }
         BotLogger.Info(LogCategory.VtM,

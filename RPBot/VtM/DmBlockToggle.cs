@@ -18,12 +18,13 @@ internal static class DmBlockToggle
     /// Возвращает user-facing текст для ephemeral-ответа.
     /// </summary>
     /// <remarks>
-    /// <para>ВАЖНО: <c>DeferAsync()</c> вызывается СРАЗУ, до любых IO операций
+    /// <para>Acknowledge должен происходить СРАЗУ, до любых IO операций
     /// (<see cref="VampireDmBlockIndex.LoadAsync"/>, <see cref="IDMChannel"/>
-    /// создание и т.п.). Раньше defer был в конце — при медленном диске или
-    /// первом обращении к DM-каналу метод уходил за 3 секунды, и Discord
-    /// отвечал <c>TimeoutException: Cannot defer an interaction after 3 seconds</c>
-    /// (логи 2026-09-28: vtm_btn:wp, vtm_btn:clan).</para>
+    /// создание и т.п.), иначе Discord отвечает
+    /// <c>TimeoutException: Cannot defer an interaction after 3 seconds</c>
+    /// (логи 2026-09-28: vtm_btn:wp, vtm_btn:clan). Сейчас это делает
+    /// вызывающий <see cref="VampireSheetButtonHandler"/>; здесь defer
+    /// выполняется только если interaction ещё не отвечена.</para>
     /// </remarks>
     public static async Task<string> TryToggleAsync(
         SocketMessageComponent component,
@@ -33,19 +34,25 @@ internal static class DmBlockToggle
         DmBlockKind kind,
         Func<SocketUser, Task<(Embed? embed, MessageComponent? components)>> buildPayload)
     {
-        // ── 1. Acknowledge сразу, до любых await. Discord требует ответ в
-        // течение 3 секунд, иначе считает взаимодействие «мёртвым».
-        bool deferred = false;
-        try
+        // ── 1. Acknowledge. Вызывающий (VampireSheetButtonHandler) деферит
+        // interaction раньше нас — повторный DeferAsync на то же
+        // взаимодействие запрещён Discord (лог 2026-10-14: ×10 «Cannot
+        // respond or defer twice»). Деферим только если interaction ещё
+        // не отвечена (на случай будущих прямых вызовов).
+        bool deferred = component.HasResponded;
+        if (!deferred)
         {
-            await component.DeferAsync(ephemeral: true);
-            deferred = true;
-        }
-        catch (Exception ex)
-        {
-            // Уже задеферили раньше (двойной клик) или токен истёк.
-            BotLogger.Warn(LogCategory.VtM,
-                $"[DmBlockToggle] Не удалось DeferAsync: {ex.GetType().Name}: {ex.Message}");
+            try
+            {
+                await component.DeferAsync(ephemeral: true);
+                deferred = true;
+            }
+            catch (Exception ex)
+            {
+                // Уже задеферили раньше (двойной клик) или токен истёк.
+                BotLogger.Warn(LogCategory.VtM,
+                    $"[DmBlockToggle] Не удалось DeferAsync: {ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         if (character == null)
