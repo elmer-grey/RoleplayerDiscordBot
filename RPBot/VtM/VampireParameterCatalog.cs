@@ -285,51 +285,28 @@ namespace RPBot.VtM
             "Эгоцентрист",       // никто и ничто кроме вас не имеет значения
         };
 
-        /// <summary>
-        /// Маппинг «устаревших имён» → «канонический архетип V20».
-        /// Используется в <see cref="NormalizeArchetype"/> для обратной совместимости
-        /// со старыми листами персонажей.
-        /// </summary>
-        private static readonly IReadOnlyDictionary<string, string> ArchetypeLegacyMap =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["Консерватор"]   = "Традиционалист",
-                ["Преступник"]    = "Махинатор",
-                ["Мудрец"]        = "Исследователь",
-                ["Калека"]        = "Мученик",
-                ["Реформатор"]    = "Подвижник",
-            };
-
         /// <summary>Является ли имя валидным архетипом.</summary>
         /// <remarks>
         /// Проверка отказоустойчивая: регистр и пробелы по краям НЕ значимы —
         /// «автократ», «Автократ » и «АВТОКРАТ» должны проходить как канонический «Автократ».
         /// Это сознательное решение UX: пользователь не должен видеть ошибки
         /// из-за регистра или случайного пробела при копировании из чата.
-        /// Также принимаются устаревшие имена (Мудрец, Консерватор и т.п.) и мигрируют
-        /// в канонический архетип через <see cref="ArchetypeLegacyMap"/>.
         /// </remarks>
         public static bool IsValidArchetype(string? name)
             => !string.IsNullOrEmpty(name) && NormalizeArchetype(name) != null;
 
         /// <summary>
-        /// Нормализовать имя архетипа к каноническому написанию из каталога
-        /// (без учёта регистра). null если не нашли.
-        /// Также принимает устаревшие имена (Мудрец, Калека, Реформатор и т.п.) —
-        /// возвращает канонический архетип V20.
+        /// Нормализовать имя архетипа к каноническому написанию из книжного списка
+        /// (стр. 92), без учёта регистра. null если не нашли.
+        /// Строго: принимаются только 42 книжных имени. Имена, которых в книге
+        /// нет («Калека», «Мудрец», «Консерватор», «Реформатор», «Преступник»),
+        /// и любые прочие слова НЕ принимаются — особых веток миграции нет.
         /// </summary>
         public static string? NormalizeArchetype(string? name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
             var trimmed = name.Trim();
-            foreach (var a in Archetypes)
-            {
-                if (string.Equals(a, trimmed, StringComparison.OrdinalIgnoreCase))
-                    return a;
-            }
-            if (ArchetypeLegacyMap.TryGetValue(trimmed, out var canonical))
-                return canonical;
-            return null;
+            return Archetypes.FirstOrDefault(a => string.Equals(a, trimmed, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

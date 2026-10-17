@@ -61,8 +61,8 @@ public class VtMFullCreationTests
 
         VampireCreateResolver.ApplyConceptField(draft, "concept", "Частный детектив, расследующий пропажу смертных");
         VampireCreateResolver.ApplyConceptField(draft, "clan", "Каитиф");
-        VampireCreateResolver.ApplyConceptField(draft, "nature", "Скептик");
-        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Бывалый полицейский");
+        VampireCreateResolver.ApplyConceptField(draft, "nature", "Исследователь");
+        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Традиционалист");
         draft.PlayerName = "Антон";
         draft.CharacterName = "Кейн Марлоу";
         draft.Generation = 12;
@@ -253,8 +253,8 @@ public class VtMFullCreationTests
         var draft = new VampireCharacter { CharacterId = Guid.NewGuid() };
         VampireCreateResolver.ApplyConceptField(draft, "concept", "Информатор-крыса, живёт в канализации");
         VampireCreateResolver.ApplyConceptField(draft, "clan", "Носферату");
-        VampireCreateResolver.ApplyConceptField(draft, "nature", "Животное");
-        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Безобидный бродяга");
+        VampireCreateResolver.ApplyConceptField(draft, "nature", "Одиночка");
+        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Конформист");
         draft.PlayerName = "Юлия";
         draft.CharacterName = "Гносс";
         draft.Generation = 11;
@@ -413,8 +413,8 @@ public class VtMFullCreationTests
 
         VampireCreateResolver.ApplyConceptField(draft, "concept", "Безумный оракул, слышащий голоса судеб");
         VampireCreateResolver.ApplyConceptField(draft, "clan", "Малкавиан");
-        VampireCreateResolver.ApplyConceptField(draft, "nature", "Пророк");
-        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Безумец");
+        VampireCreateResolver.ApplyConceptField(draft, "nature", "Визионер");
+        VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Девиант");
         draft.PlayerName = "Михаил";
         draft.CharacterName = "Сильвестр Гроза";
         draft.Generation = 11;

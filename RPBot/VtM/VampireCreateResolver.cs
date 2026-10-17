@@ -13,7 +13,9 @@ public enum VampireCreateConceptFailure
     ClanRequired,
     ClanInvalid,
     NatureRequired,
+    NatureInvalid,
     DemeanorRequired,
+    DemeanorInvalid,
     GenerationOutOfRange,
     UnknownField,
 }
@@ -105,16 +107,26 @@ public static class VampireCreateResolver
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.NatureRequired,
                         "Натура не может быть пустой.");
-                // Архетипы-Натура: регистр не важен, в лист подставляем канон.
-                draft.Nature = VampireParameterCatalog.NormalizeArchetype(value) ?? NormalizeTitleCase(value);
+                // Натура: строго книжный список архетипов V20 (стр. 92). Имена, которых
+                // в книге нет (включая устаревшие «Калека», «Мудрец», «Консерватор»),
+                // отвергаются с подсказкой книжного названия — лист больше не молчит.
+                var canonicalNature = VampireParameterCatalog.NormalizeArchetype(value);
+                if (canonicalNature == null)
+                    return Fail(draft, VampireCreateConceptFailure.NatureInvalid,
+                        BuildArchetypeBookError("натура", value));
+                draft.Nature = canonicalNature;
                 break;
 
             case "demeanor":
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.DemeanorRequired,
                         "Маска не может быть пустой.");
-                // Маска: тоже архетип, нормализуем аналогично.
-                draft.Demeanor = VampireParameterCatalog.NormalizeArchetype(value) ?? NormalizeTitleCase(value);
+                // Маска: та же строгая книжная валидация, что и для натуры.
+                var canonicalDemeanor = VampireParameterCatalog.NormalizeArchetype(value);
+                if (canonicalDemeanor == null)
+                    return Fail(draft, VampireCreateConceptFailure.DemeanorInvalid,
+                        BuildArchetypeBookError("маска", value));
+                draft.Demeanor = canonicalDemeanor;
                 break;
 
             case "bio":
@@ -296,6 +308,16 @@ public static class VampireCreateResolver
             draft,
             IsConceptComplete(draft),
             clanChanged);
+
+    /// <summary>
+    /// Единое сообщение об ошибке для любого ввода, не совпадающего с книжным
+    /// списком архетипов V20 (стр. 92). Особых веток нет: и устаревшие имена
+    /// («Калека» и т.п.), и произвольные слова отвергаются одинаково.
+    /// </summary>
+    private static string BuildArchetypeBookError(string fieldLabel, string value)
+        => $"«{value}» не соответствует книжному архетипу V20 (стр. 92). " +
+           $"Введите книжное название из списка 42 архетипов для {fieldLabel}, " +
+           $"например «Мученик», «Махинатор», «Одиночка». Полный список — /vampire_help.";
 
     /// <summary>
     /// Нормализовать пользовательский ввод в TitleCase: первая буква заглавная,

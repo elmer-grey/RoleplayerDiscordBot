@@ -65,12 +65,6 @@ public class VampireArchetypeResolverTests
     [InlineData("Хамелеон")]
     [InlineData("Чудовище")]
     [InlineData("Эгоцентрист")]
-    // Legacy (мигрируют в канон):
-    [InlineData("Консерватор")]
-    [InlineData("Преступник")]
-    [InlineData("Мудрец")]
-    [InlineData("Калека")]
-    [InlineData("Реформатор")]
     public void IsValidArchetype_AcceptsAll(string name)
     {
         Assert.True(VampireParameterCatalog.IsValidArchetype(name));
@@ -79,6 +73,12 @@ public class VampireArchetypeResolverTests
     [Theory]
     [InlineData("")]
     [InlineData("Воин")]
+    // Устаревшие имена в книжный список V20 не входят — отвергаются, как любые прочие.
+    [InlineData("Консерватор")]
+    [InlineData("Преступник")]
+    [InlineData("Мудрец")]
+    [InlineData("Калека")]
+    [InlineData("Реформатор")]
     public void IsValidArchetype_RejectsOthers(string name)
     {
         Assert.False(VampireParameterCatalog.IsValidArchetype(name));

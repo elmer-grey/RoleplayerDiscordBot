@@ -242,7 +242,7 @@ public static class VampireStartService
     /// <remarks>
     /// <para>Стартовый набор (пример):</para>
     /// <list type="bullet">
-    ///   <item>Клан Ventrue, поколение 9, природа/маска «Архитектор».</item>
+    ///   <item>Клан Ventrue, поколение 9, природа/маска «Творец».</item>
     ///   <item>Атрибуты 7/5/3: Физ=7 (Сила 4, Ловкость 2, Стойкость 1),
     ///         Соц=5 (Харизма 2, Манипулирование 2, Внешность 1),
     ///         Мент=3 (Восприятие 1, Интеллект 1, Сообразительность 1).</item>
@@ -267,10 +267,10 @@ public static class VampireStartService
         CharacterName = VampireWizardCommands.DefaultCharacterName,
         Clan = "Вентру",
         Generation = 9,
-        Nature = "Архитектор",
-        Demeanor = "Архитектор",
+        Nature = "Творец",
+        Demeanor = "Творец",
         Concept = "Демонстрация листа VtM V20",
-        Archetype = "Архитектор",
+        Archetype = "Творец",
         Sire = "Сэр Арчибальд Монтегю",
         Weakness = "Утончённый вкус — Вентру не способен питаться кровью людей низкого социального положения.",
 

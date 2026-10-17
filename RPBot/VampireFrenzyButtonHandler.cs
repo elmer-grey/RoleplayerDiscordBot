@@ -183,8 +183,13 @@ namespace RPBot
                 .WithMaxValues(1);
             foreach (var s in stimuli)
             {
+                // «Ужасный поступок» (V20 стр. 323) — сложность вычисляется от Совести, а не берётся из таблицы.
+                var isHorrorAct = kind == VampireFrenzyResolver.FrenzyKind.Frenzy
+                    && string.Equals(s.Key, "horror_act", StringComparison.OrdinalIgnoreCase);
                 menuBuilder.AddOption(
-                    $"{s.Label}  —  сложность {s.Complexity}",
+                    isHorrorAct
+                        ? $"{s.Label}  —  сложность 9 − совесть"
+                        : $"{s.Label}  —  сложность {s.Complexity}",
                     s.Key,
                     s.Hint);
             }
@@ -269,10 +274,16 @@ namespace RPBot
                     return;
                 }
 
+                var conscience = character.Virtues?.TryGetValue(VampireParameterCatalog.VirtueConscience, out var cons) == true ? cons : 1;
+                // «Ужасный поступок» (V20 стр. 323): сложность = 9 − Совесть вместо табличной.
+                var stimComplexity = kind == VampireFrenzyResolver.FrenzyKind.Frenzy
+                    && string.Equals(stimulus.Key, "horror_act", StringComparison.OrdinalIgnoreCase)
+                    ? VampireFrenzyResolver.HorrorActDifficulty(conscience)
+                    : stimulus.Complexity;
                 var computedDifficulty = VampireFrenzyResolver.ComputeDifficulty(
                     kind: kind,
-                    stimulusComplexity: stimulus.Complexity,
-                    conscience: character.Virtues?.TryGetValue(VampireParameterCatalog.VirtueConscience, out var cons) == true ? cons : 1,
+                    stimulusComplexity: stimComplexity,
+                    conscience: conscience,
                     clan: character.Clan ?? "");
 
                 var accumulated = VampireFrenzyResolver.GetAccumulated(character, kind);
@@ -289,7 +300,7 @@ namespace RPBot
 
                 var brief = result.Describe();
                 var dicePreview = FormatDiceRoll(result);
-                var stimulusText = $"🎯 Стимул: **{stimulus.Label}** (сложность {stimulus.Complexity})";
+                var stimulusText = $"🎯 Стимул: **{stimulus.Label}** (сложность {computedDifficulty})";
                 var reply = $"{stimulusText}\n{brief}\nКубы: {dicePreview}";
                 if (deferred)
                     await component.FollowupAsync(reply, ephemeral: true).ConfigureAwait(false);

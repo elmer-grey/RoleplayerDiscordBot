@@ -21,8 +21,8 @@ public static class VampireManeuverCatalog
     /// <summary>Список всех манёвров ближнего боя (V20, стр. 309).</summary>
     public static readonly IReadOnlyList<Maneuver> Melee = new Maneuver[]
     {
-        new("удар_рукой",        "Удар рукой",     MeleeKind.Attack,    "Ловкость + Драка",        0, "Сила",           DamageType.Lethal),
-        new("удар_ногой",        "Удар ногой",     MeleeKind.Attack,    "Сила + Драка",            1, "Сила + 1",       DamageType.Bashing),
+        new("удар_рукой",        "Удар рукой",     MeleeKind.Attack,    "Ловкость + Драка",        0, "Сила",           DamageType.Bashing),
+        new("удар_ногой",        "Удар ногой",     MeleeKind.Attack,    "Ловкость + Драка",        1, "Сила + 1",       DamageType.Bashing),
         new("удар_когтями",      "Удар когтями",   MeleeKind.Attack,    "Ловкость + Драка",        0, "Сила + 1",       DamageType.Aggravated),
         new("укус",              "Укус",           MeleeKind.Attack,    "Ловкость + Драка",        1, "Сила + 1",       DamageType.Aggravated,
             "Требует предшествующего клинча/захвата/броска. Можно заменить на Поцелуй (без урона)."),

@@ -204,6 +204,38 @@ public class VampireWizardTests : IsolatedDataTestBase
     }
 
     [Fact]
+    public void Apply_NatureLegacyName_RejectedLikeAnyUnknown()
+    {
+        // «Калека» — не книжное имя: отвергается тем же единым сообщением,
+        // что и любое произвольное слово. Отдельной ветки-подсказки нет.
+        var d = NewDraft();
+        var r = VampireCreateResolver.ApplyConceptField(d, "nature", "Калека");
+        Assert.Equal(VampireCreateConceptFailure.NatureInvalid, r.Failure);
+        Assert.Equal("", d.Nature);
+        Assert.Contains("не соответствует книжному архетипу", r.Message);
+    }
+
+    [Fact]
+    public void Apply_NatureNonBookName_FailsBookOnly()
+    {
+        var d = NewDraft();
+        var r = VampireCreateResolver.ApplyConceptField(d, "nature", "Мечтатель");
+        Assert.Equal(VampireCreateConceptFailure.NatureInvalid, r.Failure);
+        Assert.Equal("", d.Nature);
+    }
+
+    [Theory]
+    [InlineData("мученик")]
+    [InlineData("Мученик ")]
+    public void Apply_NatureCanonicalCaseInsensitive_Accepts(string raw)
+    {
+        var d = NewDraft();
+        var r = VampireCreateResolver.ApplyConceptField(d, "nature", raw);
+        Assert.Equal(VampireCreateConceptFailure.None, r.Failure);
+        Assert.Equal("Мученик", d.Nature);
+    }
+
+    [Fact]
     public void Apply_BioEmpty_IsAllowed()
     {
         var d = NewDraft();
@@ -283,8 +315,8 @@ public class VampireWizardTests : IsolatedDataTestBase
         var d = NewDraft();
         VampireCreateResolver.ApplyConceptField(d, "concept", "X");
         VampireCreateResolver.ApplyConceptField(d, "clan", "Бруха");
-        VampireCreateResolver.ApplyConceptField(d, "nature", "Y");
-        VampireCreateResolver.ApplyConceptField(d, "demeanor", "Z");
+        VampireCreateResolver.ApplyConceptField(d, "nature", "Одиночка");
+        VampireCreateResolver.ApplyConceptField(d, "demeanor", "Традиционалист");
 
         var mc = VampireWizardComponents.BuildForConceptStep(d);
         var labels = mc.Components.OfType<ActionRowComponent>()
@@ -478,8 +510,8 @@ public class VampireWizardTests : IsolatedDataTestBase
                 Assert.False(VampireCreateResolver.IsConceptComplete(draft));
                 VampireCreateResolver.ApplyConceptField(draft, "concept", "детектив");
                 VampireCreateResolver.ApplyConceptField(draft, "clan", "Носферату");
-                VampireCreateResolver.ApplyConceptField(draft, "nature", "Бродяга");
-                VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Призрак");
+                VampireCreateResolver.ApplyConceptField(draft, "nature", "Одиночка");
+                VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Конформист");
                 Assert.True(VampireCreateResolver.IsConceptComplete(draft));
             }
 
@@ -567,8 +599,8 @@ public class VampireWizardTests : IsolatedDataTestBase
                 var draft = NewDraft();
                 VampireCreateResolver.ApplyConceptField(draft, "concept", "X");
                 VampireCreateResolver.ApplyConceptField(draft, "clan", "Бруха");
-                VampireCreateResolver.ApplyConceptField(draft, "nature", "Y");
-                VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Z");
+                VampireCreateResolver.ApplyConceptField(draft, "nature", "Одиночка");
+                VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Конформист");
                 draft.Generation = 7;
 
                 var comp = VampireWizardComponents.BuildForConceptStep(draft);

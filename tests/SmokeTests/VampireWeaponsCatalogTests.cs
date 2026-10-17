@@ -39,7 +39,7 @@ public class VampireWeaponsCatalogTests : IsolatedDataTestBase
 
         var pistol = System.Array.Find(doc.Weapons, w => w.Id == "pistol_9mm");
         Assert.NotNull(pistol);
-        Assert.Equal(3, pistol!.Damage);
+        Assert.Equal(4, pistol!.Damage);
         Assert.Equal("lethal", pistol.DamageType);
         Assert.False(pistol.AddsStrength, "Огнестрел не должен добавлять силу.");
     }
