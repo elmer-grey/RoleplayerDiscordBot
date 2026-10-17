@@ -31,20 +31,8 @@ public sealed class DiscordSocketMessageAccessor : IDiscordMessageAccessor
         ulong channelId, ulong messageId, CancellationToken ct = default)
     {
         if (_client.ConnectionState != ConnectionState.Connected) return null;
-        var channel = _client.GetChannel(channelId) as IMessageChannel;
-        if (channel == null) return null;
-        try
-        {
-            var msg = await channel.GetMessageAsync(messageId, options: new RequestOptions
-            {
-                CancelToken = ct,
-            }).ConfigureAwait(false);
-            return msg == null ? null : new DiscordMessageHandle(channelId, messageId);
-        }
-        catch (Discord.Net.HttpException ex) when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
-        {
-            return null;
-        }
+        var msg = await TryGetMessageAsync(channelId, messageId, ct).ConfigureAwait(false);
+        return msg == null ? null : new DiscordMessageHandle(channelId, messageId);
     }
 
     public async Task UpdateEmbedAsync(
@@ -99,20 +87,67 @@ public sealed class DiscordSocketMessageAccessor : IDiscordMessageAccessor
     private async Task<IUserMessage> ResolveMessageAsync(
         DiscordMessageHandle handle, CancellationToken ct)
     {
-        var channel = _client.GetChannel(handle.ChannelId) as IMessageChannel
-            ?? throw new MessageNotFoundException(handle.ChannelId, handle.MessageId);
+        var msg = await TryGetMessageAsync(handle.ChannelId, handle.MessageId, ct).ConfigureAwait(false);
+        if (msg is IUserMessage um) return um;
+        throw new MessageNotFoundException(handle.ChannelId, handle.MessageId);
+    }
+
+    /// <summary>
+    /// Достать сообщение по (channelId, messageId): сначала через сокет-кэш
+    /// клиента, а если канала там нет — через REST (<see cref="DiscordRestClient.GetChannelAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para>Сокет-кэш <c>DiscordSocketClient</c> НЕ содержит REST-созданные
+    /// DM-каналы (листы и DM-блоки шлются через <c>CreateDMChannelAsync</c>,
+    /// который к кэшу их не добавляет). Из-за этого <c>_client.GetChannel</c>
+    /// для DM-каналов возвращал null, sync считал сообщение несуществующим,
+    /// инвалидировал регистрацию — и блоки/лист в DM никогда не обновлялись
+    /// (логи 14.10: «handle=null для блока 'Health' … — инвалидирую» ×N).
+    /// Fallback через REST достаёт и канал, и сообщение независимо от кэша.
+    /// </para>
+    /// <para>NotFound («сообщение/канал удалены») и прочие ошибки сеть-слоя
+    /// развёрнуты так же, как в исходном коде: NotFound → null (invalidation);
+    /// остальные исключения уходят наверх, чтобы sync посчитал errors.</para>
+    /// </remarks>
+    private async Task<IMessage?> TryGetMessageAsync(
+        ulong channelId, ulong messageId, CancellationToken ct)
+    {
+        var channel = _client.GetChannel(channelId) as IMessageChannel;
+        if (channel != null)
+        {
+            try
+            {
+                return await channel.GetMessageAsync(messageId, options: new RequestOptions
+                {
+                    CancelToken = ct,
+                }).ConfigureAwait(false);
+            }
+            catch (Discord.Net.HttpException ex) when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return null;
+            }
+        }
+
+        // Fallback: канал вне сокет-кэша (REST-созданный DM и т.п.).
         try
         {
-            var msg = await channel.GetMessageAsync(handle.MessageId, options: new RequestOptions
+            var restChannel = await _client.Rest.GetChannelAsync(channelId, options: new RequestOptions
             {
                 CancelToken = ct,
             }).ConfigureAwait(false);
-            if (msg is IUserMessage um) return um;
-            throw new MessageNotFoundException(handle.ChannelId, handle.MessageId);
+            if (restChannel is IMessageChannel messageChannel)
+            {
+                var msg = await messageChannel.GetMessageAsync(messageId, options: new RequestOptions
+                {
+                    CancelToken = ct,
+                }).ConfigureAwait(false);
+                if (msg != null) return msg;
+            }
         }
         catch (Discord.Net.HttpException ex) when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
         {
-            throw new MessageNotFoundException(handle.ChannelId, handle.MessageId);
+            return null;
         }
+        return null;
     }
 }
