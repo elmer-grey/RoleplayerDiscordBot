@@ -100,6 +100,23 @@ namespace RPBot.VtM
         }
 
         /// <summary>
+        /// Испытание Крови (V5, печатные 124–125): одиночный d10, успех при 6+.
+        /// Голодные кубики в испытании НЕ участвуют, специализаций нет, переброс
+        /// волей запрещён (об этом см. rules-source\v5_p205-230.txt).
+        /// </summary>
+        /// <remarks>
+        /// Провал испытания Крови не блокирует само действие (V5 печатная 218:
+        /// «Голод вырастет на 1 пункт после применения способности») —
+        /// залечивание работает и при провале.
+        /// </remarks>
+        public static (int Die, bool Success) RollRouseCheck(IRandom rng)
+        {
+            if (rng == null) throw new ArgumentNullException(nameof(rng));
+            var die = rng.Next(1, 10); // [1..10] — обе границы включительно
+            return (die, die >= 6);
+        }
+
+        /// <summary>
         /// Чистая оценка уже брошенных кубов по правилам V20. Полезно для тестов.
         /// </summary>
         public static V20RollResult EvaluateV20(IReadOnlyList<int> dice)

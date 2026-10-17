@@ -245,6 +245,47 @@ public sealed class HealthState
         for (int i = 0; i < amount; i++) StepHeal();
     }
 
+    /// <summary>Впасть в торпор (флаг; сама шкала не меняется — печатные 303, 305).</summary>
+    public void EnterTorpor()
+    {
+        IsTorpor = true;
+        RecomputePenalty();
+    }
+
+    /// <summary>
+    /// Залечить один уровень нелетального («/») — правую «/», низ «лёгкого»
+    /// блока. По инварианту правее неё только пустые ячейки, поэтому сдвига нет.
+    /// false: отметок нет, персонаж мёртв или в торпоре.
+    /// </summary>
+    public bool HealNonLethalCell()
+    {
+        if (IsDead || IsTorpor) return false;
+        return RemoveRightmost(CellState.NonLethal);
+    }
+
+    /// <summary>
+    /// Залечить один уровень летального («✕») — правую «✕». Зеркало книжной
+    /// записи со сдвигом (печатная 304): ячейки правее (блок «/») поднимаются
+    /// на одну строчку вверх. false: отметок нет, персонаж мёртв или в торпоре.
+    /// </summary>
+    public bool HealLethalCell()
+    {
+        if (IsDead || IsTorpor) return false;
+        return RemoveRightmost(CellState.Lethal);
+    }
+
+    /// <summary>
+    /// Залечить один уровень агравированного («■») — правую «■» (нижнюю из
+    /// губительных). Зеркало книжной вставки со сдвигом (печатная 305): «✕» и
+    /// «/» правее поднимаются на одну строчку вверх.
+    /// false: отметок нет, персонаж мёртв или в торпоре.
+    /// </summary>
+    public bool HealAggravatedCell()
+    {
+        if (IsDead || IsTorpor) return false;
+        return RemoveRightmost(CellState.Aggravated);
+    }
+
     /// <summary>Сбросить шкалу (например, при пересоздании персонажа).</summary>
     public void Reset()
     {
@@ -389,6 +430,26 @@ public sealed class HealthState
         for (int i = 0; i < _cells.Length; i++)
             if (_cells[i] == state) return i;
         return -1;
+    }
+
+    /// <summary>
+    /// Снять правую ячейку заданного типа: ячейки правее смещаются на одну
+    /// строчку вверх (зеркало книжной вставки со сдвигом), хвост шкалы пустеет.
+    /// Возвращает false, если ячеек такого типа нет.
+    /// </summary>
+    private bool RemoveRightmost(CellState type)
+    {
+        int idx = -1;
+        for (int i = _cells.Length - 1; i >= 0; i--)
+        {
+            if (_cells[i] == type) { idx = i; break; }
+        }
+        if (idx < 0) return false;
+        if (idx < _cells.Length - 1)
+            Array.Copy(_cells, idx + 1, _cells, idx, _cells.Length - idx - 1);
+        _cells[_cells.Length - 1] = CellState.Empty;
+        RecomputePenalty();
+        return true;
     }
 
     /// <summary>

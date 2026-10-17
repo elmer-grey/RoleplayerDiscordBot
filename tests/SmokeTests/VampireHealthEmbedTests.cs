@@ -85,12 +85,63 @@ public class VampireHealthEmbedTests
     }
 
     [Fact]
-    public void Components_HasFiveButtons()
+    public void Components_HasNineButtonsInThreeRows()
     {
         var c = WithHealth();
         var mc = VampireHealthEmbed.Components(c);
-        var row = Assert.IsType<ActionRowComponent>(Assert.Single(mc.Components));
-        Assert.Equal(5, row.Components.OfType<ButtonComponent>().Count());
+        // Ряд 1 — урон (3), ряд 2 — залечивание (3) + поглощение (1),
+        // ряд 3 — пробуждение + охота (2).
+        var rows = mc.Components.OfType<ActionRowComponent>().ToArray();
+        Assert.Equal(3, rows.Length);
+        Assert.Equal(3, rows[0].Components.OfType<ButtonComponent>().Count());
+        Assert.Equal(4, rows[1].Components.OfType<ButtonComponent>().Count());
+        Assert.Equal(2, rows[2].Components.OfType<ButtonComponent>().Count());
+    }
+
+    [Fact]
+    public void Components_WakeUpAndHunt_ParseToRightActions()
+    {
+        var c = WithHealth();
+        var mc = VampireHealthEmbed.Components(c);
+        var ids = mc.Components.OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components).OfType<ButtonComponent>()
+            .Select(b => b.CustomId).ToArray();
+        Assert.Contains(ids, id => id.Contains(":awake:"));
+        Assert.Contains(ids, id => id.Contains(":hunt:"));
+
+        Assert.True(VampireHealthComponents.TryParse(ids.First(i => i.Contains(":awake:")), out var awake, out _));
+        Assert.Equal(HealthAction.WakeUp, awake);
+        Assert.True(VampireHealthComponents.TryParse(ids.First(i => i.Contains(":hunt:")), out var hunt, out _));
+        Assert.Equal(HealthAction.HuntFeed, hunt);
+    }
+
+    [Fact]
+    public void Build_ShowsHungerDotsAndValue()
+    {
+        var c = WithHealth();
+        c.Hunger = 3;
+        var text = AllText(VampireHealthEmbed.Build(c));
+        Assert.Contains("Голод", text);
+        Assert.Contains("(**3**)", text);
+        Assert.DoesNotContain("Зверь в ярости", text);
+    }
+
+    [Fact]
+    public void Build_HungerFive_ShowsBeastFrenzyWarning()
+    {
+        var c = WithHealth();
+        c.Hunger = 5;
+        var text = AllText(VampireHealthEmbed.Build(c));
+        Assert.Contains("(**5**)", text);
+        Assert.Contains("Зверь в ярости", text);
+    }
+
+    [Fact]
+    public void BuildHungerLine_ClampsOutOfRange()
+    {
+        var c = WithHealth();
+        c.Hunger = 99;
+        Assert.Contains("(**5**)", VampireHealthEmbed.BuildHungerLine(c));
     }
 
     [Fact]
@@ -98,8 +149,8 @@ public class VampireHealthEmbedTests
     {
         var c = WithHealth();
         var mc = VampireHealthEmbed.Components(c);
-        var row = Assert.IsType<ActionRowComponent>(Assert.Single(mc.Components));
-        var soak = row.Components.OfType<ButtonComponent>()
+        var soak = mc.Components.OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components).OfType<ButtonComponent>()
             .First(b => b.CustomId.Contains(":soak:"));
         Assert.True(VampireHealthComponents.TryParse(soak.CustomId, out var action, out var charId));
         Assert.Equal(HealthAction.SoakOpen, action);

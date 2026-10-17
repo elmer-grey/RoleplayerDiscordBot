@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -2834,8 +2835,11 @@ public sealed class VampireCommands
 
     /// <summary>
     /// Обработка кнопок блока «Здоровье» (vtm_health:*).
-    /// Нанести нелетальный / летальный / агравированный урон (+1 ячейка)
-    /// или вылечить 1 ячейку справа. V20 стр. 92.
+    /// Нанесение урона (+1 ячейка) — V20 стр. 92 (печатная 304–305);
+    /// залечивание «/», «✕», «■» — V5-модель лечения (испытания Крови),
+    /// пробуждение (испытание Крови при пробуждении, V5 печатная 221) и
+    /// охота (−1 Голод за нажатие, V5 печатная 212–214) — согласовано
+    /// с владельцем 2026-10-17.
     /// </summary>
     public async Task HandleHealthButtonAsync(SocketMessageComponent component)
     {
@@ -2900,9 +2904,95 @@ public sealed class VampireCommands
                 }
                 h.ApplyAggravated(1);
                 break;
-            case HealthAction.HealOne:
-                h.Heal(1);
-                break;
+            case HealthAction.HealLegacy:
+                await SafeFollowup(component, deferred,
+                    "ℹ️ Кнопка «Лечение 1» заменена тремя кнопками залечивания — нажмите нужную из них.");
+                return;
+            case HealthAction.WakeUp:
+            {
+                if (h.IsDead)
+                {
+                    await SafeFollowup(component, deferred, "☠️ Персонаж мёртв.");
+                    return;
+                }
+                if (h.IsTorpor)
+                {
+                    await SafeFollowup(component, deferred,
+                        "🛏 Персонаж уже в торпоре — выход из торпора решается по правилам торпора (без кнопки пробуждения).");
+                    return;
+                }
+                var wakeReport = ApplyWakeUp(h, character);
+                await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestImmediateSyncAsync(
+                    resolvedGuildId, charId, component.User.Id);
+                var wakeStatus = h.IsTorpor ? "🛏 Торпор." : "✅ Состояние обновлено.";
+                await SafeFollowup(component, deferred,
+                    $"{wakeReport}\n{wakeStatus}\nГолод: {VampireHealthEmbed.BuildHungerLine(character)}");
+                return;
+            }
+            case HealthAction.HuntFeed:
+            {
+                if (h.IsDead)
+                {
+                    await SafeFollowup(component, deferred, "☠️ Персонаж мёртв.");
+                    return;
+                }
+                if (h.IsTorpor)
+                {
+                    await SafeFollowup(component, deferred,
+                        "🛏 Персонаж в торпоре — охотиться он не может.");
+                    return;
+                }
+                var hungerBefore = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
+                if (hungerBefore <= 0)
+                {
+                    await SafeFollowup(component, deferred,
+                        "ℹ️ Голод уже 0 — персонаж сыт, охота не требуется.");
+                    return;
+                }
+                // V5 печатная 212–214: утоление Голод — всегда питьё крови без
+                // бросков; объём зависит от источника, потому −1 за нажатие,
+                // сколько раз жать — решает мастер по отыгранной сцене охоты.
+                character.Hunger = hungerBefore - 1;
+                await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestImmediateSyncAsync(
+                    resolvedGuildId, charId, component.User.Id);
+                await SafeFollowup(component, deferred,
+                    $"🩸 Охота удалась. Голод: **{hungerBefore} → {character.Hunger}**.\nОбъём утолённого Голод (1–5 пунктов за сцену) — на совести мастера (V5 печатная 212).\nГолод: {VampireHealthEmbed.BuildHungerLine(character)}");
+                return;
+            }
+            case HealthAction.HealNonLethal:
+            case HealthAction.HealLethal:
+            case HealthAction.HealAggravated:
+            {
+                if (h.IsDead)
+                {
+                    await SafeFollowup(component, deferred, "☠️ Персонаж мёртв — лечение невозможно.");
+                    return;
+                }
+                if (h.IsTorpor)
+                {
+                    await SafeFollowup(component, deferred,
+                        "🛏 Персонаж в торпоре — сначала пробуждение (кровь + проверка пробуждения). Залечивание кнопками недоступно.");
+                    return;
+                }
+                var (healReport, proceed) = ApplyV5Heal(h, action, character);
+                if (!proceed)
+                {
+                    await SafeFollowup(component, deferred, healReport);
+                    return;
+                }
+                await storage.UpsertAsync(character);
+                await VampireSyncHelper.RequestImmediateSyncAsync(
+                    resolvedGuildId, charId, component.User.Id);
+                var healthStatus = h.IsDead ? "☠️ Окончательная смерть."
+                    : h.IsTorpor ? "🛏 Торпор."
+                    : h.IsIncapacitated ? "💀 При смерти."
+                    : "✅ Состояние обновлено.";
+                await SafeFollowup(component, deferred,
+                    $"{healReport}\n{healthStatus}\n{VampireHealthEmbed.Build(character).Description}");
+                return;
+            }
             default:
                 await SafeFollowup(component, deferred, "⚠️ Неизвестное действие здоровья.");
                 return;
@@ -2922,6 +3012,117 @@ public sealed class VampireCommands
             : "✅ Состояние обновлено.";
         await SafeFollowup(component, deferred,
             $"{status}\n{VampireHealthEmbed.Build(character).Description}");
+    }
+
+    /// <summary>
+    /// Книжное заживление по согласованной V5-модели (2026-10-17):
+    /// <list type="bullet">
+    ///   <item>«/» — полный ход + 1 испытание Крови;</item>
+    ///   <item>«✕» — полный ход + 2 испытания Крови;</item>
+    ///   <item>«■» — 3 испытания Крови (книжный лимит «не чаще одного раза в
+    ///   ночь» без механической проверки — на совести игрока и мастера).</item>
+    /// </list>
+    /// Уровень снимается независимо от результата испытаний (V5 печатная 218,
+    /// 221); каждый провал → Голод +1. Переполнение Голода из «■»-залечивания
+    /// → торпор без проверки ярости (V5 печатная 221); провал испытания при
+    /// Голоде 5 из «/»/«✕» — проверка сопротивления голодной ярости, решает
+    /// мастер (V5 печатная 219). Кровь (BloodPool) в лечении не участвует.
+    /// Возвращает (текст-отчёт, выполнено); <c>proceed=false</c> — отказ.
+    /// </summary>
+    private static (string Report, bool Proceed) ApplyV5Heal(
+        HealthState h, HealthAction action, VampireCharacter character)
+    {
+        if (action is not (HealthAction.HealNonLethal or HealthAction.HealLethal or HealthAction.HealAggravated))
+            throw new ArgumentOutOfRangeException(nameof(action), action, "не действие залечивания");
+
+        var (target, rouseCount) = action switch
+        {
+            HealthAction.HealNonLethal  => ("«/»", 1),
+            HealthAction.HealLethal     => ("«✕»", 2),
+            _                            => ("«■»", 3),
+        };
+
+        bool healed = action switch
+        {
+            HealthAction.HealNonLethal  => h.HealNonLethalCell(),
+            HealthAction.HealLethal     => h.HealLethalCell(),
+            _                             => h.HealAggravatedCell(),
+        };
+        if (!healed)
+            return ($"ℹ️ Отметок {target} на шкале нет — лечить нечего.", false);
+
+        var rng = new SystemRandomAdapter();
+        var hungerBefore = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
+        var dice = new List<string>(rouseCount);
+        var fails = 0;
+        for (int i = 0; i < rouseCount; i++)
+        {
+            var (die, success) = VampireDicePool.RollRouseCheck(rng);
+            dice.Add(success ? $"🎲 {die} — успех" : $"🎲 {die} — провал");
+            if (!success) fails++;
+        }
+
+        var report = new List<string>
+        {
+            $"🩸 Залечен 1 уровень {target}. Тратится полный ход.",
+            $"Испытания Крови: {string.Join(", ", dice)}.",
+        };
+
+        bool torpor = false;
+        var hungerAfter = hungerBefore;
+        if (action == HealthAction.HealAggravated)
+        {
+            if (hungerBefore + fails > VampireDicePool.MaxHunger)
+            {
+                // V5 печатная 221: переполнение Голода из тяжёлого заживления —
+                // торпор, без проверки голодной ярости.
+                torpor = true;
+                report.Add("🛏 Испытания Крови выталкивают Голод выше 5 — персонаж впадает в ТОРПОР (без проверки ярости).");
+            }
+            else
+            {
+                hungerAfter = Math.Min(VampireDicePool.MaxHunger, hungerBefore + fails);
+            }
+            report.Add("⏰ «■»-залечивание — не чаще одного раза в ночь (на совести игрока и мастера).");
+        }
+        else if (fails > 0)
+        {
+            hungerAfter = Math.Min(VampireDicePool.MaxHunger, hungerBefore + fails);
+        }
+
+        if (torpor) h.EnterTorpor();
+        character.Hunger = hungerAfter;
+        if (hungerAfter != hungerBefore)
+            report.Add($"Голод: **{hungerBefore} → {hungerAfter}** (+1 за провал испытания).");
+        if (!torpor && fails > 0 && hungerAfter >= VampireDicePool.MaxHunger)
+        {
+            report.Add("⚠️ Голод 5 и провал испытания Крови — нужна проверка сопротивления голодной ярости (сложность по таблице стимулов, V5 печатная 219; решает мастер).");
+        }
+        return (string.Join("\n", report), true);
+    }
+
+    /// <summary>
+    /// Пробуждение от дневного сна (V5 печатная ~221, «Пробуждение»):
+    /// каждое пробуждение — испытание Крови (RollRouseCheck, 1d10 ≥ 6).
+    /// Успех — Голод без изменений; провал → Голод +1; провал, когда Голод
+    /// должен превысить 5, — НЕ голодная ярость, а сразу торпор
+    /// (<see cref="HealthState.EnterTorpor"/>). Возвращает текст отчёта.
+    /// </summary>
+    private static string ApplyWakeUp(HealthState h, VampireCharacter character)
+    {
+        var (die, success) = VampireDicePool.RollRouseCheck(new SystemRandomAdapter());
+        var hungerBefore = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
+        if (success)
+            return $"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — успех. Голод остаётся {hungerBefore}.";
+        if (hungerBefore >= VampireDicePool.MaxHunger)
+        {
+            // V5 печатная ~221: «Если он проваливает это испытание и из-за этого
+            // значение Голода должно превысить 5 … вместо этого он впадает в торпор».
+            h.EnterTorpor();
+            return $"🎲 {die} — провал. Голод должен превысить 5 — вместо голодной ярости персонаж впадает в ТОРПОР (V5 печатная 221).";
+        }
+        character.Hunger = hungerBefore + 1;
+        return $"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — провал. Голод: **{hungerBefore} → {hungerBefore + 1}** (+1 за провал испытания при пробуждении).";
     }
 
     /// <summary>

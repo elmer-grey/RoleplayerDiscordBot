@@ -9,9 +9,10 @@ namespace RPBot.VtM
     /// </summary>
     /// <remarks>
     /// <para>Содержит: имя персонажа, таблицу здоровья V20 (стр. 92) в три столбца
-    /// (статус, штраф, квадратик), под ней — блоки «Изъян» (слабость) и «Опыт»,
+    /// (статус, штраф, квадратик), поле «Голод» (текущее значение; при Голоде 5 —
+    /// «Зверь в ярости»), под ними — блоки «Изъян» (слабость) и «Опыт»,
     /// если они заданы. Штраф по таблице показывается только если в шкале есть
-    /// хотя бы одна X/A.</para>
+    /// хотя бы одна X/A. Кнопки третьего ряда: «Пробуждение» и «Охота».</para>
     /// <para>Если <see cref="VampireCharacter.Health"/> = null — возвращает
     /// пустую шкалу из 7 ячеек (V20 шкала фиксирована).</para>
     /// </remarks>
@@ -41,6 +42,16 @@ namespace RPBot.VtM
             {
                 Name = "**Здоровье**",
                 Value = BuildHealthTableRows(health),
+                IsInline = false,
+            });
+
+            // Текущий Голод рядом со шкалой: пробуждение/охота меняют его при
+            // нажатии кнопок третьего ряда, и игрок должен видеть результат
+            // сразу в этом блоке (V5 печатная 214: Голод колеблется 0..5).
+            eb.AddField(new EmbedFieldBuilder
+            {
+                Name = "**Голод**",
+                Value = BuildHungerLine(c),
                 IsInline = false,
             });
 
@@ -102,6 +113,19 @@ namespace RPBot.VtM
         {
             if (string.IsNullOrWhiteSpace(c.Weakness)) return null;
             return "**Изъян:** " + c.Weakness;
+        }
+
+        /// <summary>
+        /// Строка блока «Голод»: точки (0..5) числом; при Голоде 5 —
+        /// предупреждение «Зверь в ярости» (как в колонке «Суть» листа).
+        /// </summary>
+        public static string BuildHungerLine(VampireCharacter c)
+        {
+            var hunger = Math.Clamp(c?.Hunger ?? 0, 0, 5);
+            var sb = new StringBuilder();
+            sb.Append(VampireSheetEmbed.DotsString(hunger, 5)).Append(" (**").Append(hunger).AppendLine("**)");
+            if (hunger >= 5) sb.AppendLine("**⚠ Зверь в ярости**");
+            return sb.ToString();
         }
 
         /// <summary>

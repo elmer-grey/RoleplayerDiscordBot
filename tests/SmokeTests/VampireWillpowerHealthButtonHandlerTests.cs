@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Discord;
@@ -54,9 +55,41 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
         Assert.Equal(HealthAction.ApplyNonLethal, action);
         Assert.Equal(charId, id);
 
-        var cid2 = VampireHealthComponents.BuildId(HealthAction.HealOne, charId);
+        var cid2 = VampireHealthComponents.BuildId(HealthAction.HealLegacy, charId);
         Assert.True(VampireHealthComponents.TryParse(cid2, out var action2, out _));
-        Assert.Equal(HealthAction.HealOne, action2);
+        Assert.Equal(HealthAction.HealLegacy, action2);
+
+        var cid3 = VampireHealthComponents.BuildId(HealthAction.HealNonLethal, charId);
+        Assert.True(VampireHealthComponents.TryParse(cid3, out var action3, out _));
+        Assert.Equal(HealthAction.HealNonLethal, action3);
+
+        var cid4 = VampireHealthComponents.BuildId(HealthAction.HealLethal, charId);
+        Assert.True(VampireHealthComponents.TryParse(cid4, out var action4, out _));
+        Assert.Equal(HealthAction.HealLethal, action4);
+
+        var cid5 = VampireHealthComponents.BuildId(HealthAction.HealAggravated, charId);
+        Assert.True(VampireHealthComponents.TryParse(cid5, out var action5, out _));
+        Assert.Equal(HealthAction.HealAggravated, action5);
+
+        var cid6 = VampireHealthComponents.BuildId(HealthAction.WakeUp, charId);
+        Assert.True(VampireHealthComponents.TryParse(cid6, out var action6, out _));
+        Assert.Equal(HealthAction.WakeUp, action6);
+
+        var cid7 = VampireHealthComponents.BuildId(HealthAction.HuntFeed, charId);
+        Assert.True(VampireHealthComponents.TryParse(cid7, out var action7, out _));
+        Assert.Equal(HealthAction.HuntFeed, action7);
+    }
+
+    [Fact]
+    public void HealthComponents_TryParse_LegacyHeal_MapsToLegacy()
+    {
+        // Старые live-сообщения несут customId «heal» — должна сохраниться
+        // распарсимось, чтобы нажатие не падало с «Не удалось разобрать кнопку».
+        var ok = VampireHealthComponents.TryParse(
+            "vtm_health:heal:123456789abcdef0123456789abcdef0",
+            out var action, out _);
+        Assert.True(ok);
+        Assert.Equal(HealthAction.HealLegacy, action);
     }
 
     [Fact]
@@ -197,13 +230,34 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
     }
 
     [Fact]
-    public void HealthComponents_Build_HasFiveButtons()
+    public void HealthComponents_TryParse_AwakeAndHuntActions()
+    {
+        // «awake»/«hunt» — собственные действия, а не легаси «heal».
+        Assert.True(VampireHealthComponents.TryParse(
+            "vtm_health:awake:123456789abcdef0123456789abcdef0", out var awake, out _));
+        Assert.Equal(HealthAction.WakeUp, awake);
+        Assert.True(VampireHealthComponents.TryParse(
+            "vtm_health:hunt:123456789abcdef0123456789abcdef0", out var hunt, out _));
+        Assert.Equal(HealthAction.HuntFeed, hunt);
+    }
+
+    [Fact]
+    public void HealthComponents_Build_ThreeRows_DamageHealingHunger()
     {
         var component = VampireHealthComponents.Build(Guid.NewGuid());
-        // ActionRow содержит ровно 5 кнопок: нелетальный/летальный/агравированный/
-        // лечение/поглощение (лимит Discord — 5 на ряд).
-        var row = Assert.IsType<ActionRowComponent>(Assert.Single(component.Components));
-        Assert.Equal(5, row.Components.Count);
+        // V5-модель: 9 кнопок в 3 рядах (лимит Discord: 5 кнопок на ряд).
+        // Ряд 1: урон (3); ряд 2: залечивание (3) + поглощение (1);
+        // ряд 3: пробуждение + охота (2).
+        Assert.Equal(3, component.Components.Count);
+        var rows = component.Components.OfType<ActionRowComponent>().ToArray();
+        Assert.Equal(3, rows[0].Components.Count);
+        Assert.Equal(4, rows[1].Components.Count);
+        Assert.Equal(2, rows[2].Components.Count);
+
+        var labels2 = rows[1].Components.OfType<ButtonComponent>().Select(b => b.Label).ToArray();
+        Assert.Equal(new[] { "Залечить ╱", "Залечить ✕", "Залечить ■", "Поглощение 🛡" }, labels2);
+        var labels3 = rows[2].Components.OfType<ButtonComponent>().Select(b => b.Label).ToArray();
+        Assert.Equal(new[] { "☀️ Пробуждение", "🩸 Охота" }, labels3);
     }
 
     [Fact]
