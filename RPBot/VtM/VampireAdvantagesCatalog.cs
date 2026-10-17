@@ -6,7 +6,7 @@ namespace RPBot.VtM;
 /// Шаг 4 «Преимущества»: пулы, кэпы и стартовые значения для трёх секций.
 /// </summary>
 /// <remarks>
-/// <para>VtM V20 (стр. 99-100): игрок распределяет свободно фиксированные пулы
+/// <para>VtM V20 (стр. 89-90): игрок распределяет свободно фиксированные пулы
 /// очков в Дисциплины, факты биографии и Добродетели.</para>
 /// <list type="bullet">
 /// <item>Дисциплины: пул 3, имена — клановые (для Каитифа пусто, свободный ввод).</item>
@@ -44,7 +44,7 @@ public static class VampireAdvantagesCatalog
     public const int MinBackground = 1;
     public const int MinVirtue = 1;
 
-    /// <summary>Базовое значение каждой добродетели до распределения 7 пунктов (V20 стр. 100).</summary>
+    /// <summary>Базовое значение каждой добродетели до распределения 7 пунктов (V20 стр. 89).</summary>
     public const int VirtueBaseConscience = 1;
     public const int VirtueBaseSelfControl = 1;
     public const int VirtueBaseCourage = 1;

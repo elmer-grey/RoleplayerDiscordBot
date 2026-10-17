@@ -34,7 +34,7 @@ public class VampireSoakResolverTests
         public int Next(int minValue, int maxValue) => _values.Count > 0 ? _values.Dequeue() : minValue;
     }
 
-    // ── Пул-матрица (V20 стр. 305) ─────────────────────────────────────
+    // ── Пул-матрица (V20 стр. 292) ─────────────────────────────────────
 
     [Fact]
     public void Pool_Bashing_IsStaminaPlusFortitude()

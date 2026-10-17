@@ -4,7 +4,7 @@ namespace RPBot.VtM;
 
 /// <summary>
 /// Справочник манёвров, оружия и брони по правилам VtM V20.
-/// <para>Источник: <c>v20_p285-320.txt</c>, стр. 309-310.</para>
+/// <para>Источник: <c>v20_p285-320.txt</c>, печатные стр. 293–300.</para>
 /// </summary>
 /// <remarks>
 /// <para>Все типы представлены в виде статических полей и коллекций, чтобы
@@ -18,7 +18,7 @@ public static class VampireManeuverCatalog
     /// <summary>Версия схемы справочника. Поднимается при изменении структуры.</summary>
     public const int SchemaVersion = 2;
 
-    /// <summary>Список всех манёвров ближнего боя (V20, стр. 309).</summary>
+    /// <summary>Список всех манёвров ближнего боя (V20, стр. 295–297).</summary>
     public static readonly IReadOnlyList<Maneuver> Melee = new Maneuver[]
     {
         new("удар_рукой",        "Удар рукой",     MeleeKind.Attack,    "Ловкость + Драка",        0, "Сила",           DamageType.Bashing),
@@ -48,7 +48,7 @@ public static class VampireManeuverCatalog
             "Можно поддерживать несколько ходов. Позволяет провести Укус."),
     };
 
-    /// <summary>Список манёвров дистанционного боя (V20, стр. 309).</summary>
+    /// <summary>Список манёвров дистанционного боя (V20, стр. 297–299).</summary>
     public static readonly IReadOnlyList<Maneuver> Ranged = new Maneuver[]
     {
         new("беглый_огонь",      "Беглый огонь",   RangedKind.Attack,   "Ловкость + Стрельба",     0, "Оружие",         DamageType.Lethal,
@@ -67,7 +67,7 @@ public static class VampireManeuverCatalog
             "+1 к сложности для неосновной руки."),
     };
 
-    /// <summary>Общие боевые модификаторы (V20, стр. 303-304).</summary>
+    /// <summary>Общие боевые модификаторы (V20, печатные стр. 293–294).</summary>
     public static readonly IReadOnlyList<GeneralModifier> General = new GeneralModifier[]
     {
         new("атака_с_фланга",    "Атака с фланга",    "+1d10 к пулу атаки."),
@@ -83,7 +83,7 @@ public static class VampireManeuverCatalog
             "+2d10 к пулу атаки. Сам ослеплён — +2 к сл. всех своих проверок."),
     };
 
-    /// <summary>Таблица брони (V20, стр. 310).</summary>
+    /// <summary>Таблица брони (V20, стр. 300).</summary>
     public static readonly IReadOnlyList<ArmorClass> Armor = new ArmorClass[]
     {
         new("класс_1", "Класс I — защитная одежда",     1,  0),
@@ -93,7 +93,7 @@ public static class VampireManeuverCatalog
         new("класс_5", "Класс V — тяжёлая полицейская броня", 5, -3),
     };
 
-    /// <summary>Таблица холодного оружия (V20, стр. 310).</summary>
+    /// <summary>Таблица холодного оружия (V20, стр. 300).</summary>
     public static readonly IReadOnlyList<Weapon> MeleeWeapons = new Weapon[]
     {
         Weapon.CreateMelee("дубинка",  "Дубинка",   "Сила + 1", WeaponDamageKind.StrengthPlus, 1, DamageType.Bashing, "ВК",
@@ -107,12 +107,12 @@ public static class VampireManeuverCatalog
             "Если вонзить в сердце, может парализовать вампира. Сл. 9, нужно нанести 3 повреждения."),
     };
 
-    /// <summary>Таблица дистанционного оружия (V20, стр. 311).
+    /// <summary>Таблица дистанционного оружия (V20, стр. 301).
     /// Значения <c>Range</c> — оптимальная дистанция (м), <c>MaxRange</c> —
         /// предельная (×2). До правки Bug #17 поля были перепутаны местами.
-        /// Эталон — V20 Core, стр. 311 (таблица «Дистанционное оружие»).</summary>
+        /// Эталон — V20 Core, стр. 301 (таблица «Дистанционное оружие»).</summary>
         ///
-        /// Шпаргалка по стр. 311:
+        /// Шпаргалка по стр. 301:
         ///   Тип                Урон    Дист.    Скор.  Боезапас
         ///   Лёгкий револьвер    4      12 (×2=24)   3     6
         ///   Тяжёлый револьвер   6      35 (×2=70)   2     6
@@ -252,7 +252,7 @@ public sealed record Maneuver(
     DamageType DamageKind,
     string? Notes = null,
     /// <summary>
-    /// Фиксированная добавка к пулу урона в d10 (V20 стр. 301 + 309).
+    /// Фиксированная добавка к пулу урона в d10 (V20 стр. 291 + 299).
     /// Например, «Короткая очередь» = +2d10, «Длинная очередь» = +10d10.
     /// По умолчанию 0 — обычные манёвры без бонуса к пулу.
     /// </summary>
@@ -284,10 +284,10 @@ public sealed record Maneuver(
     }
 }
 
-/// <summary>Общий боевой модификатор (V20, стр. 303-304).</summary>
+/// <summary>Общий боевой модификатор (V20, печатные стр. 293–294).</summary>
 public sealed record GeneralModifier(string Key, string Name, string Effect);
 
-/// <summary>Класс брони (V20, стр. 310).</summary>
+/// <summary>Класс брони (V20, стр. 300).</summary>
 public sealed record ArmorClass(string Key, string Name, int Protection, int ComfortModifier)
 {
     /// <summary>Ищет класс брони по ключу.</summary>
@@ -368,7 +368,7 @@ public sealed record Weapon
         {
             BotLogger.Warn(LogCategory.System,
                 $"[VampireManeuverCatalog] Weapon '{name}' (key='{key}'): " +
-                $"maxRange={maxRange} < range={range}. Меняю местами (V20 стр. 311).");
+                $"maxRange={maxRange} < range={range}. Меняю местами (V20 стр. 301).");
             (range, maxRange) = (maxRange, range);
         }
         return new()

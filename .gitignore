@@ -384,6 +384,12 @@ files/
 # .yt-cipher-patch-applied — маркер применения патча yt-cipher
 .yt-cipher-patch-applied
 
+# Publish-артефакты (копии DLL/zip для офлайн-фиксов) — в репо не хранить
+RPBot/publish-logs-fix/
+RPBot/publish-logs-fix.zip
+RPBot/publish.zip
+publish.zip
+
 # ─── Музыка (Lavalink) — модуль временно отключён ────────────────────────
 # Все Lavalink-артефакты и runtime-зависимости игнорируем до возврата модуля.
 Lavalink/

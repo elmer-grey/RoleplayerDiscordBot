@@ -7,7 +7,7 @@ namespace SmokeTests;
 
 public class VampireCombatDamageResolverTests
 {
-    // ─── ComputePool — формула V20 стр. 301 ───────────────────────
+    // ─── ComputePool — формула V20 печ. 291 ───────────────────────
 
     [Fact]
     public void ComputePool_FirstSuccessAddsNothing()

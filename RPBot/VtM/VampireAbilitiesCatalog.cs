@@ -7,7 +7,7 @@ namespace RPBot.VtM;
 /// Категория способностей (Шаг 3 визарда).
 /// </summary>
 /// <remarks>
-/// <para>VtM V20 (стр. 81, 89): способности разделены на три категории —
+/// <para>VtM V20 (стр. 84): способности разделены на три категории —
 /// таланты, навыки и знания. В каждой категории по 10 конкретных
 /// способностей (всего 30).</para>
 /// <para>Распределение очков между категориями: 13/9/5 (по аналогии с
@@ -27,7 +27,7 @@ public enum VampireAbilityGroup
 /// Приоритет группы способностей на Шаге 3.
 /// </summary>
 /// <remarks>
-/// <para>VtM V20 (стр. 89): внутри первичной группы нужно распределить
+/// <para>VtM V20 (стр. 84): внутри первичной группы нужно распределить
 /// 13 пунктов, внутри вторичной — 9, внутри третичной — 5.</para>
 /// <para>В книге только 6 стандартных перестановок 13/9/5.</para>
 /// </remarks>
@@ -100,7 +100,7 @@ public static class VampireAbilityPriorityExtensions
 /// </summary>
 public static class VampireAbilitiesCatalog
 {
-    /// <summary>Таланты (10 шт., стр. 81 V20).</summary>
+    /// <summary>Таланты (10 шт., V20 стр. 84; описания способностей — 105–115).</summary>
     public static readonly IReadOnlyList<string> Talents = new[]
     {
         "Атлетика",
@@ -115,7 +115,7 @@ public static class VampireAbilitiesCatalog
         "Эмпатия",
     };
 
-    /// <summary>Навыки (10 шт., стр. 81 V20).</summary>
+    /// <summary>Навыки (10 шт., V20 стр. 84; описания способностей — 105–115).</summary>
     public static readonly IReadOnlyList<string> Skills = new[]
     {
         "Вождение",
@@ -130,7 +130,7 @@ public static class VampireAbilitiesCatalog
         "Этикет",
     };
 
-    /// <summary>Знания (10 шт., стр. 81 V20).</summary>
+    /// <summary>Знания (10 шт., V20 стр. 84; описания способностей — 105–115).</summary>
     public static readonly IReadOnlyList<string> Knowledges = new[]
     {
         "Гуманитарные науки",

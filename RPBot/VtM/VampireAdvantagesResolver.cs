@@ -13,7 +13,7 @@ namespace RPBot.VtM;
 /// <list type="number">
 ///   <item>4.1 <b>Дисциплины</b> — 3 пункта между клановыми (для Каитифа — свободный ввод).</item>
 ///   <item>4.2 <b>Факты биографии</b> — 5 пунктов суммарно по рангам 1..5.</item>
-///   <item>4.3 <b>Добродетели</b> — 7 пунктов сверх базы 1/1/1 (V20 стр. 100).</item>
+///   <item>4.3 <b>Добродетели</b> — 7 пунктов сверх базы 1/1/1 (V20 стр. 89).</item>
 /// </list>
 /// <para>Все три кэпа одинаковые — 5 на одно поле.</para>
 /// </remarks>
@@ -535,7 +535,7 @@ public static class VampireAdvantagesResolver
             draft.Virtues[VampireParameterCatalog.VirtueSelfControl] = VampireAdvantagesCatalog.VirtueBaseSelfControl;
         if (!draft.Virtues.ContainsKey(VampireParameterCatalog.VirtueCourage))
             draft.Virtues[VampireParameterCatalog.VirtueCourage] = VampireAdvantagesCatalog.VirtueBaseCourage;
-        return Decision.Ok("База доброделей 1/1/1 установлена.");
+        return Decision.Ok("База добродетелей 1/1/1 установлена.");
     }
 
     /// <summary>Получить значение добродетели (с авто-посевом базы 1).</summary>

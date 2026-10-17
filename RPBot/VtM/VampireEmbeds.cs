@@ -126,7 +126,7 @@ internal static class VampireEmbeds
             inline: false);
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Vampire: the Masquerade V20, стр. 116. Бросок куба воли будет отдельной кнопкой.",
+            Text = "Vampire: the Masquerade V20, стр. 285–287. Бросок куба воли будет отдельной кнопкой.",
         };
         return eb.Build();
     }

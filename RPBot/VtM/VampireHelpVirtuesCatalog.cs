@@ -152,7 +152,7 @@ public static class VampireHelpVirtuesCatalog
             key: "virtues",
             title: "Добродетели",
             topic: string.IsNullOrEmpty(doc.Topic)
-                ? "Conscience / Self-Control / Courage (шпаргалка)"
+                ? "Совесть / Самоконтроль / Смелость (шпаргалка)"
                 : doc.Topic,
             lead: doc.Lead,
             items: items);

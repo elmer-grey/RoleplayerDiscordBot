@@ -30,10 +30,10 @@ public class VampireWeaponRangeInvariantTests
         Assert.NotNull(rifle);
         Assert.True(rifle!.MaxRange >= rifle.Range,
             $"Винтовка: range={rifle.Range}, max={rifle.MaxRange} — должно быть max ≥ range.");
-        // Конкретно по V20 стр. 311 винтовка .30-06 — 200/400.
+        // Конкретно по V20 стр. 301 винтовка .30-06 — 200/400.
                 Assert.Equal(200, rifle.Range);
                 Assert.Equal(400, rifle.MaxRange);
-                // Скор-ть 3, магазин 13+1 — тоже по таблице стр. 311.
+                // Скор-ть 3, магазин 13+1 — тоже по таблице стр. 301.
                 Assert.Equal(3, rifle.RateOfFire);
                 Assert.Equal(13, rifle.Magazine);
             }
@@ -45,7 +45,7 @@ public class VampireWeaponRangeInvariantTests
                 Assert.NotNull(ar);
                 Assert.True(ar!.MaxRange >= ar.Range,
                     $"Автомат: range={ar.Range}, max={ar.MaxRange} — должно быть max ≥ range.");
-                // Конкретно по V20 стр. 311 автомат FN SCAR — 150/300, скор. 5, магазин 30+1.
+                // Конкретно по V20 стр. 301 автомат FN SCAR — 150/300, скор. 5, магазин 30+1.
                 Assert.Equal(150, ar.Range);
                 Assert.Equal(300, ar.MaxRange);
                 Assert.Equal(5, ar.RateOfFire);
@@ -83,7 +83,7 @@ public class VampireWeaponRangeInvariantTests
             [Fact]
             public void AllRangedWeapons_MatchV20Table_WhereAvailable()
             {
-                // Полные данные по стр. 311. Можно сравнить базовые показатели.
+                // Полные данные по стр. 301. Можно сравнить базовые показатели.
                 var expected = new (string key, int range, int maxRange, int rateOfFire, int magazine)[]
                 {
                     ("легкий_револьвер",        12,  24, 3,  6),

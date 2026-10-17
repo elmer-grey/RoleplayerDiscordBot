@@ -640,7 +640,7 @@ public class VampireFinishingTests
     [Fact]
     public void HealthTrackSize_IsSeven_ByV20()
     {
-        // V20 стр. 263: шкала фиксирована для всех персонажей.
+        // V20 печ. 302: шкала фиксирована для всех персонажей.
         Assert.Equal(7, VampireFinishingResolver.HealthTrackSize);
     }
 

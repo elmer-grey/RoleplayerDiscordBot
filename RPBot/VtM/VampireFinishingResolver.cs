@@ -8,7 +8,7 @@ namespace RPBot.VtM;
 /// Бизнес-логика Шага 5 визарда VtM V20 «Последние штрихи».
 /// </summary>
 /// <remarks>
-/// <para>Состав шага (по V20 стр. 86, 92-100):</para>
+/// <para>Состав шага (по V20 стр. 84–86, 92–101):</para>
 /// <list type="bullet">
 ///   <item>Производные (read-only) — Человечность и Воля рассчитываются по формулам
 ///         <c>Чел = Совесть + Самоконтроль</c> и <c>Воля = Смелость</c> из добродетелей,
@@ -138,7 +138,7 @@ public static partial class VampireFinishingResolver
             draft.Health = new HealthState(HealthTrackSize);
     }
 
-    /// <summary>Размер шкалы здоровья по V20 (стр. 263): фиксировано 7 ячеек.</summary>
+    /// <summary>Размер шкалы здоровья по V20 (печ. 302): фиксировано 7 ячеек.</summary>
     public const int HealthTrackSize = 7;
 
     /// <summary>Подробная строка расчёта — для UI (только формула, без бонуса).</summary>

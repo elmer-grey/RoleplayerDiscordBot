@@ -7,7 +7,7 @@ namespace RPBot.VtM;
 /// Резолвер Достоинств/Недостатков: добавление, удаление, валидация.
 /// </summary>
 /// <remarks>
-/// <para>Правила V20 стр. 485+ и 523+:</para>
+/// <para>Правила V20 стр. 91 (пул Шага 5.2) и Приложения (каталог, стр. 515–535):</para>
 /// <list type="bullet">
 ///   <item>Merits (достоинства) — покупаются за freebie. Цена 1..7.</item>
 ///   <item>Flaws (недостатки) — дают бонусные freebie при создании. Цена 1..7.</item>
@@ -28,9 +28,9 @@ public static class VampireMeritsFlawsResolver
         DuplicateMerit,
         DuplicateFlaw,
         NotFound,
-        /// <summary>Превышен лимит Flaw на Шаге 5 (V20 стр. 92: не более 2).</summary>
+        /// <summary>Превышен лимит Flaw на Шаге 5 (V20 стр. 91: сумма цен недостатков ≤ 7).</summary>
         MaxFlawsReached,
-        /// <summary>Не хватает свободных пунктов на покупку Merit (V20 стр. 86).</summary>
+        /// <summary>Не хватает свободных пунктов на покупку Merit (V20 стр. 91).</summary>
         InsufficientFreebies,
     }
 
@@ -73,7 +73,7 @@ public static class VampireMeritsFlawsResolver
     public static int FlawsCount(VampireCharacter draft)
         => draft?.Flaws?.Count ?? 0;
 
-    /// <summary>Максимум freebie-пунктов, которые можно получить за Flaw (V20 стр. 86).</summary>
+    /// <summary>Максимум freebie-пунктов, которые можно получить за Flaw (V20 стр. 91).</summary>
     /// <remarks>
     /// V20 (точная цитата): «количество недостатков ограничено семью свободными пунктами
     /// (что означает, что общий запас свободных пунктов персонажа при желании можно
@@ -85,7 +85,7 @@ public static class VampireMeritsFlawsResolver
 
     /// <summary>
     /// Добавить Merit персонажу. Цена обязательно в диапазоне 1..7.
-    /// По V20 стр. 86 — покупка идёт из freebie-пула, и без учёта уже
+    /// По V20 стр. 91 — покупка идёт из свободных пунктов, и без учёта уже
     /// выбранных Merits/Flaws пул может уйти в минус. Здесь проверяется
     /// «эффективный» пул: 15 + FlawsCost − MeritsCost − ConsumedFreebies.
     /// </summary>
@@ -141,7 +141,7 @@ public static class VampireMeritsFlawsResolver
 
     /// <summary>
     /// Добавить Flaw персонажу. Цена обязательно в диапазоне 1..7.
-    /// По V20 стр. 86 — общая сумма цен Flaws не должна превышать 7.
+    /// По V20 стр. 91 — общая сумма цен Flaws не должна превышать 7.
     /// </summary>
     public static Decision AddFlaw(VampireCharacter draft, string name, int cost)
     {
@@ -151,7 +151,7 @@ public static class VampireMeritsFlawsResolver
 
         if (FlawsCost(draft) + cost > MaxFlawsBonus)
             return Decision.Fail(Failure.MaxFlawsReached,
-                $"Сумма Flaws не должна превышать {MaxFlawsBonus} пунктов (V20 стр. 86). " +
+                $"Сумма Flaws не должна превышать {MaxFlawsBonus} пунктов (V20 стр. 91). " +
                 $"Сейчас {FlawsCost(draft)}, пытаемся добавить ещё {cost}.");
 
         var canonical = FindCanonical(name, isMerit: false);

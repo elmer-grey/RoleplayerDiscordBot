@@ -9,14 +9,14 @@ namespace RPBot.VtM;
 /// Не делает сетевых вызовов.
 /// </summary>
 /// <remarks>
-/// <para>Источник правил: <c>v20_p280-320.txt</c>, стр. 301-302.</para>
+/// <para>Источник правил: <c>v20_p280-320.txt</c>, печатные стр. 291–292.</para>
 /// <list type="bullet">
 /// <item>База урона = база манёвра/оружия (например, нож = Сила+1,
 /// меч = Сила+2, револьвер .38 = 4).</item>
 /// <item>Каждый доп. успех проверки атаки <em>сверх первого</em>
 /// увеличивает пул урона на 1d10
 /// («каждый дополнительный успех при проверке атаки увеличивает пул проверки
-/// урона от этой атаки на один d10» — V20, стр. 301).</item>
+/// урона от этой атаки на один d10» — V20, стр. 291).</item>
 /// <item>Пул урона не может быть меньше базы манёвра — попадание
 /// гарантирует хотя бы базовый пул.</item>
 /// <item>Сложность проверки урона = 6. Каждый успех = одно повреждение.</item>
@@ -26,7 +26,7 @@ namespace RPBot.VtM;
 /// </remarks>
 public static class VampireCombatDamageResolver
 {
-    /// <summary>Сложность проверки урона (V20, стр. 301).</summary>
+    /// <summary>Сложность проверки урона (V20, стр. 291).</summary>
     public const int DamageRollDifficulty = 6;
 
     /// <summary>Максимальное количество кубов урона (предохранитель).</summary>
@@ -56,13 +56,13 @@ public static class VampireCombatDamageResolver
         }
 
     /// <summary>
-    /// Посчитать пул урона по формуле V20 (стр. 301):
+    /// Посчитать пул урона по формуле V20 (стр. 291):
         /// <c>pool = max(BaseManeuver + DamagePoolBonus, BaseManeuver + DamagePoolBonus + max(0, attackerSuccesses − 1))</c>.
     /// </summary>
     /// <param name="baseManeuver">База манёвра/оружия (≥ 0).</param>
     /// <param name="attackerSuccesses">Успехи проверки атаки (≥ 0).</param>
         /// <param name="damagePoolBonus">Фиксированная добавка манёвра к пулу
-        /// урона (напр. «Короткая очередь» = +2d10, V20 стр. 301 + 309). По умолчанию 0.</param>
+        /// урона (напр. «Короткая очередь» = +2d10, V20 стр. 291 + 299). По умолчанию 0.</param>
         public static Pool ComputePool(int baseManeuver, int attackerSuccesses, int damagePoolBonus = 0)
         {
             ValidateNonNegative(baseManeuver, nameof(baseManeuver));
@@ -137,7 +137,7 @@ public static class VampireCombatDamageResolver
                 lines.Add("• *Атака* — характеристика + навык. Сложность 6 (по умолчанию).");
                 lines.Add("• *Результат* — пул урона и проверка на прочность.");
                 lines.Add("");
-                lines.Add("**Формула урона (стр. 301):** `pool = база_оружия + бонус_манёвра_к_пулу + max(0, успехи_атаки − 1)`.");
+                lines.Add("**Формула урона (стр. 291):** `pool = база_оружия + бонус_манёвра_к_пулу + max(0, успехи_атаки − 1)`.");
                 lines.Add("  Первый успех не прибавляется. Каждый последующий — +1d10.");
                                 lines.Add("  Пул не может быть меньше базы+бонуса манёвра. Проверка урона — только неудача, не провал.");
                 lines.Add("  Сложность проверки урона = 6. Каждый успех = 1 повреждение.");
@@ -149,7 +149,7 @@ public static class VampireCombatDamageResolver
                                 lines.Add("  базу манёвра и тип урона автоматически. У манёвра есть два разных поля:");
                                 lines.Add("  • **«Точность» (Accuracy)** — модификатор к броскам **атаки** (кубикам), не к урону.");
                                 lines.Add("  • **«Бонус к пулу» (DamagePoolBonus)** — фиксированная добавка к пулу урона");
-                                lines.Add("    в d10 (напр. «Короткая очередь» = +2d10, «Длинная очередь» = +10d10, V20 стр. 301 + 309).");
+                                lines.Add("    в d10 (напр. «Короткая очередь» = +2d10, «Длинная очередь» = +10d10, V20 стр. 291 + 299).");
                                 lines.Add("  Это РАЗНЫЕ числа, и они действуют на РАЗНЫЕ броски.");
                                 lines.Add("• `оружие` — ключ оружия из каталога (напр. «автомат», «автомат_7.62»). Бот проверит,");
                                 lines.Add("  что манёвр требует оружия, и подставит базу/тип оружия.");
@@ -161,13 +161,13 @@ public static class VampireCombatDamageResolver
                 lines.Add("• `Х` тяжёлое — то же; смертным не проходится.");
                 lines.Add("• `Ж` губительное — прочность только Стойкость (огонь/солнце/клыки/когти).");
                 lines.Add("");
-                lines.Add("**Здоровье (стр. 312) — модификаторы пула:**");
+                lines.Add("**Здоровье (стр. 302) — модификаторы пула:**");
                 lines.Add("  • `помят` +0 · `легко ранен` −1 · `ранен` −1 · `серьёзно ранен` −2");
                 lines.Add("  • `тяжело ранен` −2 · `едва жив` −5 · `при смерти` — без сознания.");
                 break;
 
             case 2:
-                lines.Add("**Ближний бой — манёвры (стр. 309):**");
+                lines.Add("**Ближний бой — манёвры (стр. 295–297):**");
                 foreach (var m in VampireManeuverCatalog.Melee)
                 {
                     lines.Add($"  • *{m.Name}* — `{m.Stat}`, точность `{m.Accuracy:+#;-#;0}`, урон `{m.DamageFormula}`" +
@@ -175,14 +175,14 @@ public static class VampireCombatDamageResolver
                               (m.Notes != null ? $". {m.Notes}" : ""));
                 }
                 lines.Add("");
-                lines.Add("**Дистанционный бой — манёвры (стр. 309):**");
+                lines.Add("**Дистанционный бой — манёвры (стр. 297–299):**");
                 foreach (var m in VampireManeuverCatalog.Ranged)
                 {
                     lines.Add($"  • *{m.Name}* — `{m.Stat}`, точность `{m.Accuracy:+#;-#;0}`, урон `{m.DamageFormula}`" +
                               (m.Notes != null ? $". {m.Notes}" : ""));
                 }
                 lines.Add("");
-                lines.Add("**Общие модификаторы (стр. 303-304):**");
+                lines.Add("**Общие модификаторы (стр. 293–294):**");
                 foreach (var g in VampireManeuverCatalog.General)
                 {
                     lines.Add($"  • *{g.Name}* — {g.Effect}");
@@ -190,19 +190,19 @@ public static class VampireCombatDamageResolver
                 break;
 
             case 3:
-                lines.Add("**Таблица брони (стр. 310):**");
+                lines.Add("**Таблица брони (стр. 300):**");
                 foreach (var a in VampireManeuverCatalog.Armor)
                 {
                     lines.Add($"  • *{a.Name}* — показатель {a.Protection:+#;-#;0}, удобство {a.ComfortModifier:+#;-#;0}");
                 }
                 lines.Add("");
-                lines.Add("**Холодное оружие (стр. 310):**");
+                lines.Add("**Холодное оружие (стр. 300):**");
                 foreach (var w in VampireManeuverCatalog.MeleeWeapons)
                 {
                     lines.Add($"  • *{w.Name}* — `{w.DamageFormula}` ({DamageTag(w.DamageType)})");
                 }
                 lines.Add("");
-                lines.Add("**Огнестрельное оружие (стр. 311):**");
+                lines.Add("**Огнестрельное оружие (стр. 301):**");
                 foreach (var w in VampireManeuverCatalog.RangedWeapons)
                 {
                     lines.Add($"  • *{w.Name}* — база {w.DamageBase}, дист. {w.Range}/{w.MaxRange} м, скоростр. {w.RateOfFire}, боезапас {w.Magazine}" +

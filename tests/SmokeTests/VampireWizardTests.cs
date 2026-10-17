@@ -527,7 +527,7 @@ public class VampireWizardTests : IsolatedDataTestBase
         Assert.Contains("**Стойкость**", clanEmb.Description, StringComparison.Ordinal);
         Assert.Contains("**Метаморфозы**", clanEmb.Description, StringComparison.Ordinal);
         // Уровень 1 из каталога присутствует (текст совпадает с JSON-справкой).
-        Assert.Contains("Шёпот зверей", clanEmb.Description, StringComparison.Ordinal);
+        Assert.Contains("Язык животных", clanEmb.Description, StringComparison.Ordinal);
         // Пометки об открытости уровней больше не используются.
         Assert.DoesNotContain("(не открыт)", clanEmb.Description, StringComparison.Ordinal);
 

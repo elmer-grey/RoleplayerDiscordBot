@@ -6,7 +6,7 @@ namespace RPBot.VtM;
 /// Бизнес-логика Шага 3 «Способности 13/9/5».
 /// </summary>
 /// <remarks>
-/// <para>VtM V20 (стр. 89): распределить 13/9/5 между талантами, навыками
+/// <para>VtM V20 (стр. 84): распределить 13/9/5 между талантами, навыками
 /// и знаниями. База = 0. На этом шаге максимум 3 (далее поднимается
 /// свободными пунктами на Шаге 5).</para>
 /// <para>Специализация требуется при достижении значением параметра ≥ 4
@@ -74,7 +74,7 @@ public static class VampireAbilitiesResolver
     /// <summary>
     /// Обрезать значения способностей в каждой группе так, чтобы они не
     /// превышали новый бюджет приоритета. Базовое значение способности = 0
-    /// (V20 стр. 89). Если сумма значений в группе больше нового бюджета —
+    /// (V20 стр. 84). Если сумма значений в группе больше нового бюджета —
     /// режем с самой «накрученной» способности.
     /// </summary>
     internal static void TrimGroupsToBudget(VampireCharacter draft)
@@ -401,7 +401,7 @@ public static class VampireAbilitiesResolver
             return VampireAbilitiesDecision.Fail(VampireAbilitiesFailure.BelowBase,
                 $"Нельзя уменьшить «{abilityName}» ниже 0.");
 
-        // На Шаге 3 максимум = 3 (V20 стр. 89).
+        // На Шаге 3 максимум = 3 (V20 стр. 84).
         if (delta > 0 && newValue > 3)
             return VampireAbilitiesDecision.Fail(VampireAbilitiesFailure.AboveStepThreeCap,
                 $"На Шаге 3 максимум 3 пункта в любой способности. Свободные пункты тратятся на Шаге 5.");

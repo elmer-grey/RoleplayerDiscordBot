@@ -156,7 +156,7 @@ public class VtMStepWalkthroughTests
             "spent=13/13");
 
         // Навыки (бюджет 9): Ремесло +3, Скрытность +3, Вождение +3 (9/9).
-        // (НЕ Медицина — это Знания по V20 стр. 81.)
+        // (НЕ Медицина — это Знания по V20 стр. 84.)
         var sk = VampireAbilitiesResolver.Increment(draft, "Ремесло");
         Info("  Ремесло +1: IsSuccess=" + sk.IsSuccess + (sk.IsSuccess ? "" : " — " + sk.Message));
         sk = VampireAbilitiesResolver.Increment(draft, "Ремесло");

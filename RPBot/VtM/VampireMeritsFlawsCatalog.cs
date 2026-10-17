@@ -8,7 +8,7 @@ namespace RPBot.VtM;
 /// Каталог канонических Достоинств (Merits) и Недостатков (Flaws) VtM V20.
 /// </summary>
 /// <remarks>
-/// <para>Источник: VtM V20 Corebook, Приложение «Достоинства и недостатки», стр. 519–535
+/// <para>Источник: VtM V20 Corebook, Приложение «Достоинства и недостатки», стр. 515–535
 /// (PDF-страницы 529–545, см. <c>rules-source/v20_din_525-545.txt</c>).</para>
 /// <para>Каталог загружается из JSON-справочника <c>Resources/help_merits_flaws.v20.json</c>
 /// через <see cref="VampireHelpMeritsFlawsCatalogFromJson"/>. Содержит все 163 записи

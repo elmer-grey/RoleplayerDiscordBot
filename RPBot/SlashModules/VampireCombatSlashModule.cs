@@ -105,17 +105,17 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         builder.Add(BuildChoiceCommand(
             "vampire_maneuver",
-            "Описание боевого манёвра по V20 (стр. 303-309).",
+            "Описание боевого манёвра по V20 (стр. 295–299).",
             ManeuverChoices()));
 
         builder.Add(BuildChoiceCommand(
             "vampire_weapon",
-            "Описание оружия по V20 (стр. 310-311).",
+            "Описание оружия по V20 (стр. 300-301).",
             WeaponChoices()));
 
         builder.Add(BuildChoiceCommand(
             "vampire_armor",
-            "Описание класса брони по V20 (стр. 310).",
+            "Описание класса брони по V20 (стр. 300).",
             ArmorChoices()));
 
         builder.Add(new SlashCommandBuilder()
@@ -408,11 +408,11 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         VampireCombatDamageResolver.Pool pool;
         try
         {
-                    // Бонус манёвра «к пулу» (например, «Короткая очередь» = +2d10, V20 стр. 301 + 309).
+                    // Бонус манёвра «к пулу» (например, «Короткая очередь» = +2d10, V20 стр. 291 + 299).
                     // Подмешивается на уровне ComputePool — это фиксированная добавка в d10,
                     // а НЕ модификатор к броскам атаки (это поле Accuracy).
                     var maneuverPoolBonus = resolvedManeuver?.DamagePoolBonus ?? 0;
-                    // Accuracy манёвра (например, +1 у «Короткой очереди», V20 стр. 309) —
+                    // Accuracy манёвра (например, +1 у «Короткой очереди», V20 стр. 298–299) —
                     // модификатор к броскам **атаки**, не к урону. Бот сам прибавляет
                     // его к введённым успехам атаки, чтобы игрок не считал вручную.
                     // Поле Maneuver.Accuracy хранится как «грязное» смещение —
@@ -478,7 +478,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Vampire: the Masquerade V20, стр. 301-302.",
+            Text = "Vampire: the Masquerade V20, стр. 291–292.",
         };
 
         if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
@@ -770,7 +770,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         eb.Description = string.Join("\n", lines);
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Источник: v20_p280-320.txt, стр. 300-312.",
+            Text = "VtM V20, печатные стр. 290–302.",
         };
         return eb.Build();
     }
@@ -824,7 +824,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         {
             eb.AddField("Примечания", m.Notes, inline: false);
         }
-        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, стр. 303-309." };
+        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, печатные стр. 293–299." };
         await command.RespondAsync(embed: eb.Build(), ephemeral: true);
         return true;
     }
@@ -893,7 +893,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         eb.Description =
             "Показатель брони прибавляется к пулу прочности от лёгких, тяжёлых и губительных " +
             "(клыки/когти). Не защищает от огня/солнца. Удобство снижает пулы на ловкость.";
-        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, стр. 310." };
+        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, стр. 300." };
         await command.RespondAsync(embed: eb.Build(), ephemeral: true);
         return true;
     }

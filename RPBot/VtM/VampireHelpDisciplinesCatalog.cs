@@ -175,7 +175,7 @@ public static class VampireHelpDisciplinesCatalog
             key: "disciplines",
             title: "Дисциплины",
             topic: string.IsNullOrEmpty(doc.Topic)
-                ? "Шпаргалка по 18 каноническим дисциплинам V20"
+                ? "Шпаргалка по 17 каноническим дисциплинам V20"
                 : doc.Topic,
             lead: doc.Lead,
             items: items);

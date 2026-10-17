@@ -414,7 +414,7 @@ public static class VampireStartService
             ["Сила"] = "фехтование тяжёлым оружием",
         },
 
-        // Достоинства (Merits) — 7 очков на старте. Имена — канон V20.
+        // Достоинства (Merits) — пул Шага 5.2: недостатки добавляют пункты, достоинства тратят. Имена — канон V20.
         Merits = new System.Collections.Generic.Dictionary<string, int>
         {
             ["Громкое имя"] = 2,

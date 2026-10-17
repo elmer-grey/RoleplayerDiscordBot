@@ -494,7 +494,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // ── 5. Специализация — отдельное поле, чтобы сразу было видно в итоге.
         if (!string.IsNullOrEmpty(build.Specialization))
         {
-            // Подсчёт десяток, которые удваиваются (V20 стр. 280).
+            // Подсчёт десяток, которые удваиваются (V20 стр. 101: «10» при специализации
+            // считается за два успеха).
             int tens = 0;
             int doubles = 0;
             if (result.RegularDice != null)
@@ -751,10 +752,10 @@ public static class RollContext
                     $"Дисциплина «{disciplineResolvedName}» не изучена персонажем.");
         }
 
-        // V20 стр. 287: штраф за раны вычитается из пула автоматически.
-        // Используем TablePenalty (по V20 стр. 92): 0 для «помят», -1 для
+        // V20 стр. 302: штраф за раны вычитается из пула автоматически.
+        // Используем TablePenalty (по V20 стр. 302): 0 для «помят», -1 для
         // «легко ранен» / «ранен», -2 для «серьёзно» / «тяжело», -5 для
-        // «совсем плох», 0 для «небоеспособен» (там IsIncapacitated).
+        // «едва жив», 0 для «при смерти» (там IsIncapacitated).
         // Не путать с Health.Penalty — это индекс ячейки, а не штраф.
         // TablePenalty по построению ≤ 0, поэтому просто складываем.
         int healthPenalty = character.Health?.TablePenalty ?? 0;

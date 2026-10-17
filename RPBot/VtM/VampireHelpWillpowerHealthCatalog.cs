@@ -170,7 +170,7 @@ public static class VampireHelpWillpowerHealthCatalog
             key: "willpower_health",
             title: "Воля и Здоровье",
             topic: string.IsNullOrEmpty(doc.Topic)
-                ? "Willpower / Health / Humanity"
+                ? "Воля / Здоровье / Человечность"
                 : doc.Topic,
             lead: doc.Lead,
             items: items);

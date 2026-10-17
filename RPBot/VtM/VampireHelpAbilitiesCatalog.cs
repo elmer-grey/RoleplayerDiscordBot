@@ -6,7 +6,7 @@ namespace RPBot.VtM;
 /// Раздел справки VtM: Способности (Talents / Skills / Knowledges).
 /// </summary>
 /// <remarks>
-/// <para>Канонический список V20 стр. 81 (10 талантов, 10 навыков, 10 знаний — итого 30).
+/// <para>Канонический список V20 стр. 84 (10 талантов, 10 навыков, 10 знаний — итого 30).
 /// Имена совпадают с <see cref="VampireAbilitiesCatalog"/>.</para>
 /// </remarks>
 public static class VampireHelpAbilitiesCatalog

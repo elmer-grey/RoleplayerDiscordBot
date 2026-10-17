@@ -28,7 +28,7 @@ namespace RPBot.VtM
                     ? "Безымянный вампир"
                     : c.CharacterName,
                 Color = VampireSheetEmbed.DefaultColor,
-                Description = "Воля (V20 стр. 116)",
+                Description = "Воля (V20, стр. 285–287)",
             };
 
             // Потолок берётся через ComputeWillpower (Смелость + WillpowerBonus, кэп 1..10).

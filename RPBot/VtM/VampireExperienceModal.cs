@@ -100,7 +100,7 @@ namespace RPBot.VtM
                     maxLength: 30,
                     required: true);
                 mb.AddTextInput(
-                                    label: "Происхождение (клан/чужая/кайтифф)",
+                                    label: "Происхождение (клан/чужая/каитиф)",
                     customId: DisciplineOriginFieldId,
                     style: TextInputStyle.Short,
                                     placeholder: "clan / outsider / caitiff — пусто если не дисциплина",

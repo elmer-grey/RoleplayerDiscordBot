@@ -7,12 +7,12 @@ using Discord;
 namespace RPBot.VtM;
 
 /// <summary>
-/// Чистый конструктор embed'а листа персонажа по VtM V20 Anniversary, стр. 92.
+/// Чистый конструктор embed'а листа персонажа по VtM V20 Anniversary, стр. 82.
 /// </summary>
 /// <remarks>
 /// <para>Структура листа (как на официальной странице персонажа V20):</para>
 /// <list type="bullet">
-/// <item>Заголовок: имя персонажа + аватар thumbnail; в footer — V20 стр. 92.</item>
+/// <item>Заголовок: имя персонажа + аватар thumbnail; в footer — V20 стр. 82.</item>
 /// <item>Description: краткое Bio.</item>
 /// <item>Шапка V20: Хроника / Натура / Маска / Амплуа / Клан / Поколение / Сир.</item>
 /// <item>Характеристики (9 шт) — один центрированный блок, три колонки inline
@@ -25,7 +25,7 @@ namespace RPBot.VtM;
 /// <list type="number">
 /// <item>Достоинства и Недостатки (Merits + Flaws с ценами).</item>
 /// <item>Человечность / Воля / Голод (+ Кровь).</item>
-/// <item>Здоровье (V20 стр. 92, штраф по таблице) / Изъян / Опыт.</item>
+/// <item>Здоровье (V20 стр. 82, штраф по таблице) / Изъян / Опыт.</item>
 /// </list>
 /// </item>
 /// </list>
@@ -78,7 +78,7 @@ public static class VampireSheetEmbed
                 : character.PlayerName
         };
 
-        // Шапка листа — три inline-колонки (V20 стр. 92, блок «Идентификация»).
+        // Шапка листа — три inline-колонки (V20 стр. 82, блок «Идентификация»).
                 // Колонка 1: имя персонажа + игрок + хроника.
                 // Колонка 2: натура, маска, амплуа.
                 // Колонка 3: клан, поколение, сир.
@@ -235,7 +235,7 @@ public static class VampireSheetEmbed
 
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Лист персонажа по VtM V20 Anniversary, стр. 92 · /vampire_show",
+            Text = "Лист персонажа по VtM V20 Anniversary, стр. 82 · /vampire_show",
         };
 
         return eb.Build();
@@ -260,7 +260,7 @@ public static class VampireSheetEmbed
         });
     }
 
-    // ─── Шапка листа: три inline-колонки (V20 стр. 92, «Идентификация») ──
+    // ─── Шапка листа: три inline-колонки (V20 стр. 82, «Идентификация») ──
         //
         // Колонка 1: имя + игрок + хроника
         // Колонка 2: натура + маска + амплуа
@@ -615,7 +615,7 @@ public static class VampireSheetEmbed
         (c.ActiveAtavismEntries != null && c.ActiveAtavismEntries.Count > 0)
         || (c.ActiveAtavisms != null && c.ActiveAtavisms.Count > 0);
 
-    /// <summary>Колонка «Здоровье»: V20 стр. 92 в виде таблицы 3×7 (статус, штраф, ячейка). Изъян и Опыт вынесены в отдельные блоки ниже.</summary>
+    /// <summary>Колонка «Здоровье»: V20 стр. 82 в виде таблицы 3×7 (статус, штраф, ячейка). Изъян и Опыт вынесены в отдельные блоки ниже.</summary>
     public static string BuildHealthTableV20(HealthState h)
     {
         return VampireHealthEmbed.BuildHealthTableRows(h);

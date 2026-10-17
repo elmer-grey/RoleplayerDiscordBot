@@ -30,7 +30,7 @@ public enum VampireWizardStep
     Advantages = 4,
     /// <summary>
     /// Шаг 5.1 — выбор Достоинств и Недостатков (Merits/Flaws).
-    /// По V20 стр. 86 сумма цен Flaws ≤ 7; Merits — без ограничений.
+    /// По V20 стр. 91 сумма цен Flaws ≤ 7; Merits — без ограничений.
     /// Сделан отдельным шагом, чтобы итоговый пул Шага 5.2 уже учитывал
     /// +Flaws/−Merits. Идёт ПЕРЕД <see cref="FinishingTouches"/>.
     /// </summary>

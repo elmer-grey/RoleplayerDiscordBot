@@ -12,7 +12,7 @@ public static partial class VampireFinishingResolver
     /// <summary>Канонический freebie-курс V20 стр. 86.</summary>
     public const int FreebiePool = 15;
 
-    /// <summary>Базовый freebie-пул (V20 стр. 86). Всегда 15.</summary>
+    /// <summary>Базовый freebie-пул (V20 стр. 84: 15 свободных пунктов; расценки покупок — стр. 86). Всегда 15.</summary>
     /// <remarks>
     /// Используйте <see cref="EffectiveFreebiePool"/> для учёта Merits/Flaws.
     /// Эта константа оставлена для обратной совместимости и прямого расчёта
@@ -106,7 +106,7 @@ public static partial class VampireFinishingResolver
     /// Считает ТОЛЬКО траты freebie (по FreebieSpent). Стоимость Merits уже учтена
     /// в <see cref="EffectiveFreebiePool"/> как вычет из потолка, поэтому здесь
     /// не должна учитываться повторно — иначе Merits вычитаются дважды
-    /// (V20 стр. 86: Merits покупаются из того же пула, что и freebie).
+    /// (V20 стр. 91: Merits покупаются из того же пула, что и freebie).
     /// </remarks>
     public static int ConsumedFreebies(VampireCharacter draft)
     {
@@ -124,7 +124,7 @@ public static partial class VampireFinishingResolver
         return sum;
     }
 
-    /// <summary>Эффективный freebie-пул на текущий момент (V20 стр. 86, 92).</summary>
+    /// <summary>Эффективный freebie-пул на текущий момент (V20 стр. 86, 91).</summary>
     /// <remarks>
     /// Формула: 15 (базовый пул) + сумма Flaws − сумма Merits.
     /// Flaws дают бонусные пункты, Merits тратят freebie.

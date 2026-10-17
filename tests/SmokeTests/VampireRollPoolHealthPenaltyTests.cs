@@ -8,7 +8,7 @@ namespace SmokeTests;
 
 /// <summary>
 /// Тесты на авто-штраф здоровья в пуле кубов из RollContext.BuildPool.
-/// V20 стр. 287: штраф за раны вычитается из пула автоматически.
+/// V20 стр. 302: штраф за раны вычитается из пула автоматически.
 /// </summary>
 public class VampireRollPoolHealthPenaltyTests
 {
