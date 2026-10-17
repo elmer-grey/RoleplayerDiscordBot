@@ -33,7 +33,7 @@ public static class VampireDescriptionComponents
             throw new ArgumentException("CharacterId обязателен", nameof(c));
 
         return new ComponentBuilder()
-            .WithButton("Изменить Bio", BuildId(DescriptionAction.Edit, c.CharacterId), ButtonStyle.Primary)
+            .WithButton(            "Изменить биографию", BuildId(DescriptionAction.Edit, c.CharacterId), ButtonStyle.Primary)
             .WithButton("Изменить аватарку", BuildId(DescriptionAction.ChangeAvatar, c.CharacterId), ButtonStyle.Secondary)
             .Build();
     }

@@ -13,6 +13,8 @@ namespace RPBot.VtM
     /// <item><c>vtm_help:&lt;key&gt;</c> для SelectMenu
     /// (выбор конкретной секции).</item>
     /// <item><c>vtm_help:close</c> — кнопка «Закрыть».</item>
+    /// <item><c>vtm_help:nav:&lt;key&gt;</c> — переход к соседней секции.</item>
+    /// <item><c>vtm_help:page:&lt;key&gt;/&lt;pageIndex&gt;</c> — страница каталога.</item>
     /// </list>
     /// <para>Это независимые от VampireSheetComponents id, поэтому
     /// handler регистрируется отдельно в Program.cs.</para>
@@ -21,6 +23,7 @@ namespace RPBot.VtM
     {
         public const string Prefix = "vtm_help";
         public const string ActionClose = "close";
+        public const string ActionPage = "page";
 
         /// <summary>Собрать ActionRow, в котором SelectMenu со списком разделов справки.</summary>
                 public static ActionRowComponent BuildSectionMenuRow(string currentKey)
@@ -78,12 +81,25 @@ namespace RPBot.VtM
         }
 
         /// <summary>
-        /// Полный оверлей под справкой: SelectMenu со списком разделов (верхний ряд) +
-        /// кнопки навигации ◀ / ▶ / Закрыть (нижний ряд). Используется в местах,
-        /// где справка публикуется отдельным сообщением в DM/канале и нужно
-        /// сразу дать пользователю возможность переключаться.
+        /// Полный оверлей под справкой (страница 0 по умолчанию). Используется в местах,
+        /// где справка публикуется отдельным сообщением в DM/канале.
         /// </summary>
         public static MessageComponent BuildHelpOverlay(string currentKey)
+            => BuildFullOverlay(currentKey, 0, VampireHelpEmbed.CalcPageCount(currentKey));
+
+        /// <summary>CustomId кнопки навигации: <c>vtm_help:nav:&lt;key&gt;</c>.</summary>
+        public static string BuildNavId(string sectionKey)
+            => $"{Prefix}:nav:{sectionKey}";
+
+        /// <summary>CustomId кнопки страницы: <c>vtm_help:page:&lt;key&gt;/&lt;pageIndex&gt;</c>.</summary>
+        public static string BuildPageId(string sectionKey, int pageIndex)
+            => $"{Prefix}:{ActionPage}:{sectionKey}/{pageIndex}";
+
+        /// <summary>
+        /// Полный набор рядов под справкой: SelectMenu разделов + ◀/▶ по секциям +
+        /// (если pageCount &gt; 1) ряд страниц «◀ | n/m | ▶» + «Закрыть».
+        /// </summary>
+        public static MessageComponent BuildFullOverlay(string currentKey, int pageIndex, int pageCount)
         {
             var cb = new ComponentBuilder()
                 .WithSelectMenu(BuildMenuBuilder(currentKey));
@@ -107,12 +123,42 @@ namespace RPBot.VtM
                 $"{Prefix}:{ActionClose}",
                 ButtonStyle.Danger);
 
+            if (pageCount > 1)
+            {
+                var pageRow = new ActionRowBuilder();
+                if (pageIndex > 0)
+                    pageRow.WithButton("◀",
+                        BuildPageId(currentKey, pageIndex - 1),
+                        ButtonStyle.Secondary);
+                pageRow.WithButton($"Стр. {pageIndex + 1} из {pageCount}",
+                    BuildPageId(currentKey, pageIndex),
+                    ButtonStyle.Secondary,
+                    disabled: true);
+                if (pageIndex < pageCount - 1)
+                    pageRow.WithButton("▶",
+                        BuildPageId(currentKey, pageIndex + 1),
+                        ButtonStyle.Secondary);
+                cb.AddRow(pageRow);
+            }
+
             return cb.Build();
         }
 
-        /// <summary>CustomId кнопки навигации: <c>vtm_help:nav:&lt;key&gt;</c>.</summary>
-        public static string BuildNavId(string sectionKey)
-            => $"{Prefix}:nav:{sectionKey}";
+        /// <summary>
+        /// Распарсить customId страницы <c>vtm_help:page:&lt;key&gt;/&lt;pageIndex&gt;</c>.
+        /// </summary>
+        public static bool TryParsePage(string sectionArg, out string sectionKey, out int pageIndex)
+        {
+            sectionKey = sectionArg ?? "";
+            pageIndex = 0;
+            var slash = sectionKey.LastIndexOf('/');
+            if (slash <= 0 || slash >= sectionKey.Length - 1)
+                return false;
+            if (!int.TryParse(sectionKey.Substring(slash + 1), out pageIndex))
+                return false;
+            sectionKey = sectionKey.Substring(0, slash);
+            return pageIndex >= 0;
+        }
 
         /// <summary>Попробовать распарсить customId кнопки/меню справки.</summary>
         public static bool TryParse(string customId, out string action, out string sectionKey)

@@ -526,9 +526,13 @@ public sealed class VampireCharacter
 #pragma warning disable CS0618 // Willpower/WillpowerPoints устарели для листа, но используются runtime-кнопкой «Воля».
         public void EnsureWillpowerPointsValid()
         {
-            if (Willpower < 0) Willpower = 0;
+            // П.6 баг-репорта: потолок запаса воли — не жёстко 5, а
+            // Смелость + WillpowerBonus (кэп 1..10). Раньше клампили к
+            // устаревшему полю Willpower (по умолчанию 5), и персонаж с
+            // «Смелость 5 + свободные пункты → Воля 8» видел запас 5/5.
+            var ceiling = VampireFinishingResolver.ComputeWillpower(this);
             if (WillpowerPoints < 0) WillpowerPoints = 0;
-            if (WillpowerPoints > Willpower) WillpowerPoints = Willpower;
+            if (WillpowerPoints > ceiling) WillpowerPoints = ceiling;
         }
 #pragma warning restore CS0618
 

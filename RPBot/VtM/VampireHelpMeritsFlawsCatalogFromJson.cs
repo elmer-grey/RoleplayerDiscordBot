@@ -196,7 +196,7 @@ public static class VampireHelpMeritsFlawsCatalogFromJson
             key: "merits_flaws",
             title: "Достоинства и Недостатки",
             topic: string.IsNullOrEmpty(doc.Topic)
-                ? "Merits / Flaws V20 (Приложение, 163 позиции)"
+                ? "Достоинства и недостатки V20 (Приложение, 163 позиции)"
                 : doc.Topic,
             lead: doc.Lead,
             items: items);

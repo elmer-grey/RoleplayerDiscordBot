@@ -61,6 +61,17 @@ namespace RPBot.VtM
                     case "nav":
                         await RenderAsync(component, sectionKey, storage, deferred);
                         return;
+                    case "page":
+                    {
+                        // customId: vtm_help:page:<key>/<pageIndex>
+                        if (!VampireHelpComponents.TryParsePage(sectionKey, out var pageSection, out var pageIndex))
+                        {
+                            await component.RespondAsync("⚠️ Не удалось определить страницу справки.", ephemeral: true);
+                            return;
+                        }
+                        await RenderAsync(component, pageSection, storage, deferred, pageIndex);
+                        return;
+                    }
                     case "close":
                         try { await component.Message.DeleteAsync(); }
                         catch { /* Удалено / нет прав — игнор. */ }
@@ -86,30 +97,24 @@ namespace RPBot.VtM
                         SocketMessageComponent component,
                         string sectionKey,
                         VampireStorage storage,
-                        bool deferred)
+                        bool deferred,
+                        int pageIndex = 0)
         {
-                        var character = TryFindCharacter(component, storage);
-                        var embed = VampireHelpEmbed.Build(sectionKey, character);
-                        var prev = GetPrevKey(sectionKey);
-                        var next = GetNextKey(sectionKey);
-                        bool prevIsCurrent = string.Equals(prev, sectionKey, System.StringComparison.OrdinalIgnoreCase);
-                        bool nextIsCurrent = string.Equals(next, sectionKey, System.StringComparison.OrdinalIgnoreCase);
+            // П.8 (раздельные хелпы): на сервере — общая информация по секции;
+            // персональные значения («Твои значения») подмешиваем только в DM.
+            var isDm = !component.GuildId.HasValue;
+            var character = isDm ? TryFindCharacter(component, storage) : null;
 
-                        var cb = new ComponentBuilder()
-                            .WithSelectMenu(VampireHelpComponents.BuildMenuBuilder(sectionKey));
-                        // Не добавляем prev/next если они совпадают с текущей секцией
-                        // — это вызывает COMPONENT_CUSTOM_ID_DUPLICATED у Discord.
-                        if (!prevIsCurrent)
-                            cb.WithButton("◀ Назад",
-                            VampireHelpComponents.BuildNavId(prev),
-                            ButtonStyle.Secondary);
-                        if (!nextIsCurrent)
-                            cb.WithButton("Вперёд ▶",
-                            VampireHelpComponents.BuildNavId(next),
-                            ButtonStyle.Secondary);
-                        cb.WithButton("Закрыть",
-                            $"{VampireHelpComponents.Prefix}:{VampireHelpComponents.ActionClose}",
-                            ButtonStyle.Danger);
+            // Clamp pageIndex за границами (кнопки от другой секции/устаревший пост).
+            int pageCount = VampireHelpEmbed.CalcPageCount(sectionKey);
+            if (pageIndex < 0) pageIndex = 0;
+            if (pageIndex >= pageCount) pageIndex = pageCount - 1;
+
+            var embed = VampireHelpEmbed.Build(sectionKey, character, pageIndex);
+            // Персональный режим пагинации не имеет — pageCount = 1.
+            var cb = character != null
+                ? VampireHelpComponents.BuildFullOverlay(sectionKey, 0, 1)
+                : VampireHelpComponents.BuildFullOverlay(sectionKey, pageIndex, pageCount);
 
             // Не создаём новое сообщение при каждом нажатии: правим
             // то же сообщение, к которому привязаны кнопки.
@@ -129,7 +134,7 @@ namespace RPBot.VtM
                     await component.ModifyOriginalResponseAsync(m =>
                     {
                         m.Embed = embed;
-                        m.Components = cb.Build();
+                        m.Components = cb;
                     });
                 }
                 else
@@ -137,14 +142,14 @@ namespace RPBot.VtM
                     await component.UpdateAsync(m =>
                     {
                         m.Embed = embed;
-                        m.Components = cb.Build();
+                        m.Components = cb;
                     });
                 }
             }
             catch
             {
                 // Фолбэк: исходное сообщение недоступно (например, удалено).
-                try { await component.FollowupAsync(embed: embed, components: cb.Build(), ephemeral: true); }
+                try { await component.FollowupAsync(embed: embed, components: cb, ephemeral: true); }
                 catch { /* token expired / unknown interaction */ }
             }
         }
@@ -161,34 +166,6 @@ namespace RPBot.VtM
             {
                 return null;
             }
-        }
-
-        private static string GetPrevKey(string current)
-        {
-            var sections = VampireHelpCatalog.AllSections();
-            int idx = -1;
-            for (int i = 0; i < sections.Count; i++)
-                if (string.Equals(sections[i].Key, current, System.StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            return idx > 0 ? sections[idx - 1].Key : sections[0].Key;
-        }
-
-        private static string GetNextKey(string current)
-        {
-            var sections = VampireHelpCatalog.AllSections();
-            int idx = -1;
-            for (int i = 0; i < sections.Count; i++)
-                if (string.Equals(sections[i].Key, current, System.StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            if (idx < 0) return sections[0].Key;
-            if (idx >= sections.Count - 1) return sections[^1].Key;
-            return sections[idx + 1].Key;
         }
     }
 }

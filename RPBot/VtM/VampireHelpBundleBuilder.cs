@@ -78,13 +78,15 @@ public static class VampireHelpBundleBuilder
 
         var mfLines = BuildMeritsFlawsLines(c);
         if (mfLines.Count > 0)
-            result["merits_flaws"] = TrimString("Merits / Flaws:\n" + string.Join("\n", mfLines));
+            result["merits_flaws"] = TrimString("Достоинства и недостатки:\n" + string.Join("\n", mfLines));
 
         if (!string.IsNullOrWhiteSpace(c.Clan))
         {
             var clanItems = VampireHelpClansCatalog.BuildSection().Items;
+            // Ключ c.Clan — «Вентру», имя каталога — «Вентру (Ventrue)»:
+            // сравниваем часть до скобок, иначе матч не найдётся.
             var hint = clanItems.FirstOrDefault(i =>
-                string.Equals(i.Name, c.Clan, System.StringComparison.OrdinalIgnoreCase));
+                string.Equals(NameBeforeParens(i.Name), NameBeforeParens(c.Clan), System.StringComparison.OrdinalIgnoreCase));
             var desc = hint?.Description ?? "Клановые особенности — см. книгу V20.";
             result["clans"] = $"Клан **{c.Clan}** — {desc}";
         }
@@ -395,4 +397,10 @@ public static class VampireHelpBundleBuilder
     }
 
     private static string Trim(StringBuilder sb) => TrimString(sb.ToString());
+
+    private static string NameBeforeParens(string name)
+    {
+        var idx = name.IndexOf('(');
+        return idx >= 0 ? name[..idx].Trim() : name.Trim();
+    }
 }

@@ -400,7 +400,7 @@ public sealed class VampireRollButtonHandler
             BuildHybridBreakdown(newRegular, hungerDice ?? Array.Empty<int>(), specialization, hybrid),
             inline: false);
         eb.AddField("Итог",
-            $"**{hybrid.Label}** — {hybrid.Total} успехов",
+            $"**{hybrid.Label()}** — {hybrid.Total} успехов",
             inline: true);
         return eb.Build();
     }
@@ -559,7 +559,7 @@ public sealed class VampireRollButtonHandler
             inline: false);
         eb.AddField(
             "Итог",
-            $"**{hybridRepeat.Label}** — {hybridRepeat.Total} успехов" +
+            $"**{hybridRepeat.Label()}** — {hybridRepeat.Total} успехов" +
             (!string.IsNullOrEmpty(snapshot.Specialization)
                 ? $" (с учётом специализации «{snapshot.Specialization}», 10 = 2)"
                 : ""),

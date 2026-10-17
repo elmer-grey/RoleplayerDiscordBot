@@ -27,7 +27,7 @@ public class VampireDescriptionComponentsTests
         var c = NewCharacter();
         var (_, buttons) = Unwrap(VampireDescriptionComponents.Build(c));
         Assert.Equal(2, buttons.Length);
-        Assert.Equal("Изменить Bio", buttons[0].Label);
+        Assert.Equal("Изменить биографию", buttons[0].Label);
         Assert.Equal("Изменить аватарку", buttons[1].Label);
     }
 

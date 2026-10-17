@@ -5354,7 +5354,6 @@ await Task.CompletedTask;
                         {
                             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора приоритета: {ex.Message}");
                         }
-                        await component.FollowupEphemeralAsync($"✅ Приоритет установлен: {priority.HumanName()}.", delaySeconds: 5);
                     }
                     catch (Exception ex)
                     {
@@ -5441,7 +5440,6 @@ await Task.CompletedTask;
                                         {
                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора атрибута: {ex.Message}");
                                         }
-                                        await component.FollowupEphemeralAsync($"✅ Выбран атрибут: {attrName}.", delaySeconds: 5);
                                     }
                                     catch (Exception ex)
                                     {
@@ -5528,7 +5526,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 3 после выбора приоритета: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Приоритет способностей установлен: {priority.HumanName()}.", delaySeconds: 5);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -5625,7 +5622,6 @@ await Task.CompletedTask;
                                                                 VampireAbilityGroup.Knowledges => "Знания",
                                                                 _ => newGroup.ToString()
                                                             };
-                                                            await component.FollowupEphemeralAsync($"✅ Активная группа: {groupLabel}.", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -5715,7 +5711,6 @@ await Task.CompletedTask;
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 3 после выбора способности: {ex.Message}");
                                                             }
 
-                                                            await component.FollowupEphemeralAsync($"✅ Способность: {abilityName}.", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -5885,7 +5880,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после выбора факта: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Активный факт: «{bgName}».", delaySeconds: 1);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6009,7 +6003,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после действия: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ {okLabel}: {dec.Message}", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6084,7 +6077,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.3 после select: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Активная добродетель: «{virtueName}».", delaySeconds: 5);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6482,8 +6474,6 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после добавления ДиН: {ex.Message}");
                                                                                                                         }
-                                                                                                                        if (interactionAlive)
-                                                                                                                            await component.FollowupEphemeralAsync($"✅ {mfDec.Message}", delaySeconds: 3);
                                                                                                                     }
                                                                                                                     catch (Exception ex)
                                                                                                                     {
@@ -6857,7 +6847,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после pick target: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Категория выбрана: {VampireFinishingResolver.TargetName(target, session.Draft)}", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6936,7 +6925,6 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после pick subgroup: {ex.Message}");
                                                             }
-                                                            await component.FollowupEphemeralAsync($"✅ Подгруппа: {session.FinishingSubgroup}", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -7076,7 +7064,6 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после apply field: {ex.Message}");
                                                                                                                         }
-                                                                                                                        await component.FollowupEphemeralAsync($"{verb} {dec.Message}", delaySeconds: 3);
                                                         }
                                                         catch (Exception ex)
                                                         {

@@ -14,7 +14,7 @@ public static class VampireHelpAbilitiesCatalog
     public static VampireHelpSection BuildSection() => new VampireHelpSection(
         key: "abilities",
         title: "Способности",
-        topic: "Talents / Skills / Knowledges (шпаргалка)",
+        topic: "Таланты / Навыки / Знания (шпаргалка)",
         lead:
             "**Таланты** — интуитивные способности, опираются на Восприятие/Ловкость/Обаяние/Силу/Хитрость.\n" +
             "**Навыки** — приобретённые тренировкой, опираются на Ловкость/Восприятие/Обаяние.\n" +

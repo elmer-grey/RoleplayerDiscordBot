@@ -160,12 +160,16 @@ public static class VampireStartService
         result.Upgrades.Add(("help_attributes", VampireHelpAttributesCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("help_backgrounds", VampireHelpBackgroundsCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("help_disciplines", VampireHelpDisciplinesCatalog.UpgradeIfStale()));
+        result.Upgrades.Add(("help_merits_flaws", VampireHelpMeritsFlawsCatalogFromJson.UpgradeIfStale()));
         result.Upgrades.Add(("help_virtues", VampireHelpVirtuesCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("help_willpower_health", VampireHelpWillpowerHealthCatalog.UpgradeIfStale()));
 
         // ─── Шаг 3. Тестовый персонаж в DM. ──────────────────────────────
         var dm = await command.User.CreateDMChannelAsync();
         var testChar = BuildTestCharacter(command.User);
+        // Воля: потолок = Смелость (ComputeWillpower, кэп 1..10); запас
+        // стартует полным — лист сразу показывает согласованную «Воля 3/3».
+        testChar.WillpowerPoints = VampireFinishingResolver.ComputeWillpower(testChar);
         var eb = VampireSheetEmbed.Build(testChar);
 
         // Удаляем предыдущий тестовый лист этого пользователя, чтобы DM
@@ -250,11 +254,12 @@ public static class VampireStartService
     ///         Лидерстве; 1 в Запугивании), Навыки=9 (по 3 в Скрытности и
     ///         Этикете; по 1 в Вождении, Фехтовании, Ремесле),
     ///         Знания=5 (по 2 в Оккультизме и Расследовании; 1 в Политике).</item>
-    ///   <item>Дисциплина: Доминирование 1 (клановый).</item>
-    ///   <item>Добродетели: Совесть 2, Самоконтроль 2, Смелость 2.</item>
-    ///   <item>Факты (5/5): Стадо 2, Богатство 1, Союзники 1, Влияние 1.</item>
-    ///   <item>Специализация: Ремесло → кузнечное дело.</item>
-    ///   <item>Воля = Смелость = 2. Человечность = Совесть + Самоконтроль = 4.</item>
+    ///   <item>Дисциплина: Доминирование 3 (клановая, все 3 клан-пункта).</item>
+    ///   <item>Добродетели: Совесть 4, Самоконтроль 3, Смелость 3 (база 1+пул 7).</item>
+    ///   <item>Факты (5/5): Стадо 3, Богатство 1, Союзники 1.</item>
+    ///   <item>Специализация: Сила → фехтование тяжёлым оружием (Сила = 5).</item>
+    ///   <item>Воля = Смелость = 3 (потолок ComputeWillpower, кэп 1..10).
+    ///         Человечность = Совесть + Самоконтроль = 7.</item>
     ///   <item>Здоровье: 7 пустых ячеек (V20 шкала фиксирована).</item>
     ///   <item>Клановый изъян Ventrue: утончённый вкус.</item>
     /// </list>
@@ -347,15 +352,17 @@ public static class VampireStartService
 
         // Добродетели: V20 (стр. 103) — у каждой добродетели уже есть 1
         // пункт, поверх распределяется **7 очков приоритета** между
-        // Совестью/Самоконтролем (Смелость — отдельно, +1 за поколение).
-        // Потолок старта = 5. Сумма Совесть+Самоконтроль = 1+1+7 = 9.
-        // Тестовый набор: Совесть 5 (1+4), Самоконтроль 4 (1+3),
-        // Смелость 1 (база). Сумма = 5+4 = 9.
+        // Совестью/Самоконтролем/Смелостью (потолок добродетели 5).
+        // Сумма Совесть+Самоконтроль = Человечность = 4+3 = 7.
+        // Тестовый набор (база 1×3 + пул 7, распределено 3/2/2):
+        // Совесть 4 (1+3), Самоконтроль 3 (1+2), Смелость 3 (1+2).
+        // Воля = Смелость + бонус freebie = 3; WillpowerPoints выставляются
+        // в RunAsync через ComputeWillpower — потолок больше не залочен на 5.
         Virtues = new System.Collections.Generic.Dictionary<string, int>
         {
-            [VampireParameterCatalog.VirtueConscience] = 5,
-            [VampireParameterCatalog.VirtueSelfControl] = 4,
-            [VampireParameterCatalog.VirtueCourage] = 1,
+            [VampireParameterCatalog.VirtueConscience] = 4,
+            [VampireParameterCatalog.VirtueSelfControl] = 3,
+            [VampireParameterCatalog.VirtueCourage] = 3,
         },
 
         // Факты биографии (5 очков): 3 + 1 + 1 = 5.
@@ -368,12 +375,11 @@ public static class VampireStartService
             ["Союзники"] = 1,
         },
 
-        // Специализации: на характеристики (≥4) и на способности (≥4).
-        // Лист показывает специализацию при value ≥ 4.
+        // Специализация: только для характеристик и способностей с рангом ≥ 4
+        // (лист показывает её при value ≥ 4). В тест-листе «Сила» = 5.
         Specializations = new System.Collections.Generic.Dictionary<string, string>
         {
             ["Сила"] = "фехтование тяжёлым оружием",
-            ["Ремесло"] = "кузнечное дело",
         },
 
         // Достоинства (Merits) — 7 очков на старте. Имена — канон V20.
@@ -411,99 +417,88 @@ public static class VampireStartService
     /// Бросаем 5 кубов: 3 regular + 2 hunger. Значения фиксированы
     /// (regular: 1, 6, 10; hunger: 1, 10) — наглядный кейс.
     ///
-    /// Правила (V20-гибрид):
-    ///   • regular: единицы едят ЛЮБОЙ успех (6–9, 10, в т.ч. удвоенный
-    ///     от специализации). Специализация удваивает 10 (V20 стр. 286).
-    ///   • hunger: голодные 10 = +1, 1 = Bestial Failure. Специализация
-    ///     в hunger НЕ действует (в V5 это правило, в V20 специализация
-    ///     ограничена regular-пулом — в обоих случаях в hunger-кубах
-    ///     удвоения 10 нет).
-    ///   • Mutual crit (X+10 в обоих пулах) кидает bonus-куб.
+    /// Оценка строго по эталону <c>files/hybrid-roll-v20v5-v2.md</c>:
+    ///   1. Сырые: regular ≥6, hunger ≥6 → reg_raw / hun_raw.
+    ///   2. Кровавая проверка (по СЫРЫМ, до отмен): reg_raw&gt;0 + голодная
+    ///      10 → 🩸 Кровавый триумф (выход); reg_raw=0 + голодная 1 →
+    ///      🩸 Кровавый провал (выход).
+    ///   3. Специализация (только не-кровавой): каждая 10 = 2 успеха.
+    ///   4. Отмена «1» с приоритетом «свой пул → чужой».
+    ///   5. V20-ступени / Провал / Неудача (total==0: sum_ones vs sum_raw).
     ///
-    /// Специализация в тесте: «Сила» = 1+4 = 5 (есть, в листе показана).
-    /// regular 10 = 2 успеха, regular 6 = 1 успех (сырой: 3), regular 1
-    /// ест 1 успех → regular = 2.
-    /// hunger 10 = 1 успех, hunger 1 = Bestial (−1).
-    /// Итого: **2 успеха** + 🩸 Bestial Failure.
+    /// Для тест-кейса [1, 6, 10] + [1, 10]: reg_raw=2, hun_raw=1 →
+    /// обычные успехи есть + голодная 10 → 🩸 Кровавый триумф сразу;
+    /// Total = 2 + 1 = 3 (отмены и специализация не применяются).
+    /// Bonus-куб mutual-crit — НЕ эталон (это остаток старой V5-семантики),
+    /// в гибридной системе его нет.
     /// </summary>
     private static (Embed Embed, IReadOnlyList<FileAttachment>? Attachments) BuildTestRollEmbed(IUser user)
     {
         // Фиксированные значения — чтобы админ видел ожидаемый результат.
-        // regular [1, 6, 10] + hunger [1, 10] → есть и X, и 10 в обоих
-        // пулах → mutual crit → бросаем bonus-куб (6 — тоже константа).
+        // regular [1, 6, 10] + hunger [1, 10] → reg_raw=2, hun_raw=1 →
+        // голодная 10 при reg_raw>0 → Кровавый триумф (эталон v2, шаг 2).
         var regularDice = new[] { 1, 6, 10 };
         var hungerDice = new[] { 1, 10 };
-        const int BonusDie = 6;
 
         // Специализация «Сила» в тест-листе есть (Сила = 5, шкала
-        // поднята 1+4 от базы, видна в листе). Удвоение применяется
-        // к regular-10, в hunger-пул специализация не идёт.
+        // поднята 1+4 от базы, видна в листе). В кровавый выход она
+        // не входит — Total = сырые обычные + сырые голодные.
         const string Spec = "Сила";
-        // Используем гибридную оценку V20+V5 v2, чтобы вывод совпадал
-        // с реальным /vampire_roll (regular+hunger+специализация+отмены).
-        // EvaluateV5 здесь оставлен как fallback для старых визуальных
-        // элементов (regular/hunger-разбиение), но число успехов и label
-        // идут от EvaluateHybrid.
         var hybrid = VampireDicePool.EvaluateHybrid(regularDice, hungerDice, Spec);
-        var roll = VampireDicePool.EvaluateV5(regularDice, hungerDice, bonusDie: BonusDie);
 
         var eb = new EmbedBuilder
         {
-            Title = "🎲 Тестовый бросок (5d10 + bonus)",
+            Title = "🎲 Тестовый бросок (5d10)",
             Color = new Color(0x808080),
             Description =
                 $"Автоматический тестовый бросок, отправленный {user.Mention} " +
                 $"через `/vampire_start`. Если ты это видишь — VtM-модуль живой, " +
                 $"кубики кидаются, канал VtMRollChannelID работает.\n" +
-                $"**Фикс. значения:** regular = `1, 6, 10`, hunger = `1, 10`, bonus = `6` " +
-                $"(взаимный крит X+10 в обоих пулах). Специализация в regular-пуле: `Сила`.\n" +
-                $"Итог: **{hybrid.Label}** — {hybrid.Total} успехов.",
+                $"**Фикс. значения:** обычные = `1, 6, 10`, голодные = `1, 10`. " +
+                $"Специализация обычного пула: `Сила`.\n" +
+                $"Итог: **{hybrid.Label()}** — {hybrid.Total} успехов.",
         };
 
-        // Кубики regular.
+        // Кубики обычные.
         eb.AddField(
-            "⚪ Regular",
-            FormatDice(roll.RegularDice),
+            "⚪ Обычные кубики",
+            FormatDice(regularDice),
             inline: false);
 
-        // Кубики hunger.
+        // Кубики голода.
         eb.AddField(
-            "🩸 Hunger",
-            FormatDice(roll.HungerDice),
+            "🩸 Голодные кубики",
+            FormatDice(hungerDice),
             inline: false);
 
-        // Доп. кубик — кидается, если и в regular, и в hunger есть и X, и 10.
-        eb.AddField(
-            "🎲 Bonus",
-            $"**{BonusDie}**" + (BonusDie >= VampireDicePool.SuccessThreshold ? " (успех)" : ""),
-            inline: false);
-
-        // Флаги результата.
-        var flags = new List<string>();
-        if (roll.IsMessyCritical) flags.Add("🩸 Messy Critical");
-        if (roll.IsBestialFailure) flags.Add("🩸 Bestial Failure");
-        if (roll.IsBotch) flags.Add("☠️ Ботч");
-
-        // V20-гибрид: regular 10 удваивается (специализация «Сила»),
-        // единицы едят успехи в обоих пулах.
-        // regular: 10 удвоена (2) + 6 (1) − X (1) = 2
-        // hunger:  10 (1) + 1 (-1) = 0
-        // bonus-куб 6 (mutual crit) — даёт +1 успех в mutual-пул, но
-        // здесь показываем V20-hybrid (без mutual-crit), bonus не учтён.
-        int regTens = regularDice.Count(d => d == 10);
-        int regSixes = regularDice.Count(d => d >= 6 && d < 10);
-        int regOnes = regularDice.Count(d => d == 1);
-        int regGross = regTens * 2 + regSixes;
-        int regNet = Math.Max(0, regGross - regOnes);
-        int hungTens = hungerDice.Count(d => d == 10);
-        int hungOnes = hungerDice.Count(d => d == 1);
-        int hungNet = hungTens - hungOnes;
-
+        // Пошаговый разбор по эталону files/hybrid-roll-v20v5-v2.md:
+        // сырые → кровавая проверка → специализация → отмены → ступени.
         var resultValue = new StringBuilder();
-        if (hybrid.Total > 0) resultValue.Append("✅ Успех: **").Append(hybrid.Total).Append("**");
-        else resultValue.Append("⚪ Провал: 0 успехов");
-        if (flags.Count > 0) resultValue.Append(" (").Append(string.Join(", ", flags)).Append(')');
-        resultValue.Append($" _(regular: {regNet}, hunger: {hungNet}, bonus: {BonusDie})_");
+        resultValue.Append("• Сырые: обычные ")
+            .Append(hybrid.RegRaw).Append(", голодные ")
+            .Append(hybrid.HunRaw).Append('.');
+        if (hybrid.IsMessy)
+        {
+            resultValue.AppendLine()
+                .Append("• Кровавая проверка (по сырым, до отмен): ")
+                .Append(hybrid.Outcome == HybridOutcome.MessyTriumph
+                    ? "обычные успехи есть + голодная 10 → выход 🩸 Кровавый триумф"
+                    : "обычных успехов нет + голодная 1 → выход 🩸 Кровавый провал")
+                .Append(". Отмены и специализация не применяются.");
+        }
+        else
+        {
+            if (hybrid.SpecBonus > 0)
+            {
+                resultValue.AppendLine()
+                    .Append("• Специализация «").Append(Spec).Append("»: +")
+                    .Append(hybrid.SpecBonus).Append(" (каждая 10 считается дважды).");
+            }
+            resultValue.AppendLine()
+                .Append("• После отмен единиц: обычные ")
+                .Append(hybrid.RegAfter).Append(", голодные ")
+                .Append(hybrid.HunAfter).Append('.');
+        }
 
         eb.AddField("📊 Результат", resultValue.ToString(), inline: false);
 
@@ -514,11 +509,11 @@ public static class VampireStartService
             Text = "VtM V20 /vampire_start — проверка канала VtMRollChannelID.",
         };
 
-        // PNG-кубы: regular + hunger + bonus, склеенные в одну горизонтальную
-        // полосу (в одну строку). Если файлов нет — остаётся текстовая форма.
+        // PNG-кубы: regular + hunger одной горизонтальной полосой.
+        // Если файлов нет — остаётся текстовая форма.
         var missing = new List<int>();
         var strip = VampireDiceImageProvider.BuildStrip(
-            regularDice, hungerDice, bonusDie: BonusDie, missing: missing);
+            regularDice, hungerDice, missing: missing);
         IReadOnlyList<FileAttachment>? attachments = null;
         if (strip is FileAttachment s)
         {

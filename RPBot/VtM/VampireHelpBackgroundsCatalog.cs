@@ -181,7 +181,9 @@ public static class VampireHelpBackgroundsCatalog
     }
 
     /// <summary>
-    /// Найти запись фона по русскому имени (например, «Союзники» в «Allies (Союзники)»).
+    /// Найти запись фона по русскому имени (например, «Союзники» из «Союзники (Allies)»).
+    /// Формат имён — «Русское (English)», но для устойчивости к старым данным
+    /// русская часть определяется по кириллице (до скобок или внутри скобок).
     /// Регистронезависимо. null если не нашли.
     /// </summary>
     public static VampireHelpItem? FindByRussianName(string? russianName)
@@ -190,21 +192,35 @@ public static class VampireHelpBackgroundsCatalog
         var needle = russianName.Trim();
         foreach (var item in BuildSection().Items)
         {
-            var name = item.Name ?? "";
-            // Извлекаем русскую часть из скобок. Если скобок нет — сравниваем по всему Name.
-            var open = name.IndexOf('(');
-            var close = name.LastIndexOf(')');
-            if (open >= 0 && close > open)
-            {
-                var ru = name.Substring(open + 1, close - open - 1).Trim();
-                if (string.Equals(ru, needle, System.StringComparison.OrdinalIgnoreCase))
-                    return item;
-            }
-            else if (string.Equals(name, needle, System.StringComparison.OrdinalIgnoreCase))
-            {
-                return item;
-            }
+            if (MatchesRussianName(item.Name, needle)) return item;
         }
         return null;
+    }
+
+    private static bool MatchesRussianName(string? name, string needle)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (string.Equals(name, needle, System.StringComparison.OrdinalIgnoreCase))
+            return true;
+        var open = name.IndexOf('(');
+        var close = name.LastIndexOf(')');
+        if (open >= 0 && close > open)
+        {
+            var before = name.Substring(0, open).Trim();
+            var inside = name.Substring(open + 1, close - open - 1).Trim();
+            // Русской считается та часть, где есть кириллица.
+            var ru = HasCyrillic(before) ? before : (!string.IsNullOrEmpty(inside) && HasCyrillic(inside) ? inside : before);
+            if (string.Equals(ru, needle, System.StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasCyrillic(string text)
+    {
+        foreach (var ch in text)
+            if (ch >= 'а' && ch <= 'я' || ch >= 'А' && ch <= 'Я' || ch == 'ё' || ch == 'Ё')
+                return true;
+        return false;
     }
 }

@@ -99,7 +99,7 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
         {
             CharacterId = Guid.NewGuid(),
             PlayerId = 1UL,
-            Willpower = 5,
+            Virtues = new Dictionary<string, int> { [VampireParameterCatalog.VirtueCourage] = 3 },
             WillpowerPoints = 3,
         };
         ch.EnsureWillpowerPointsValid();
@@ -120,14 +120,14 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
         {
             CharacterId = Guid.NewGuid(),
             PlayerId = 1UL,
-            Willpower = 5,
+            Virtues = new Dictionary<string, int> { [VampireParameterCatalog.VirtueCourage] = 5 },
             WillpowerPoints = 5,
         };
         ch.EnsureWillpowerPointsValid();
         Assert.Equal(5, ch.WillpowerPoints);
 
-        // Восстанавливать нечего.
-        var canRestore = ch.WillpowerPoints < ch.Willpower;
+        // Восстанавливать нечего (потолок = Смелость).
+        var canRestore = ch.WillpowerPoints < VampireFinishingResolver.ComputeWillpower(ch);
         Assert.False(canRestore);
     }
 

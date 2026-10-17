@@ -277,7 +277,6 @@ public sealed class VampireCommands
                                 VampireCreateResolver.ApplyConceptField(session.Draft, "generation", "13");
                             }
                             await ApplyConceptStepEditAsync(component, session);
-                            await component.FollowupEphemeralAsync("✓ Поколение сброшено на 13.", delaySeconds: 2);
                             return;
 
                         case VampireWizardAction.SkipBio:
@@ -346,9 +345,6 @@ public sealed class VampireCommands
                                     return;
                                 }
                                             await CommitDraftAsync(component, session);
-                                            await component.FollowupEphemeralAsync(
-                                                "✅ Шаг 3 (способности) сохранён. Переходим к Шагу 4 (преимущества).",
-                                                delaySeconds: 5);
                                             try
                                             {
                                                 var dm = await component.User.CreateDMChannelAsync();
@@ -368,9 +364,6 @@ public sealed class VampireCommands
                                                     "❌ Шаг 2 ещё не завершён. Распределите все 15 пунктов по приоритету 7/5/3.");
                                                 return;
                                             }
-                                            await component.FollowupEphemeralAsync(
-                                                "✅ Шаг 2 (характеристики) сохранён. Переходим к Шагу 3 (способности).",
-                                                delaySeconds: 5);
                                             await CommitDraftAsync(component, session);
                                             try
                                             {
@@ -398,9 +391,6 @@ public sealed class VampireCommands
                                 return;
                             }
                             // Переход 1 → 2: рендерим Шаг 2 в DM.
-                            await component.FollowupEphemeralAsync(
-                                "✅ Шаг 1 сохранён. Переходим к Шагу 2 (характеристики).",
-                                delaySeconds: 5);
                             await CommitDraftAsync(component, session);
                             try
                             {
@@ -894,9 +884,6 @@ public sealed class VampireCommands
                                                             session.AdvantagesSubStep = VampireWizardAdvantagesSubStep.Backgrounds;
                                                             session.BackgroundSelected = null;
                                                         }
-                                                        await component.FollowupEphemeralAsync(
-                                                            "✅ Шаг 4.1 (дисциплины) сохранён. Переходим к Шагу 4.2 (факты).",
-                                                            delaySeconds: 5);
                                                         try
                                                         {
                                                             var dm = await component.User.CreateDMChannelAsync();
@@ -953,9 +940,6 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.2→4.3: {ex.Message}");
                                                         }
-                                                        await component.FollowupEphemeralAsync(
-                                                            "✅ Шаг 4.2 (факты) сохранён. Переходим к Шагу 4.3 (добродетели).",
-                                                            delaySeconds: 5);
                                                         return;
                                                     }
 
@@ -996,12 +980,13 @@ public sealed class VampireCommands
                                                         await session.FlushIfDirtyAsync();
                                                         try
                                                         {
-                                                            // Кеш DM-канала + ModifyAsync вместо Render (delete+send).
+                                                            // П.3 баг-репорта: Шаг 5.1 открывается НОВЫМ сообщением
+                                                            // (старое сообщение 4.3 удаляется), чтобы после
+                                                            // завершения создания лист персонажа оказался самым
+                                                            // последним сообщением в ЛС. Внутри самого Шага 5.1
+                                                            // продолжаем пользоваться ModifyMeritsFlawsStepAsync.
                                                             var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                            await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                            await component.FollowupEphemeralAsync(
-                                                                "✅ Шаг 4 сохранён. Открыт Шаг 5.1 «Достоинства и Недостатки».",
-                                                                delaySeconds: 5);
+                                                            await VampireWizardDmHandler.RenderMeritsFlawsStepAsync(dm, session);
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -1122,8 +1107,6 @@ public sealed class VampireCommands
                                                             BotLogger.Warn(LogCategory.Discord,
                                                                 $"Не удалось удалить диалог ConfirmResetFinishing: {delEx.Message}");
                                                         }
-                                                        await component.FollowupEphemeralAsync(
-                                                            $"🧹 Свободные пункты возвращены в пул ({VampireFinishingResolver.EffectiveFreebiePool(session.Draft)}/{VampireFinishingResolver.EffectiveFreebiePool(session.Draft)}).", delaySeconds: 3);
                                                         return;
                                                     }
 
@@ -1205,8 +1188,6 @@ public sealed class VampireCommands
                                                                                                         {
                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после удаления: {ex.Message}");
                                                                                                         }
-                                                                                                        await component.FollowupEphemeralAsync(
-                                                                                                            $"🗑 Удалено: {dec.Message}", delaySeconds: 3);
                                                                                                         return;
                                                                                                     }
 
@@ -1309,8 +1290,6 @@ public sealed class VampireCommands
                                                                                                             BotLogger.Warn(LogCategory.Discord,
                                                                                                                 $"Не удалось удалить диалог ConfirmResetMfStep: {delEx.Message}");
                                                                                                         }
-                                                                                                        await component.FollowupEphemeralAsync(
-                                                                                                            "🧹 Достоинства и Недостатки очищены. Свободные очки вернулись в пул.", delaySeconds: 3);
                                                                                                         return;
                                                                                                     }
 
@@ -1366,8 +1345,6 @@ public sealed class VampireCommands
                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 5.1→5.2: {ex.Message}");
                                                                                                             await component.FollowupEphemeralAsync("❌ Не удалось открыть Шаг 5.2.", delaySeconds: 3);
                                                                                                         }
-                                                                                                        await component.FollowupEphemeralAsync(
-                                                                                                            "✅ Шаг 5.1 сохранён. Открыт Шаг 5.2 «Свободные пункты».", delaySeconds: 5);
                                                                                                         return;
                                                                                                     }
 
@@ -1402,8 +1379,6 @@ public sealed class VampireCommands
                                                                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5.2→5.1: {ex.Message}");
                                                                                                             await component.FollowupEphemeralAsync("❌ Не удалось вернуться на Шаг 5.1.", delaySeconds: 3);
                                                                                                         }
-                                                                                                        await component.FollowupEphemeralAsync(
-                                                                                                            "↩ Вернулись на Шаг 5.1. Текущие траты Шага 5.2 сохранены.", delaySeconds: 5);
                                                                                                         return;
                                                                                                     }
 
@@ -1439,25 +1414,28 @@ public sealed class VampireCommands
                                                         // GetMessageAsync + ModifyAsync уходят за 3 секунды на медленном DM.
                                                         if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
 
-                                                        // Показываем черновой лист персонажа и две кнопки:
-                                                        // «💾 Сохранить» и «✏ Изменить». Сама генерация
-                                                        // листа — VampireSheetEmbed.Build (тот же, что у
-                                                        // /vampire_show).
+                                                        // П.3 баг-репорта: «внешний вид листа» (черновой/превью)
+                                                        // публикуется ОТДЕЛЬНЫМ сообщением, а сообщение Шага 5.2
+                                                        // удаляется — как и при переходе к итоговому листу.
                                                         try
                                                         {
                                                             var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                            var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                                            if (msg is IUserMessage um)
+                                                            if (session.DmMessageId is ulong oldPreviewId)
                                                             {
-                                                                var header = "📜 **Черновой лист персонажа**\n" +
-                                                                    "_Это превью — финальная версия появится после «Сохранить»._\n\n";
-                                                                await um.ModifyAsync(m =>
+                                                                try
                                                                 {
-                                                                    m.Content = header;
-                                                                    m.Embed = VampireSheetEmbed.Build(session.Draft);
-                                                                    m.Components = VampireWizardComponents.BuildForDraftSheetPreview(session.Draft);
-                                                                });
+                                                                    var oldMsg = await dm.GetMessageAsync(oldPreviewId);
+                                                                    if (oldMsg is IUserMessage oldUm) await oldUm.DeleteAsync();
+                                                                }
+                                                                catch { /* 404 — уже удалено, не критично */ }
                                                             }
+                                                            var header = "📜 **Черновой лист персонажа**\n" +
+                                                                "_Это превью — финальная версия появится после «Сохранить»._\n\n";
+                                                            var preview = await dm.SendMessageAsync(
+                                                                header,
+                                                                embed: VampireSheetEmbed.Build(session.Draft),
+                                                                components: VampireWizardComponents.BuildForDraftSheetPreview(session.Draft));
+                                                            lock (session.Gate) { session.DmMessageId = preview.Id; }
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -1503,8 +1481,7 @@ public sealed class VampireCommands
                                                         }
 
                                                         // Всё есть — публикуем лист и закрываем сессию.
-                                                        await component.FollowupEphemeralAsync(
-                                                            "💾 Сохраняю лист…", delaySeconds: 2);
+                                                        await component.FollowupEphemeralAsync("💾 Сохраняю лист…", delaySeconds: 2);
                                                         await VampireWizardCommands.PublishFinalSheetAsync(component.User, session);
                                                         return;
                                                     }
@@ -1649,7 +1626,6 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
                                                         }
-                                                        await component.FollowupEphemeralAsync("↩️ Возврат к выбору категории.", delaySeconds: 3);
                                                         return;
                                                     }
 
@@ -1687,10 +1663,6 @@ public sealed class VampireCommands
                                                         {
                                                             BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
                                                         }
-                                                        await component.FollowupEphemeralAsync(hasSubgroup
-                                                            ? "↩️ Возврат к выбору подгруппы."
-                                                            : "↩️ Возврат к выбору категории.",
-                                                            delaySeconds: 3);
                                                         return;
                                                     }
 
@@ -2203,7 +2175,6 @@ public sealed class VampireCommands
                     return null;
                 }
                 await ModifyCurrentWizardStepAsync(component, session);
-                await component.FollowupEphemeralAsync($"🗑 Факт «{arg}» удалён.", delaySeconds: 3);
                 return null;
 
             case VampireWizardAction.BackgroundRename:
@@ -2301,7 +2272,6 @@ public sealed class VampireCommands
                                     session.MfCostBand = null;
                                 }
                                 await ModifyCurrentWizardStepAsync(component, session);
-                                await component.FollowupEphemeralAsync($"✅ {mfDec.Message}", delaySeconds: 2);
                                 return null;
                             }
 
@@ -2782,7 +2752,9 @@ public sealed class VampireCommands
 
 #pragma warning disable CS0618 // WillpowerPoints устарело для листа, но используется runtime-кнопкой.
         character.EnsureWillpowerPointsValid();
-        var ceiling = character.Willpower;
+        // П.6 баг-репорта: потолок воли = Смелость + WillpowerBonus (кэп 1..10),
+        // а не устаревшее поле Willpower (по умолчанию 5).
+        var ceiling = VampireFinishingResolver.ComputeWillpower(character);
         var current = character.WillpowerPoints;
 
         switch (action)
@@ -3180,6 +3152,37 @@ public static class VampireWizardCommands
                 // взаимодействовать с листом — крутить волю, начислять опыт,
                 // открывать описание.
             var storage = await VampireStorageCache.GetAsync(session.GuildId);
+
+            // ── A + C: только что опубликованный персонаж автоматически
+            // становится активным (предыдущий активный, если был,
+            // автоматически замещается — это поведение реестра
+            // VampireActiveRegistry по ключу playerId). Служебное сообщение
+            // отправляем ДО листа: после завершения создания лист персонажа
+            // должен оказаться самым последним сообщением в ЛС (п.3 баг-репорта).
+            try
+            {
+                VampireActiveRegistry.Instance.SetActiveCharacterId(
+                    session.GuildId, session.PlayerId, session.Draft.CharacterId);
+                var charName = string.IsNullOrWhiteSpace(session.Draft.CharacterName)
+                    ? "персонаж"
+                    : session.Draft.CharacterName;
+                await dm.SendMessageAsync(
+                    $"Теперь Вам доступно переключение какой персонаж активный. " +
+                    $"сейчас активный — {charName}. " +
+                    "Для изменения нажмите на кнопку «Активный персонаж» на другом листе персонажа.");
+            }
+            catch (Exception activeEx)
+            {
+                // Некритично — активность уже установлена в реестре выше.
+                BotLogger.Warn(LogCategory.Discord,
+                    $"PublishFinalSheetAsync: не удалось отправить служебное сообщение об активности: {activeEx.Message}");
+            }
+
+            // При финальной публикации лист сразу идёт с кнопками (как при
+            // /vampire_send): «Описание / Воля / Здоровье / Клан / Мораль»
+            // и второй ряд «Опыт» + «Ярость». Так игрок сможет сразу
+            // взаимодействовать с листом — крутить волю, начислять опыт,
+            // открывать описание.
             var (showToggle, isActive) = VampireSheetComponents.ResolveActiveToggle(
                 storage, session.GuildId, session.Draft);
             var msg = await dm.SendMessageAsync(
@@ -3276,30 +3279,6 @@ public static class VampireWizardCommands
                     session.DmMessageId = null;
                 }
 
-                // ── A + C: только что опубликованный персонаж автоматически
-                // становится активным (предыдущий активный, если был,
-                // автоматически замещается — это поведение реестра
-                // VampireActiveRegistry по ключу playerId). Затем шлём
-                // в DM служебное сообщение: теперь игрок может
-                // переключаться между листами кнопкой «Активный персонаж».
-                try
-                {
-                    VampireActiveRegistry.Instance.SetActiveCharacterId(
-                        session.GuildId, session.PlayerId, session.Draft.CharacterId);
-                    var charName = string.IsNullOrWhiteSpace(session.Draft.CharacterName)
-                        ? "персонаж"
-                        : session.Draft.CharacterName;
-                    await dm.SendMessageAsync(
-                        $"Теперь Вам доступно переключение какой персонаж активный. " +
-                        $"сейчас активный — {charName}. " +
-                        "Для изменения нажмите на кнопку «Активный персонаж» на другом листе персонажа.");
-                }
-                catch (Exception activeEx)
-                {
-                    BotLogger.Warn(LogCategory.VtM,
-                        $"[VampireWizard] Не удалось установить активного/уведомить " +
-                        $"о переключении для {session.PlayerId}: {activeEx.Message}");
-                }
             }
             catch (Exception ex)
             {

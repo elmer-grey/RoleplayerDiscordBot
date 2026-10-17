@@ -444,7 +444,7 @@ public static class VampireWizardDmHandler
                         var eligibleCount = CountEligibleSpecializations(session.Draft);
                         if (eligibleCount > 0)
                         {
-                            specHint = "\n\n📚 **Доступен ввод специализаций** — внизу появилось SelectMenu «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
+                            specHint = "\n\n📚 **Доступен ввод специализаций** — внизу раскрывающееся меню «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
                         }
                     }
 
@@ -768,7 +768,7 @@ public static class VampireWizardDmHandler
                 var eligibleCount = CountEligibleSpecializations(session.Draft);
                 if (eligibleCount > 0)
                 {
-                    specHint = "\n\n📚 **Доступен ввод специализаций** — внизу появилось SelectMenu «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
+                    specHint = "\n\n📚 **Доступен ввод специализаций** — внизу раскрывающееся меню «Специализация». Выберите нужный пункт, чтобы задать ему фокусировку.";
                 }
             }
 

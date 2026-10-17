@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Discord;
 
 namespace RPBot.VtM
@@ -6,33 +9,64 @@ namespace RPBot.VtM
     /// Строит embed-карточку справки для одной <see cref="VampireHelpSection"/>.
     /// При наличии персонажа подмешивает <c>HelpNotes</c> в первый абзац.
     /// </summary>
+    /// <remarks>
+    /// <para>Каталожные секции (у <see cref="VampireHelpSection.Items"/> десятки позиций)
+    /// не влезают в один embed: Discord ограничивает 25 полей и 6000 символов на
+    /// embed, поле — 1024 (баг 2026-10-14: merits_flaws «Field value length ≤ 1024»,
+    /// затем «Field count ≤ 25»). Поэтому <see cref="BuildPages"/> жадно раскладывает
+    /// пункты по страницам; каждый пункт — отдельное поле (имя = name,
+    /// значение = description), так что вспомогательные поля «Список»/«…продолжение»
+    /// больше не нужны. Навигация по страницам — кнопками в
+    /// <see cref="VampireHelpButtonHandler"/>.</para>
+    /// </remarks>
     public static class VampireHelpEmbed
     {
+        /// <summary>Бюджет символов полей на страницу (reserve под title/lead/footer).</summary>
+        private const int PageBudget = 4800;
+        /// <summary>Максимум пунктов на страницу (Discord: ≤ 25 полей, reserve под title).</summary>
+        private const int MaxFieldsPerPage = 24;
+        /// <summary>Лимит длины значения поля.</summary>
+        private const int MaxFieldValueChars = 1020;
+        /// <summary>Лимит длины имени поля.</summary>
+        private const int MaxFieldNameChars = 250;
+
         /// <summary>Embed одной секции (с личной подсветкой, если draft != null).</summary>
-        public static Embed Build(string sectionKey, VampireCharacter? draft = null)
+        /// <param name="pageIndex">Страница каталога 0..CalcPageCount-1; вне диапазона — clamp.</param>
+        public static Embed Build(string sectionKey, VampireCharacter? draft = null, int pageIndex = 0)
         {
             var section = VampireHelpCatalog.FindSection(sectionKey)
                 ?? VampireHelpCatalog.AllSections()[0];
 
-            var eb = new EmbedBuilder()
-                .WithTitle($"📖 {section.Title}")
-                .WithColor(Discord.Color.Purple)
-                .WithDescription(string.IsNullOrEmpty(section.Lead)
-                    ? (draft?.HelpNotes != null && draft.HelpNotes.TryGetValue(section.Key, out var personal)
-                        ? personal
-                        : "*Раздел пуст.*")
-                    : section.Lead);
-
             string? note = null;
             if (draft?.HelpNotes != null)
+            {
                 draft.HelpNotes.TryGetValue(section.Key, out note);
+            }
             bool hasPersonal = !string.IsNullOrEmpty(note);
+
+            List<List<VampireHelpItem>>? pages = hasPersonal ? null : BuildPages(section);
+            int pageCount = pages?.Count ?? 1;
+            if (pages != null)
+            {
+                if (pageIndex < 0) pageIndex = 0;
+                if (pageIndex >= pageCount) pageIndex = pageCount - 1;
+            }
+
+            var title = pageCount > 1
+                ? $"📖 {section.Title} · стр. {pageIndex + 1}/{pageCount}"
+                : $"📖 {section.Title}";
+
+            var eb = new EmbedBuilder()
+                .WithTitle(title)
+                .WithColor(Discord.Color.Purple)
+                .WithDescription(string.IsNullOrEmpty(section.Lead)
+                    ? (hasPersonal ? note! : "*Раздел пуст.*")
+                    : section.Lead);
 
             if (hasPersonal)
             {
                 // Режим «свои значения»: только персональная подборка + короткая
-                // подсказка, где взять полный список. Полный каталог Items
-                // не дублируем — он доступен через /vampire_help.
+                // подсказка, где взять полный каталог. Пункты каталога не дублируем.
                 eb.AddField("Твои значения", VampireEmbeds.TruncateField(note), inline: false);
                 if (section.Items != null && section.Items.Count > 0)
                 {
@@ -41,58 +75,96 @@ namespace RPBot.VtM
                         inline: false);
                 }
             }
-            else if (section.Items != null && section.Items.Count > 0)
+            else
             {
-                // Краткий режим (без draft или без личных данных): показываем
-                // каталог чанками, ограниченными и составом, и длиной поля —
-                // Discord допускает максимум 1024 символа на поле; 7 записей
-                // по ~200 символов легко перерастали лимит (лог 2026-10-14
-                // 20:59:12 «Field value length must be less than or equal to 1024»).
-                const int MaxFieldValueChars = 1000;
-                var itemsList = section.Items.ToList();
-                bool firstField = true;
-                var sb = new System.Text.StringBuilder();
-                void FlushField()
+                // Каталог: каждый пункт — отдельное поле (имя + описание),
+                // разбитые по страницам в Discord-лимиты.
+                foreach (var item in pages![pageIndex])
                 {
-                    if (sb.Length == 0) return;
-                    eb.AddField(firstField ? "Список" : "…продолжение", sb.ToString(), inline: false);
-                    firstField = false;
-                    sb.Clear();
+                    var name = Truncate(item.Name ?? "", MaxFieldNameChars);
+                    var value = string.IsNullOrEmpty(item.Description)
+                        ? "—"
+                        : TruncateAtWord(item.Description, MaxFieldValueChars - 1);
+                    eb.AddField(name, value, inline: false);
                 }
-                foreach (var item in itemsList)
-                {
-                    var line = "• **" + item.Name + "**";
-                    if (!string.IsNullOrEmpty(item.Description))
-                    {
-                        line += " — " + (item.Description.Length > 200
-                            ? TruncateAtWord(item.Description, 199) + "…"
-                            : item.Description);
-                    }
-                    // Робастность: одна запись длиннее лимита — жёсткая обрезка.
-                    if (line.Length > MaxFieldValueChars)
-                        line = line.Substring(0, MaxFieldValueChars - 1) + "…";
-                    // Если строка целиком не влезает в текущее поле — закрываем
-                    // его и открываем «…продолжение».
-                    if (sb.Length > 0 && sb.Length + line.Length + 2 > MaxFieldValueChars)
-                        FlushField();
-                    sb.AppendLine(line);
-                }
-                FlushField();
             }
 
             return eb.Build();
         }
 
-        /// <summary>
-        /// Обрезать строку по последнему пробелу, чтобы не рубить слово посередине.
-        /// Если пробела в пределах max нет — рубим ровно по max (фолбэк).
-        /// </summary>
-        private static string TruncateAtWord(string s, int max)
+        /// <summary>Число страниц каталога для секции (минимум 1, для пустой секции — 1).</summary>
+        public static int CalcPageCount(string sectionKey)
         {
-            if (s.Length <= max) return s;
-            int cut = s.LastIndexOfAny(new[] { ' ', '\t', '\n', '\r' }, max - 1);
-            if (cut <= 0) return s.Substring(0, max);
-            return s.Substring(0, cut);
+            var section = VampireHelpCatalog.FindSection(sectionKey)
+                ?? VampireHelpCatalog.AllSections()[0];
+            return BuildPages(section).Count;
+        }
+
+        /// <summary>
+        /// Жадно раскладывает пункты секции по страницам так, чтобы каждая
+        /// укладывалась в Discord-лимиты: ≤ <see cref="MaxFieldsPerPage"/> полей,
+        /// сумма символов имён/значений + длина lead ≤ 6000. Пункт с очень длинным
+        /// описанием может занять страницу целиком — это допустимо и безопасно.
+        /// </summary>
+        internal static List<List<VampireHelpItem>> BuildPages(VampireHelpSection section)
+        {
+            var items = section.Items?.ToList() ?? new List<VampireHelpItem>();
+            var pages = new List<List<VampireHelpItem>>();
+            var leadCost = (section.Lead ?? string.Empty).Length;
+
+            var current = new List<VampireHelpItem>();
+            int currentCost = 0;
+            // Бюджет страницы сжимается, если lead большой.
+            int budget = PageBudget - Math.Clamp(leadCost - 1000, 0, PageBudget - 800);
+
+            foreach (var item in items)
+            {
+                int cost = ItemCost(item);
+                if (current.Count >= MaxFieldsPerPage || (current.Count > 0 && currentCost + cost > budget))
+                {
+                    pages.Add(current);
+                    current = new List<VampireHelpItem>();
+                    currentCost = 0;
+                }
+                current.Add(item);
+                currentCost += cost;
+            }
+            if (current.Count > 0 || pages.Count == 0)
+            {
+                pages.Add(current);
+            }
+            return pages;
+        }
+
+        private static int ItemCost(VampireHelpItem item)
+        {
+            var name = item.Name ?? string.Empty;
+            var value = item.Description ?? string.Empty;
+            return name.Length + Math.Min(value.Length, MaxFieldValueChars) + 30;
+        }
+
+        /// <summary>Обрезка по слову с «…» на конце.</summary>
+        private static string TruncateAtWord(string text, int maxLength)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxLength)
+                return text;
+            var slice = text.Substring(0, maxLength);
+            var lastSpace = slice.LastIndexOf(' ');
+            if (lastSpace > maxLength * 0.6)
+            {
+                slice = slice.Substring(0, lastSpace);
+            }
+            var suffix = slice.EndsWith(".")
+                ? ".."
+                : "…";
+            return slice.TrimEnd() + suffix;
+        }
+
+        private static string Truncate(string text, int maxLength)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxLength)
+                return text;
+            return text.Substring(0, maxLength - 1) + "…";
         }
     }
 }

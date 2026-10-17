@@ -76,8 +76,10 @@ public sealed class VampireHelpSlashModule : ISlashCommandModule
         // Краткий режим: draft=null → нет поля «Твои значения», только Items.
         var embed = VampireHelpEmbed.Build(section.Key, draft: null);
 
-        // Кнопки пагинации (используем общий builder из VampireHelpComponents).
-        var components = VampireHelpComponents.BuildNavigationRow(section.Key);
+        // Кнопки: SelectMenu + ◀/▶ секции + страничная навигация (если раздел
+        // разбит на страницы, например «Достоинства и недостатки»).
+        var components = VampireHelpComponents.BuildFullOverlay(
+            section.Key, 0, VampireHelpEmbed.CalcPageCount(section.Key));
 
         await command.RespondAsync(embed: embed, components: components, ephemeral: true);
         return true;

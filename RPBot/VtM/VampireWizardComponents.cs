@@ -2147,8 +2147,8 @@ public static class VampireWizardComponents
         string remainingLine = frozen
             ? "🔒 Свободные очки были заморожены"
             : $"Базовый пул: **{basePool}**" +
-              (flawsSum > 0 ? $"  +  Flaws: **+{flawsSum}**" : "") +
-              (meritsSum > 0 ? $"  −  Merits: **−{meritsSum}**" : "") +
+              (flawsSum > 0 ? $"  +  Недостатки: **+{flawsSum}**" : "") +
+              (meritsSum > 0 ? $"  −  Достоинства: **−{meritsSum}**" : "") +
               $"\n**Свободных пунктов для Шага 5.2: {effective}**";
         if (overflow && !frozen)
             remainingLine += "\n⚠ Сумма стоимости Достоинств превышает базовый пул — сначала добавьте Недостатки.";

@@ -195,14 +195,21 @@ public static class VampireHelpDisciplinesCatalog
 
     /// <summary>
     /// Найти запись дисциплины по русскому имени (<see cref="VampireHelpItem.Name"/>).
-    /// Используется при матчинге с <c>VampireCharacter.Disciplines</c> (где ключи — русские).
-    /// Регистронезависимо.
+    /// Используется при матчинге с <c>VampireCharacter.Disciplines</c> (где ключи — русские):
+    /// имя каталога допускает формат «Анимализм (Animalism)», ключ листа — «Анимализм»,
+    /// поэтому сравнивается только часть до скобок. Регистронезависимо.
     /// </summary>
     public static VampireHelpItem? FindByName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         var trimmed = name.Trim();
         return BuildSection().Items
-            .FirstOrDefault(i => string.Equals(i.Name, trimmed, System.StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(i => string.Equals(NameBeforeParens(i.Name), NameBeforeParens(trimmed), System.StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NameBeforeParens(string name)
+    {
+        var idx = name.IndexOf('(');
+        return idx >= 0 ? name[..idx].Trim() : name.Trim();
     }
 }

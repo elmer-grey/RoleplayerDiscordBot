@@ -168,6 +168,110 @@ public class VampireHelpBundleTests : IsolatedDataTestBase
         Assert.NotEmpty(embed.Fields);
     }
 
+    /// <summary>
+    /// Каждая секция строится без исключений и укладывается в Discord-лимиты:
+    /// ≤ 25 полей, поле ≤ 1024, суммарная длина embed ≤ 6000 — на КАЖДОЙ странице
+    /// (баг 2026-10-14: merits_flaws падал «Field value length ≤ 1024»,
+    /// затем «Field count ≤ 25»; 163 позиции не влезали в один embed).
+    /// </summary>
+    [Fact]
+    public void Embed_AllSections_WithinDiscordLimits()
+    {
+        foreach (var s in VampireHelpCatalog.AllSections())
+        {
+            int pageCount = VampireHelpEmbed.CalcPageCount(s.Key);
+            Assert.True(pageCount >= 1);
+            for (int p = 0; p < pageCount; p++)
+            {
+                var e = VampireHelpEmbed.Build(s.Key, null, p);
+                Assert.NotNull(e);
+                Assert.True(e.Fields.Length <= 25, $"[{s.Key} стр.{p}] полей {e.Fields.Length} > 25");
+                foreach (var f in e.Fields)
+                {
+                    Assert.True((f.Value?.Length ?? 0) <= 1024,
+                        $"[{s.Key} стр.{p}] поле «{f.Name}» длиной {(f.Value?.Length ?? 0)} > 1024");
+                    Assert.True((f.Name?.Length ?? 0) <= 256,
+                        $"[{s.Key} стр.{p}] имя поля длиной {(f.Name?.Length ?? 0)} > 256");
+                }
+                Assert.True(e.Length <= 6000,
+                    $"[{s.Key} стр.{p}] суммарная длина embed {e.Length} > 6000");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Мериты/недостатки (163 позиции) должны разбиваться на несколько страниц,
+    /// а заголовок страницы маркируется «стр. n/m».
+    /// </summary>
+    [Fact]
+    public void PageCount_MeritsFlaws_MultiPage()
+    {
+        int pageCount = VampireHelpEmbed.CalcPageCount("merits_flaws");
+        Assert.True(pageCount > 1, $"merits_flaws должна занимать несколько страниц, фактически {pageCount}");
+
+        var first = VampireHelpEmbed.Build("merits_flaws", null, 0);
+        Assert.Contains($"стр. 1/{pageCount}", first.Title);
+
+        var last = VampireHelpEmbed.Build("merits_flaws", null, pageCount - 1);
+        Assert.Contains($"стр. {pageCount}/{pageCount}", last.Title);
+        Assert.NotEmpty(last.Fields);
+    }
+
+    /// <summary>
+    /// Короткие секции (атрибуты) — одна страница; pageIndex за границами
+    /// клампится в [0..pageCount-1], embed не падает.
+    /// </summary>
+    [Fact]
+    public void Page_Clamp_Bounds()
+    {
+        Assert.Equal(1, VampireHelpEmbed.CalcPageCount("attributes"));
+        var neg = VampireHelpEmbed.Build("attributes", null, -5);
+        Assert.NotNull(neg);
+        var over = VampireHelpEmbed.Build("attributes", null, 999);
+        Assert.NotNull(over);
+        Assert.Equal(VampireHelpEmbed.Build("attributes", null, 0).Title, over.Title);
+
+        // Для многостраничной секции: pageIndex за пределами → последняя страница.
+        int pageCount = VampireHelpEmbed.CalcPageCount("merits_flaws");
+        var clamped = VampireHelpEmbed.Build("merits_flaws", null, 1000);
+        Assert.Contains($"стр. {pageCount}/{pageCount}", clamped.Title);
+    }
+
+    /// <summary>
+    /// Каталожный режим не содержит дерганья: полей-заглушек
+    /// «…продолжение» больше нет (п.2 баг-репорта).
+    /// </summary>
+    [Fact]
+    public void Embed_NoContinuationPlaceholders()
+    {
+        foreach (var s in VampireHelpCatalog.AllSections())
+        {
+            for (int p = 0; p < VampireHelpEmbed.CalcPageCount(s.Key); p++)
+            {
+                var e = VampireHelpEmbed.Build(s.Key, null, p);
+                foreach (var f in e.Fields)
+                    Assert.DoesNotContain("продолжение", f.Name ?? string.Empty,
+                        System.StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    /// <summary>Components: BuildPageId парсится обратной TryParsePage (roundtrip).</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    [InlineData(24)]
+    public void Components_PageId_RoundTripsThroughTryParsePage(int pageIndex)
+    {
+        var id = VampireHelpComponents.BuildPageId("merits_flaws", pageIndex);
+        Assert.True(VampireHelpComponents.TryParse(id, out var action, out var sectionArg));
+        Assert.Equal("page", action);
+
+        Assert.True(VampireHelpComponents.TryParsePage(sectionArg, out var sectionKey, out var parsedIndex));
+        Assert.Equal("merits_flaws", sectionKey);
+        Assert.Equal(pageIndex, parsedIndex);
+    }
+
     /// <summary>Embed для раздела с реальным персонажем содержит поле «Твои значения».</summary>
     [Fact]
     public void Embed_WithCharacter_HasYourValuesField()

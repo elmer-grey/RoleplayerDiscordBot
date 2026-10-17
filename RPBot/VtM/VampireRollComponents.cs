@@ -122,9 +122,9 @@ namespace RPBot.VtM
                 .WithPlaceholder("Сколько кубиков перебросить за 1 волю?")
                 .WithMinValues(1)
                 .WithMaxValues(1)
-                .AddOption("1 кубик", "1", "Перебросить 1 худший regular-кубик (−1 воля).")
-                .AddOption("2 кубика", "2", "Перебросить 2 худших regular-кубика (−1 воля).")
-                .AddOption("3 кубика", "3", "Перебросить 3 худших regular-кубика (−1 воля).");
+                .AddOption("1 кубик", "1", "Перебросить 1 худший обычный кубик (−1 воля).")
+                .AddOption("2 кубика", "2", "Перебросить 2 худших обычных кубика (−1 воля).")
+                .AddOption("3 кубика", "3", "Перебросить 3 худших обычных кубика (−1 воля).");
 
             return new ComponentBuilder()
                 .WithSelectMenu(menu)
