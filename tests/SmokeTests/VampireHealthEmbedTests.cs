@@ -32,8 +32,8 @@ public class VampireHealthEmbedTests
         // При Health == null показываем пустую 7-уровневую шкалу
         // (V20 шкала фиксирована), а не «не задана».
         Assert.Contains("Помят", text);
-        Assert.Contains("Небоеспособен", text);
-        Assert.Contains("Совсем плох", text);
+        Assert.Contains("При смерти", text);
+        Assert.Contains("Едва жив", text);
     }
 
     [Fact]
@@ -41,9 +41,9 @@ public class VampireHealthEmbedTests
     {
         var c = WithHealth();
         var text = AllText(VampireHealthEmbed.Build(c));
-        // На пустой шкале строка «Небоеспособен» встречается только как имя
-        // уровня в таблице, без восклицательного знака «⚠ *Небоеспособен*».
-        Assert.DoesNotContain("⚠ *Небоеспособен*", text);
+        // На пустой шкале строка «При смерти» встречается только как имя
+        // уровня в таблице, без предупреждающего «⚠ *При смерти*».
+        Assert.DoesNotContain("⚠ *При смерти*", text);
     }
 
     [Fact]
@@ -58,10 +58,22 @@ public class VampireHealthEmbedTests
     [Fact]
     public void Build_Incapacitated_OverridesPenalty()
     {
-        var c = WithHealth(size: 7, h => h.ApplyAggravated(10));
+        // Полная губительная шкала = «при смерти», ещё жив (книга,
+        // печатная 303) → «⚠ *При смерти*», не «Окончательная смерть».
+        var c = WithHealth(size: 7, h => h.ApplyAggravated(7));
         var text = AllText(VampireHealthEmbed.Build(c));
-        // Предупреждение о небоеспособности должно быть отдельной строкой.
-        Assert.Contains("⚠ *Небоеспособен*", text);
+        Assert.Contains("⚠ *При смерти*", text);
+        Assert.DoesNotContain("☠ *Окончательная смерть*", text);
+    }
+
+    [Fact]
+    public void Build_Dead_ShowsFinalDeathInsteadOfIncapacitated()
+    {
+        // Полная шкала + губительное = Окончательная смерть (печатная 304).
+        var c = WithHealth(size: 7, h => h.ApplyAggravated(8));
+        var text = AllText(VampireHealthEmbed.Build(c));
+        Assert.Contains("☠ *Окончательная смерть*", text);
+        Assert.DoesNotContain("⚠ *При смерти*", text);
     }
 
     [Fact]
@@ -73,12 +85,25 @@ public class VampireHealthEmbedTests
     }
 
     [Fact]
-    public void Components_HasFourButtons()
+    public void Components_HasFiveButtons()
     {
         var c = WithHealth();
         var mc = VampireHealthEmbed.Components(c);
         var row = Assert.IsType<ActionRowComponent>(Assert.Single(mc.Components));
-        Assert.Equal(4, row.Components.OfType<ButtonComponent>().Count());
+        Assert.Equal(5, row.Components.OfType<ButtonComponent>().Count());
+    }
+
+    [Fact]
+    public void Components_SoakButtonOpensModal()
+    {
+        var c = WithHealth();
+        var mc = VampireHealthEmbed.Components(c);
+        var row = Assert.IsType<ActionRowComponent>(Assert.Single(mc.Components));
+        var soak = row.Components.OfType<ButtonComponent>()
+            .First(b => b.CustomId.Contains(":soak:"));
+        Assert.True(VampireHealthComponents.TryParse(soak.CustomId, out var action, out var charId));
+        Assert.Equal(HealthAction.SoakOpen, action);
+        Assert.Equal(c.CharacterId, charId);
     }
 
     [Fact]

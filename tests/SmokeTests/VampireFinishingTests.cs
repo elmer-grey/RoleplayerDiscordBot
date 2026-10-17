@@ -661,9 +661,9 @@ public class VampireFinishingTests
     {
         var d = NewDraft();
         d.Health = new HealthState(7);
-        d.Health.ApplyLethal(1); // //SSSSSS
+        d.Health.ApplyLethal(1); // Х в «Помят» — 1 ячейка
         VampireFinishingResolver.EnsureHealth(d);
-        Assert.Equal("//SSSSS", d.Health!.Render());
+        Assert.Equal("XSSSSSS", d.Health!.Render());
     }
 
     [Fact]

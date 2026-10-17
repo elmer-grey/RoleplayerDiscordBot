@@ -415,8 +415,8 @@ public class VampireSheetEmbedTests
         var health = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
         var healthBody = health.Value.ToString()!;
         Assert.Contains("Помят", healthBody);
-        Assert.Contains("Совсем плох", healthBody);
-        Assert.Contains("Небоеспособен", healthBody);
+        Assert.Contains("Едва жив", healthBody);
+        Assert.Contains("При смерти", healthBody);
         Assert.Contains("**Изъян:** Приступы ярости", healthBody);
 
         // Отдельного поля «**Изъян**» больше нет — оно внутри Здоровья.
@@ -436,7 +436,7 @@ public class VampireSheetEmbedTests
         // При Health == null показываем полноценную пустую шкалу из 7 уровней
         // (а не страшное "не инициализировано", как раньше).
         Assert.Contains("Помят", h.Value.ToString());
-        Assert.Contains("Небоеспособен", h.Value.ToString());
+        Assert.Contains("При смерти", h.Value.ToString());
         Assert.DoesNotContain("не инициализировано", h.Value.ToString());
         // Пустая шкала: в каждой из 7 строк таблицы по одному "□" (CellState.Empty).
         var emptyCells = h.Value.ToString()!.Count(ch => ch == '□');
@@ -462,7 +462,8 @@ public class VampireSheetEmbedTests
         for (int i = 0; i < 7; i++) c.Health!.ApplyLethal(1);
         var embed = VampireSheetEmbed.Build(c);
         var h = embed.Fields.First(f => f.Name == VampireSheetEmbed.HealthFieldName);
-        Assert.Contains("⚠ *Небоеспособен*", h.Value.ToString());
+        // Полная шкала = «при смерти» (не действует, но жив).
+        Assert.Contains("⚠ *При смерти*", h.Value.ToString());
     }
 
     // ─── Прочее ──────────────────────────────────────────────────────────

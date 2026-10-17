@@ -2916,7 +2916,10 @@ public sealed class VampireCommands
         // блока (баг 10). Используем немедленную синхронизацию.
         await VampireSyncHelper.RequestImmediateSyncAsync(
             resolvedGuildId, charId, component.User.Id);
-        var status = h.IsDead ? "☠️ Персонаж мёртв." : h.IsDestroyed ? "💀 Небоеспособен." : "✅ Состояние обновлено.";
+        var status = h.IsDead ? "☠️ Окончательная смерть."
+            : h.IsTorpor ? "🛏 Торпор."
+            : h.IsIncapacitated ? "💀 При смерти."
+            : "✅ Состояние обновлено.";
         await SafeFollowup(component, deferred,
             $"{status}\n{VampireHealthEmbed.Build(character).Description}");
     }

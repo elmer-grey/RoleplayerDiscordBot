@@ -89,10 +89,12 @@ namespace RPBot.VtM
             sb.Append("```");
             if (h.TablePenalty.HasValue && h.TablePenalty.Value != 0)
                 sb.Append("\n**Итого штраф по таблице:** ").Append(h.TablePenalty.Value.ToString("+#;-#;0"));
-            if (h.IsIncapacitated) sb.Append("\n⚠ *Небоеспособен*");
-            if (h.IsTorpor) sb.Append("\n⚠ *Торпор*");
-            if (h.IsDestroyed) sb.Append("\n☠ *Уничтожен*");
-            if (h.IsDead) sb.Append("\n☠ *Финальная смерть*");
+            if (h.IsDead) sb.Append("\n☠ *Окончательная смерть*");
+            else
+            {
+                if (h.IsTorpor) sb.Append("\n🛏 *Торпор*");
+                if (h.IsIncapacitated) sb.Append("\n⚠ *При смерти*");
+            }
             return sb.ToString();
         }
 

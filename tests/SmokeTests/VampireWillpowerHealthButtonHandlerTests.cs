@@ -104,18 +104,18 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
         var h = new HealthState(7);
         Assert.Equal(CellState.Empty, h.Cells[0]);
         h.ApplyLethal(1);
-        // Один ApplyLethal = 2 подоперации: первая S → /, вторая → /.
-        Assert.Equal(CellState.NonLethal, h.Cells[0]);
-        Assert.Equal(CellState.NonLethal, h.Cells[1]);
+        // Книга (печатная 305): тяжёлое = ОДНА ячейка «Х» в «Помят».
+        Assert.Equal(CellState.Lethal, h.Cells[0]);
+        Assert.Equal(CellState.Empty, h.Cells[1]);
     }
 
     [Fact]
     public void Health_HealOne_RestoresBottommostWound()
     {
         var h = new HealthState(7);
-        h.ApplyLethal(1); // 2 ячейки заняты как /
-        h.Heal(1); // самая нижняя / восстанавливается
-        Assert.Equal(CellState.NonLethal, h.Cells[0]);
+        h.ApplyLethal(1); // 1 ячейка Х в «Помят»
+        h.Heal(1); // лечится снизу вверх: Х восстанавливается
+        Assert.Equal(CellState.Empty, h.Cells[0]);
         Assert.Equal(CellState.Empty, h.Cells[1]);
     }
 
@@ -197,27 +197,27 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
     }
 
     [Fact]
-    public void HealthComponents_Build_HasFourButtons()
+    public void HealthComponents_Build_HasFiveButtons()
     {
         var component = VampireHealthComponents.Build(Guid.NewGuid());
-        // ActionRow содержит ровно 4 кнопки: нелетальный/летальный/агравированный/лечение.
+        // ActionRow содержит ровно 5 кнопок: нелетальный/летальный/агравированный/
+        // лечение/поглощение (лимит Discord — 5 на ряд).
         var row = Assert.IsType<ActionRowComponent>(Assert.Single(component.Components));
-        Assert.Equal(4, row.Components.Count);
+        Assert.Equal(5, row.Components.Count);
     }
 
     [Fact]
     public void Health_ApplyAggravated_OnDead_DoesNothing()
     {
         // Boundary: когда персонаж мёртв (IsDead=true), все Apply*
-        // и Heal должны молча игнорироваться. Этого достаточно
-        // добиться через стандартный путь — 7 летальных «добивают»
-        // шкалу (последний X поверх полностью заполненной X-шкалы
-        // приводит к IsDead).
+        // и Heal должны молча игнорироваться. Книжный путь к смерти:
+        // полная шкала («при смерти») + губительное повреждение
+        // (печатные 303–304). 8-й летальный на полной X-шкале теперь
+        // даёт Торпор, а смерть приходит только от губительного.
         var h = new HealthState(7);
-        h.ApplyLethal(7); // XXXXXXX — полная шкала, но персонаж ещё жив.
+        h.ApplyLethal(7); // XXXXXXX — «при смерти», персонаж жив.
         Assert.False(h.IsDead);
-        // 8-й летальный на заполненной шкале леталей = смерть.
-        h.ApplyLethal(1);
+        h.ApplyAggravated(1);
         Assert.True(h.IsDead);
 
         var renderBefore = h.Render();
@@ -233,10 +233,13 @@ public sealed class VampireWillpowerHealthButtonHandlerTests
     public void Health_ApplyAggravated_OverflowsCap_StaysAtLastCell()
     {
         // Boundary: больше агравированных, чем ячеек — шкала не растёт.
+        // 4-й губительный на полной шкале = Окончательная смерть (книга,
+        // печатная 304): полная губительная шкала = «при смерти».
         var h = new HealthState(3);
         h.ApplyAggravated(10);
         Assert.Equal(CellState.Aggravated, h.Cells[0]);
         Assert.Equal(CellState.Aggravated, h.Cells[1]);
         Assert.Equal(CellState.Aggravated, h.Cells[2]);
+        Assert.True(h.IsDead);
     }
 }

@@ -24,12 +24,12 @@ public enum CellState
 }
 
 /// <summary>
-/// Описание одной строки таблицы здоровья V20 (стр. 92).
-/// <para>Индекс 0 — самый лёгкий уровень («Помят»); индекс 6 — «Небоеспособен».</para>
+/// Описание одной строки таблицы здоровья V20 (стр. 302 печатного издания / стр. 92 англ.).
+/// <para>Индекс 0 — самый лёгкий уровень («Помят»); индекс 6 — «При смерти».</para>
 /// </summary>
 public readonly record struct HealthRow(int Index, string Name, int Penalty)
 {
-    /// <summary>Пустой штраф (для «Помят» и «Небоеспособен»).</summary>
+    /// <summary>Пустой штраф (для «Помят» и «При смерти»).</summary>
     public string PenaltyText => Penalty switch
     {
         0 => " ",
@@ -38,9 +38,9 @@ public readonly record struct HealthRow(int Index, string Name, int Penalty)
 }
 
 /// <summary>
-/// 7 уровней здоровья по таблице VtM V20 (стр. 92).
-/// Названия и штрафы канонические, источник — английский V20 и перевод
-/// «Мира Тьмы».
+/// 7 уровней здоровья по таблице V20 (стр. 302 рус. печатного издания / 92 англ.).
+/// Названия — как в книге: «Едва жив» (−5) и «При смерти» (штрафа нет, персонаж
+/// выбывает из строя).
 /// </summary>
 public static class HealthTable
 {
@@ -53,8 +53,8 @@ public static class HealthTable
         new HealthRow(2, "Ранен",          -1),
         new HealthRow(3, "Серьёзно ранен", -2),
         new HealthRow(4, "Тяжело ранен",   -2),
-        new HealthRow(5, "Совсем плох",    -5),
-        new HealthRow(6, "Небоеспособен",   0),
+        new HealthRow(5, "Едва жив",       -5),
+        new HealthRow(6, "При смерти",      0),
     };
 
     /// <summary>Символ ячейки для индекса <paramref name="rowIndex"/>.</summary>
@@ -84,29 +84,40 @@ public static class HealthTable
 }
 
 /// <summary>
-/// Шкала здоровья VtM-персонажа с правилами заполнения.
+/// Шкала здоровья VtM-персонажа. Правила — по книге (V20, рус. изд., печатные
+/// стр. 302–305): один уровень урона = одна ячейка.
 /// </summary>
 /// <remarks>
-/// <para>Шкала фиксирована: 7 ячеек (V20 стр. 263). Направление:
-/// <b>яч.0 = «Помят» (самый лёгкий) сверху</b>, яч.6 = «Небоеспособен» (самый тяжёлый) снизу.</para>
-/// <para>Штрафы по строкам таблицы V20 (стр. 92):
-/// 0 Помят → −0, 1 Легко ранен → −1, 2 Ранен → −1, 3 Серьёзно → −2,
-/// 4 Тяжело → −2, 5 Совсем плох → −5, 6 Небоеспособен → небоеспособен (без штрафа).</para>
-/// <para>Штраф для броска определяется так:
+/// <para>Шкала фиксирована: 7 ячеек (V20 стр. 263 / печатная 302). Направление:
+/// <b>яч.0 = «Помят» (самый лёгкий) сверху</b>, яч.6 = «При смерти» (самый тяжёлый) снизу.</para>
+/// <para>Запись урона (печатная 304–305): «более опасное рисуется в самой верхней
+/// клетке с менее опасным повреждением, сдвигая остальные менее опасные повреждения
+/// на одну строчку вниз». Лёгкие и тяжёлые «всегда рисуются ниже [губительных]
+/// и, соответственно, лечатся первыми».</para>
+/// <para>Правила записи (книжное описание эквивалентно вставке со сдвигом):
 /// <list type="bullet">
-///   <item>если в шкале есть хотя бы один A: penaltyIndex = maxIndex(X/A) + 1 (но не больше 6);</item>
-///   <item>иначе если есть X: penaltyIndex = maxIndex(X);</item>
-///   <item>иначе штраф = 0.</item>
-/// </list>
-/// Это правило покрывает случай «A смещает штраф вниз» (пример пользователя 2026-09-09).</para>
-/// <para>Каскад при получении агравированного:
-/// <list type="number">
-///   <item>targetIdx = первая не-A ячейка сверху (наименьший индекс с Empty/NonLethal/Lethal);</item>
-///   <item>идём от targetIdx+1 вниз: каждая занятая ячейка заменяется значением предыдущей,
-///         сдвиг останавливается на первой пустой;</item>
-///   <item>в targetIdx ставится A.</item>
+///   <item>лёгкое (/) — в первую ПУСТУЮ ячейку;</item>
+///   <item>тяжёлое (Х) — в первую / (все /-ты от неё сдвигаются на строчку вниз
+///         до первой пустой) или в первую пустую, если / нет;</item>
+///   <item>губительное (Ж) — в первую не-Ж ячейку, всё содержимое от неё сдвигается
+///         на строчку вниз (пример книги: Х/ + Ж → ЖХ/: «Х» превращается в «Ж»,
+///         «/» в «легко ранен» — в «Х», «в строке ранен рисуется ещё один /»).</item>
 /// </list></para>
-/// <para>Инвариант после любых операций: <c>[A…A][X…X][/…/][S…S]</c>.</para>
+/// <para>При смерти и торпор (печатные 303, 305):
+/// <list type="bullet">
+///   <item>«При смерти» = вся шкала занята. Персонаж падает на землю, может только
+///         тратить кровь на лечение;</item>
+///   <item>«находящийся при смерти получает ещё хотя бы одно лёгкое или тяжёлое
+///         повреждение — впадает в Торпор» (шкала не меняется, ставится флаг <see cref="IsTorpor"/>);</item>
+///   <item>«если вампир находится при смерти или в торпоре и при этом получает хотя бы
+///         одно губительное повреждение, он умирает во второй раз, и в этот раз уже
+///         окончательно» (<see cref="IsDead"/>).</item>
+/// </list></para>
+/// <para>Штраф для броска — по строке нижней ЗАНЯТОЙ ячейки таблицы (печатная 302:
+/// «Помят» +0, «Легко ранен» −1, «Ранен» −1, «Серьёзно ранен» −2, «Тяжело ранен» −2,
+/// «Едва жив» −5, «При смерти» — без штрафа, персонаж не действует — <see cref="IsIncapacitated"/>).</para>
+/// <para>Инвариант после любых операций: <c>[A…A][X…X][/…/][S…S]</c>
+/// (губительные сверху, ниже тяжёлые, ниже лёгкие, ниже пустые).</para>
 /// </remarks>
 public sealed class HealthState
 {
@@ -129,52 +140,49 @@ public sealed class HealthState
     public CellState[] Cells => _cells;
 
     /// <summary>
-    /// Позиция последней X или A ячейки (наибольший индекс). Прокси для штрафа,
-    /// но для целей отображения лучше использовать <see cref="TablePenalty"/>.
+    /// Индекс нижней занятой ячейки (0 = «Помят»). Прокси для диагностики;
+    /// штраф броска смотреть в <see cref="TablePenalty"/>.
     /// </summary>
     [JsonPropertyName("penalty")]
     public int Penalty { get; private set; }
 
     /// <summary>
-    /// Штраф по таблице V20 (стр. 92) с учётом правила «A сдвигает штраф вниз».
+    /// Штраф по таблице V20 (печатная 302): строка нижней ЗАНЯТОЙ ячейки.
     /// null — массив ячеек пустой или null.
     /// </summary>
     /// <remarks>
-    /// <para>Логика:</para>
-    /// <list type="bullet">
-    ///   <item>если есть A: penaltyIndex = maxIndex(X/A) + 1;</item>
-    ///   <item>иначе если есть X: penaltyIndex = maxIndex(X);</item>
-    ///   <item>иначе 0 (без X/A штраф 0).</item>
-    /// </list>
-    /// <para>Пример пользователя (2026-09-09): A в яч.0, X в яч.1,2 → penaltyIndex = 3 → −2.</para>
-    /// <para>⚠️ Для «Небоеспособен» штраф численно = 0, но по правилам V20 (стр. 274)
-    /// персонаж не может совершать действия — проверяйте <see cref="IsIncapacitated"/>.</para>
+    /// <para>По книге персонаж находится на уровне здоровья строки нижней занятой
+    /// ячейки («Помят» +0, «Легко ранен» −1, «Ранен» −1, «Серьёзно ранен» −2,
+    /// «Тяжело ранен» −2, «Едва жив» −5, «При смерти» — не действует).</para>
+    /// <para>⚠️ Для «При смерти» штраф численно = 0, но персонаж не способен
+    /// действовать — проверяйте <see cref="IsIncapacitated"/>.</para>
     /// </remarks>
     [JsonPropertyName("tablePenalty")]
     public int? TablePenalty { get; private set; }
 
     /// <summary>
-    /// Небоеспособен (последняя ячейка шкалы заполнена X или A).
-    /// По V20 стр. 274 персонаж не может совершать действия, кроме попытки выйти
-    /// из этого состояния. <see cref="TablePenalty"/> для этого случая = 0,
-    /// но применять его к пулу **нельзя** — см. <see cref="TablePenalty"/>.
+    /// При смерти: вся шкала занята. По V20 (печатная 302–303) персонаж не способен
+    /// перемещаться и действовать, может только тратить кровь на лечение.
     /// </summary>
     [JsonPropertyName("isIncapacitated")]
     public bool IsIncapacitated { get; private set; }
 
-    /// <summary>Все ячейки Lethal или Aggravated, и хотя бы одна Lethal → торпор.</summary>
+    /// <summary>
+    /// Торпор: персонаж УЖЕ при смерти получил ещё одно лёгкое или тяжёлое
+    /// повреждение (печатные 303, 305). Хранимый флаг: в торпор впадают при
+    /// переполнении шкалы лёгким/тяжёлым, сам полный трек торпором не является.
+    /// </summary>
     [JsonPropertyName("isTorpor")]
-    public bool IsTorpor =>
-        _cells.Length > 0
-        && _cells.All(c => c == CellState.Lethal || c == CellState.Aggravated)
-        && _cells.Any(c => c == CellState.Lethal);
+    public bool IsTorpor { get; private set; }
 
-    /// <summary>Все ячейки Aggravated → персонаж уничтожен.</summary>
-    [JsonPropertyName("isDestroyed")]
+    /// <summary>Вся шкала заполнена губительными отметками (диагностический индикатор).</summary>
+    /// <remarks>По книге (печатная 303) полная губительная шкала — тоже состояние
+    /// «при смерти», а не смерть: Окончательная смерть наступает при получении
+    /// следующего губительного повреждения (<see cref="IsDead"/>).</remarks>
     public bool IsDestroyed =>
         _cells.Length > 0 && _cells.All(c => c == CellState.Aggravated);
 
-    /// <summary>Финальная смерть (летальный поверх тора).</summary>
+    /// <summary>Окончательная смерть: при смерти/в торпоре получено губительное повреждение.</summary>
     [JsonPropertyName("isDead")]
     public bool IsDead { get; private set; }
 
@@ -187,14 +195,21 @@ public sealed class HealthState
     }
 
     /// <summary>Конструктор для десериализации.</summary>
+    /// <remarks>
+    /// isDead/isTorpor принимаются параметрами, чтобы STJ привязал их из JSON:
+    /// раньше IsDead (private set) не восстанавливался из файла и мёртвый персонаж
+    /// после перезапуска «оживал».
+    /// </remarks>
     [JsonConstructor]
-    public HealthState(int size, CellState[]? cells)
+    public HealthState(int size, CellState[]? cells, bool isDead = false, bool isTorpor = false)
     {
         if (size < 1) throw new ArgumentOutOfRangeException(nameof(size), size, "минимум 1 ячейка");
         _cells = cells != null && cells.Length == size
             ? (CellState[])cells.Clone()
             : Enumerable.Repeat(CellState.Empty, size).ToArray();
         NormalizeInvariant();
+        IsDead = isDead && _cells.All(c => c != CellState.Empty);
+        IsTorpor = isTorpor;
         RecomputePenalty();
     }
 
@@ -203,31 +218,30 @@ public sealed class HealthState
     /// <summary>Применить <paramref name="amount"/> единиц нелетального урона.</summary>
     public void ApplyNonLethal(int amount)
     {
-        if (amount <= 0 || IsDestroyed || IsDead) return;
+        if (amount <= 0 || IsDead) return;
         for (int i = 0; i < amount; i++) StepNonLethal();
     }
 
     /// <summary>Применить <paramref name="amount"/> единиц летального урона.</summary>
     public void ApplyLethal(int amount)
     {
-        if (amount <= 0 || IsDestroyed || IsDead) return;
+        if (amount <= 0 || IsDead) return;
         for (int i = 0; i < amount; i++) StepLethal();
     }
 
     /// <summary>
     /// Применить <paramref name="amount"/> единиц агравированного урона.
-    /// Реализует каскад по правилам пользователя (2026-09-09).
     /// </summary>
     public void ApplyAggravated(int amount)
     {
-        if (amount <= 0 || IsDestroyed || IsDead) return;
+        if (amount <= 0 || IsDead) return;
         for (int i = 0; i < amount; i++) StepAggravated();
     }
 
     /// <summary>Вылечить <paramref name="amount"/> ячеек снизу вверх (сначала /, потом X).</summary>
     public void Heal(int amount)
     {
-        if (amount <= 0 || IsDestroyed || IsDead) return;
+        if (amount <= 0 || IsDead) return;
         for (int i = 0; i < amount; i++) StepHeal();
     }
 
@@ -236,6 +250,7 @@ public sealed class HealthState
     {
         for (int i = 0; i < _cells.Length; i++) _cells[i] = CellState.Empty;
         IsDead = false;
+        IsTorpor = false;
         RecomputePenalty();
     }
 
@@ -253,143 +268,101 @@ public sealed class HealthState
 
     private void StepNonLethal()
     {
-        // 1. Если есть S — первая S сверху становится /.
-        int idxS = IndexOfFirst(CellState.Empty);
-        if (idxS >= 0)
+        // Лёгкое рисуется в первой пустой ячейке (печатная 304: «более опасное
+        // рисуется в самой верхней клетке с менее опасным повреждением»; для
+        // лёгкого «менее опасное» — только пустая).
+        int idx = IndexOfFirst(CellState.Empty);
+        if (idx < 0)
         {
-            _cells[idxS] = CellState.NonLethal;
+            // При смерти + ещё лёгкое → торпор (печатные 303, 305).
+            IsTorpor = true;
             RecomputePenalty();
             return;
         }
-        // 2. Иначе — первая / сверху становится X.
-        int idxSlash = IndexOfFirst(CellState.NonLethal);
-        if (idxSlash >= 0)
-        {
-            _cells[idxSlash] = CellState.Lethal;
-            RecomputePenalty();
-            return;
-        }
-        // Негде ставить — игнор (например, шкала вся X/A уже).
+        _cells[idx] = CellState.NonLethal;
+        RecomputePenalty();
     }
 
     /// <summary>
-    /// Летальный урон. Логика (две подоперации; первая из них может "расщепляться"):
-    ///   • Если есть X, есть S, но нет / — шкала уже частично X сверху и S внизу
-    ///     (были летальные ранения, между ними и S нет ни одной / — тело оголено,
-    ///     вампир уязвим). Тогда летальный удар сразу превращает первую S в X
-    ///     (одна подоперация). Пример: XXXXSSS + X → XXXXXSS.
-    ///   • Если X нет вообще, летальный = 2 подоперации "S → /".
-    ///     SSSSSSS + X → //SSSSS. //SSSSS + X → ////SSS.
-    ///   • Иначе (есть X и есть либо /, либо только X+S но "/"-ы ещё остались):
-    ///     две подоперации "S → / или / → X".
-    ///     XX////S + X → XXX//// (1 /, 1 X).
-    ///     XX///// + X → XXXX/// (2 X).
-    ///     XXXXXXS + X → XXXXXXX торпор (1 /, 1 X).
-    ///     XXXXXXX + X → Мёртв.
+    /// Тяжёлое рисуется в первой ячейке «менее опасной», чем Х: первая / или
+    /// первая пустая (по инварианту / всегда выше пустых). Если там «/», все
+    /// лёгкие от неё сдвигаются на строчку вниз до первой пустой (печатная 304),
+    /// Х занимает её место.
     /// </summary>
     private void StepLethal()
     {
-        bool hasX = false, hasEmpty = false, hasSlash = false;
-        for (int i = 0; i < _cells.Length; i++)
+        int idxEmpty = IndexOfFirst(CellState.Empty);
+        if (idxEmpty < 0)
         {
-            if (_cells[i] == CellState.Lethal) hasX = true;
-            else if (_cells[i] == CellState.Empty) hasEmpty = true;
-            else if (_cells[i] == CellState.NonLethal) hasSlash = true;
-        }
-
-        // Случай 1: шкала уже частично X сверху, есть S, но нет ни одной /.
-        // Вампир был ранен летально, его лечили, и "/"-слой полностью исчерпан —
-        // тело оголено. Летальный удар сразу заполняет X (одна подоперация).
-        if (hasX && hasEmpty && !hasSlash)
-        {
-            int idxS = IndexOfFirst(CellState.Empty);
-            _cells[idxS] = CellState.Lethal;
+            // При смерти + ещё тяжёлое → торпор (печатные 303, 305).
+            IsTorpor = true;
             RecomputePenalty();
             return;
         }
-
-        // Случай 2: иначе — две подоперации "S → /" или "/ → X".
-        for (int step = 0; step < 2; step++)
+        int idxSlash = IndexOfFirst(CellState.NonLethal);
+        if (idxSlash >= 0)
         {
-            int idxS = IndexOfFirst(CellState.Empty);
-            if (idxS >= 0)
-            {
-                _cells[idxS] = CellState.NonLethal;
-                continue;
-            }
-            int idxSlash = IndexOfFirst(CellState.NonLethal);
-            if (idxSlash >= 0)
-            {
-                _cells[idxSlash] = CellState.Lethal;
-                continue;
-            }
-            // Нет ни S, ни / — торпор. Летальный поверх = смерть.
+            ShiftOccupiedDownFrom(idxSlash);
+            _cells[idxSlash] = CellState.Lethal;
+        }
+        else
+        {
+            _cells[idxEmpty] = CellState.Lethal;
+        }
+        RecomputePenalty();
+    }
+
+    /// <summary>
+    /// Губительное рисуется в первой не-Ж ячейке (Х, / или пустая), всё содержимое
+    /// от неё сдвигается на строчку вниз (печатная 305: «Х» превращается в «Ж»,
+    /// имеющиеся повреждения спускаются ниже: Х/ + Ж → ЖХ/). Полная шкала
+    /// («при смерти» или торпор) + губительное → Окончательная смерть
+    /// (печатная 304).
+    /// </summary>
+    private void StepAggravated()
+    {
+        int idxEmpty = IndexOfFirst(CellState.Empty);
+        if (idxEmpty < 0)
+        {
+            // При смерти (все ячейки заняты, в т.ч. полностью губительная
+            // шкала — «при смерти» по печатной 303) + губительное =
+            // Окончательная смерть (печатная 304).
             IsDead = true;
             RecomputePenalty();
             return;
         }
+        int targetIdx = -1;
+        for (int i = 0; i < _cells.Length; i++)
+        {
+            if (_cells[i] != CellState.Aggravated) { targetIdx = i; break; }
+        }
+        if (targetIdx < 0) return; // недостижимо: вся шкала А ⇒ нет пустых
+        ShiftOccupiedDownFrom(targetIdx);
+        _cells[targetIdx] = CellState.Aggravated;
         RecomputePenalty();
     }
 
     /// <summary>
-    /// Агравированный урон с каскадом (правила пользователя 2026-09-09, пересмотр):
-    ///   1. targetIdx = первая не-A ячейка сверху (Empty/NonLethal/Lethal).
-    ///   2. Снимок состояния.
-    ///   3. Сдвиг ячеек targetIdx+1..Length-1 вправо на 1 по снимку —
-    ///      каждая ячейка получает значение предыдущей. Последний элемент снимка
-    ///      (яч. Length-1) «выпадает» за шкалу и теряется.
-    ///   4. В targetIdx ставится A.
-    ///   5. Если вся шкала заполнена A — «Торпор»
-    ///      (IsIncapacitated = true, Penalty = 0, TablePenalty = 0).
-    ///   Примеры пользователя 2026-09-09:
-    ///     «X,X,X,/,/,S,S + A → A,X,X,X,/,/,S» (Пример 3 → Пример 4).
-    ///     «/,/,/,/,/,S,S + A → A,/,/,/,/,/,S» (Пример 5).
-    ///     «/,/,/,/,S,S,S + A → A,/,/,/,/,S,S» (A4).
+    /// Сдвинуть занятые ячейки на одну строчку вниз, начиная с
+    /// <paramref name="fromIdx"/>, по снимку (справа налево затёрся бы порядок) —
+    /// до первой пустой. Если занятая цепочка упирается в конец шкалы,
+    /// последний уровень «выпадает» за край (в книжном сценарии это невозможно:
+    /// на полной шкале Apply-ступени уходят в торпор/смерть до сдвига).
     /// </summary>
-    private void StepAggravated()
+    private void ShiftOccupiedDownFrom(int fromIdx)
     {
-        if (_cells.All(c => c == CellState.Aggravated))
-        {
-            return;
-        }
-
-        // 1. targetIdx.
-        int targetIdx = -1;
-        for (int i = 0; i < _cells.Length; i++)
-        {
-            if (_cells[i] != CellState.Aggravated)
-            {
-                targetIdx = i;
-                break;
-            }
-        }
-        if (targetIdx < 0) return;
-
-        // 2. Снимок и сдвиг.
         var snapshot = (CellState[])_cells.Clone();
-        for (int i = targetIdx + 1; i < _cells.Length; i++)
+        for (int i = fromIdx; i < _cells.Length; i++)
         {
-            _cells[i] = snapshot[i - 1];
+            if (snapshot[i] == CellState.Empty) break;
+            if (i + 1 < _cells.Length) _cells[i + 1] = snapshot[i];
         }
-
-        // 3. A в targetIdx.
-        _cells[targetIdx] = CellState.Aggravated;
-
-        // 4. Торпор.
-        if (_cells.All(c => c == CellState.Aggravated))
-        {
-            IsIncapacitated = true;
-            Penalty = 0;
-            TablePenalty = 0;
-            return;
-        }
-
-        RecomputePenalty();
     }
 
     private void StepHeal()
     {
         // Снизу вверх: сначала все / → S, потом все X → S.
+        // (Книга, печатная 305: «лёгкие и тяжёлые… лечатся первыми».)
         for (int i = _cells.Length - 1; i >= 0; i--)
         {
             if (_cells[i] == CellState.NonLethal)
@@ -418,54 +391,27 @@ public sealed class HealthState
         return -1;
     }
 
+    /// <summary>
+    /// Пересчёт штрафов по книжному правилу (печатная 302): уровень здоровья
+    /// персонажа = строка нижней ЗАНЯТОЙ ячейки шкалы (учитываются все типы
+    /// отметок, включая лёгкие).
+    /// </summary>
     private void RecomputePenalty()
     {
-        // Позиция последнего X или A (наибольший индекс).
+        // Индекс нижней занятой ячейки.
         int last = -1;
-        bool hasA = false;
-        bool hasX = false;
         for (int i = 0; i < _cells.Length; i++)
         {
-            if (_cells[i] == CellState.Lethal)
-            {
-                last = i;
-                hasX = true;
-            }
-            else if (_cells[i] == CellState.Aggravated)
-            {
-                last = i;
-                hasA = true;
-            }
+            if (_cells[i] != CellState.Empty) last = i;
         }
         Penalty = Math.Max(0, last);
         IsIncapacitated = last == _cells.Length - 1 && last >= 0;
 
-        // Штраф по правилам пользователя (2026-09-09, уточнение 2026-09-29).
-        // V20 (стр. 92): штраф начинается с первой **раненой** ячейки
-        // (Легко ранен = -1). Агравированный в ячейке «Помят» (= индекс 0)
-        // штрафа не даёт — игрок формально не ранен.
-        if (hasA)
-        {
-            // Если A — только в «Помяте», штрафа нет.
-            if (last == 0)
-                TablePenalty = 0;
-            else
-                TablePenalty = PenaltyByIndex(last);
-        }
-        else if (hasX)
-        {
-            TablePenalty = PenaltyByIndex(last);
-        }
-        else
-        {
-            // Без X/A — штраф 0 по таблице (не null: нелетальные не дают штрафа,
-            // но шкала не «пустая»).
-            TablePenalty = 0;
-        }
+        TablePenalty = last < 0 ? 0 : PenaltyByIndex(last);
     }
 
     /// <summary>
-    /// Штраф по таблице V20 (стр. 92) на основе индекса ячейки.
+    /// Штраф по таблице V20 (печатная 302 / стр. 92 англ.) на основе индекса ячейки.
     /// </summary>
     public static int PenaltyByIndex(int idx) => idx switch
     {
@@ -475,39 +421,22 @@ public sealed class HealthState
         3 => -2,
         4 => -2,
         5 => -5,
-        _ => 0, // 6+ — небоеспособен, без штрафа на броски
+        _ => 0, // 6+ — «При смерти»: не действует, но штрафа на броски нет
     };
 
     /// <summary>
     /// Статический расчёт штрафа по массиву ячеек (для тестов и обратной совместимости).
+    /// Штраф = строка нижней занятой ячейки; null — для пустого массива.
     /// </summary>
     public static int? ComputeTablePenalty(CellState[] cells)
     {
         if (cells is null || cells.Length == 0) return null;
         int last = -1;
-        bool hasA = false;
-        bool hasX = false;
         for (int i = 0; i < cells.Length; i++)
         {
-            if (cells[i] == CellState.Lethal)
-            {
-                last = i;
-                hasX = true;
-            }
-            else if (cells[i] == CellState.Aggravated)
-            {
-                last = i;
-                hasA = true;
-            }
+            if (cells[i] != CellState.Empty) last = i;
         }
-        if (hasA)
-        {
-            // Если A — только в «Помяте» (индекс 0), штрафа нет.
-            if (last == 0) return 0;
-            return PenaltyByIndex(last);
-        }
-        if (hasX) return PenaltyByIndex(last);
-        return 0; // без X/A — штраф 0
+        return last < 0 ? 0 : PenaltyByIndex(last);
     }
 
     /// <summary>
