@@ -46,6 +46,11 @@ public enum VampireWizardAction
     /// <summary>Передумал отменять — вернуться к текущему шагу визарда.</summary>
     ResumeWizard,
 
+    /// <summary>Показать контекстную справку по текущему шагу (кнопка «ℹ️ Справка»).</summary>
+    StepHelp,
+    /// <summary>Закрыть сообщение справки (кнопка «✕ Закрыть» — удаляет его).</summary>
+    StepHelpClose,
+
         // ── Шаг 2 «Характеристики 7/5/3» ─────────────────────────────────────
 
         /// <summary>Увеличить атрибут на 1 (Шаг 2). Action-arg = имя атрибута.</summary>
@@ -54,12 +59,10 @@ public enum VampireWizardAction
         AttrDec,
                 /// <summary>SelectMenu выбора приоритета 7/5/3 (Шаг 2).</summary>
                 AttrPriority,
-                /// <summary>SelectMenu выбора атрибута в группе (Шаг 2, пагинация). Action-arg = имя группы.</summary>
+                /// <summary>SelectMenu выбора атрибута в группе (Шаг 2). Action-arg = имя группы.</summary>
                 AttrSelect,
-                /// <summary>Переключить страницу группы атрибутов вперёд (Шаг 2). Action-arg = текущая группа.</summary>
-                AttrPageNext,
-                /// <summary>Переключить страницу группы атрибутов назад (Шаг 2). Action-arg = текущая группа.</summary>
-                AttrPagePrev,
+                /// <summary>SelectMenu переключения группы атрибутов (Шаг 2, единый стиль с Шагом 3). Action-arg = текущая группа.</summary>
+                AttrGroupSelect,
                 /// <summary>Сбросить прогресс Шага 2 (только атрибуты; приоритет сохраняется).</summary>
                 ResetAttrProgress,
                 /// <summary>Сбросить атрибуты только в активной группе (приоритет и остальные группы сохраняются).</summary>
@@ -354,7 +357,8 @@ public static class VampireWizardComponents
 
         // Ряд 4 (1-2 кнопки): «Отмена» (Danger) — первая в ряду, «Далее» (Success) — последняя при завершении.
         // Нажатие «Отмена» открывает ephemeral-диалог подтверждения (см. VampireWizardAction.Cancel).
-        cb.WithButton("Отмена", BuildCustomId(VampireWizardAction.Cancel, draft.CharacterId), ButtonStyle.Danger, row: 4);
+        cb.WithButton("Отмена", BuildCustomId(VampireWizardAction.Cancel, draft.CharacterId), ButtonStyle.Danger, row: 4)
+          .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 4);
         if (VampireCreateResolver.IsConceptComplete(draft))
         {
             cb.WithButton("Далее → Шаг 2 (характеристики)", BuildCustomId(VampireWizardAction.Next, draft.CharacterId), ButtonStyle.Success, row: 4);
@@ -458,7 +462,24 @@ public static class VampireWizardComponents
                 }
                 cb.WithSelectMenu(priorityMenu, row: 0);
 
-                // Ряд 1: SelectMenu «Атрибут для изменения».
+                // Ряд 1: SelectMenu «Группа» — единый стиль с Шагом 3 (группа
+                // выбирается в меню, одна группа = одна «страница»; бывшие
+                // кнопки «◀ Группа / Группа ▶» удалены как дублирующий механизм).
+                var groupMenu = new SelectMenuBuilder()
+                    .WithCustomId(BuildCustomIdWithArg(VampireWizardAction.AttrGroupSelect, draft.CharacterId, group.ToString()))
+                    .WithPlaceholder(HasPriority(draft)
+                        ? $"Группа: {GroupFullLabel(group)} (выберите)…"
+                        : "Группа: приоритет ещё не выбран");
+                foreach (var g in new[] { VampireAttributeGroup.Physical, VampireAttributeGroup.Social, VampireAttributeGroup.Mental })
+                {
+                    groupMenu.AddOption(new SelectMenuOptionBuilder()
+                        .WithLabel(GroupFullLabel(g))
+                        .WithValue(g.ToString())
+                        .WithDescription(g == group ? "активная группа" : "переключить на эту группу"));
+                }
+                cb.WithSelectMenu(groupMenu, row: 1);
+
+                // Ряд 2: SelectMenu «Атрибут для изменения».
                 // Плейсхолдер показывает выбранный атрибут и его значение —
                 // чтобы после ± игрок видел в закрытом меню, что выбор
                 // сохранён (раньше приходилось заново открывать меню, чтобы
@@ -482,9 +503,9 @@ public static class VampireWizardComponents
                         .WithValue(name)
                         .WithDescription(desc));
                 }
-                cb.WithSelectMenu(menu, row: 1);
+                cb.WithSelectMenu(menu, row: 2);
 
-                // Ряд 2: кнопки −/+. Активны только если selectedAttribute != null и
+                // Ряд 3: кнопки −/+. Активны только если selectedAttribute != null и
                 // он в текущей группе. Если приоритет не выбран — обе кнопки
                 // заблокированы, и показываем подсказку «сначала выберите
                 // приоритет» (защита от случайных кликов и интуитивный сигнал,
@@ -511,42 +532,34 @@ public static class VampireWizardComponents
                                         var incShown = incDisabled ? cur : cur + 1;
                                         cb.WithButton($"− {selectedAttribute} ({decShown})",
                                             BuildCustomIdWithArg(VampireWizardAction.AttrDec, draft.CharacterId, selectedAttribute!),
-                                            ButtonStyle.Secondary, disabled: decDisabled, row: 2);
+                                            ButtonStyle.Secondary, disabled: decDisabled, row: 3);
                                         cb.WithButton($"+ {selectedAttribute} ({incShown})",
                                             BuildCustomIdWithArg(VampireWizardAction.AttrInc, draft.CharacterId, selectedAttribute!),
-                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 2);
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
                 }
                 else if (selInGroup && !HasPriority(draft))
                 {
                     // Атрибут выбран, но приоритет групп ещё не задан — кнопки
                     // −/+ выключены, показываем noop с подсказкой.
-                    cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "attr-row2a"),
-                        ButtonStyle.Secondary, disabled: true, row: 2);
+                    cb.WithButton("− …", BuildNoopCustomId(draft.CharacterId, "attr-row3a"),
+                        ButtonStyle.Secondary, disabled: true, row: 3);
                     cb.WithButton("Сначала выберите приоритет (меню выше)",
-                        BuildNoopCustomId(draft.CharacterId, "attr-row2b"),
-                        ButtonStyle.Secondary, disabled: true, row: 2);
+                        BuildNoopCustomId(draft.CharacterId, "attr-row3b"),
+                        ButtonStyle.Secondary, disabled: true, row: 3);
                 }
                 else
                 {
                     cb.WithButton("Выберите атрибут (меню выше)",
-                        BuildNoopCustomId(draft.CharacterId, "attr-row2"),
-                        ButtonStyle.Secondary, disabled: true, row: 2);
+                        BuildNoopCustomId(draft.CharacterId, "attr-row3"),
+                        ButtonStyle.Secondary, disabled: true, row: 3);
                 }
-
-                // Ряд 3: навигация по группам.
-                cb.WithButton("◀ Группа", BuildCustomIdWithArg(VampireWizardAction.AttrPagePrev, draft.CharacterId, group.ToString()),
-                    ButtonStyle.Secondary, row: 3);
-                cb.WithButton($"Группа: {GroupLabel(group)}",
-                    BuildNoopCustomId(draft.CharacterId, $"attr-row3-group-{group}"),
-                    ButtonStyle.Secondary, disabled: true, row: 3); // плейсхолдер
-                cb.WithButton("Группа ▶", BuildCustomIdWithArg(VampireWizardAction.AttrPageNext, draft.CharacterId, group.ToString()),
-                    ButtonStyle.Secondary, row: 3);
 
                 // Ряд 4: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
                 // «Сбросить группу» — Primary (синий), «Сбросить всё» — Danger (красный).
                 // Discord не имеет жёлтого; Success (зелёный) семантически означает
                 // «подтверждение», поэтому для деструктивных действий он не подходит.
                 cb.WithButton("⬅ Шаг 1", BuildCustomId(VampireWizardAction.BackToConcept, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                  .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                   .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAttrGroup, draft.CharacterId), ButtonStyle.Primary, row: 4)
                   .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAttrAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                 if (VampireAttributesResolver.IsAttributesComplete(draft))
@@ -563,6 +576,15 @@ public static class VampireWizardComponents
                 VampireAttributeGroup.Physical => "Физ",
                 VampireAttributeGroup.Social   => "Соц",
                 VampireAttributeGroup.Mental   => "Мент",
+                _ => g.ToString()
+            };
+
+            /// <summary>Полный лейбл группы (меню групп Шага 2, стиль Шага 3).</summary>
+            private static string GroupFullLabel(VampireAttributeGroup g) => g switch
+            {
+                VampireAttributeGroup.Physical => "Физические",
+                VampireAttributeGroup.Social   => "Социальные",
+                VampireAttributeGroup.Mental   => "Ментальные",
                 _ => g.ToString()
             };
 
@@ -749,6 +771,7 @@ public static class VampireWizardComponents
 
                                     // Ряд 4: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
                                     cb.WithButton("⬅ Назад (Шаг 2)", BuildCustomId(VampireWizardAction.BackToAttributes, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                      .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAbilityProgress, draft.CharacterId), ButtonStyle.Primary, row: 4)
                                       .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.ResetAbilityAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                                     if (VampireAbilitiesResolver.IsAbilitiesComplete(draft))
@@ -883,6 +906,7 @@ public static class VampireWizardComponents
                                     // Ряд 3: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
                                     // «Сбросить группу» — Primary (синий), «Сбросить всё» — Danger (красный).
                                     cb.WithButton("⬅ Назад (Шаг 3)", BuildCustomId(VampireWizardAction.BackToAbilities, draft.CharacterId), ButtonStyle.Secondary, row: 3)
+                                      .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 3)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvDisciplines, draft.CharacterId), ButtonStyle.Primary, row: 3)
                                       .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsDisciplinesComplete(draft))
@@ -1012,6 +1036,7 @@ public static class VampireWizardComponents
                                     // Шаг 4.2 — 5 рядов: 0=Добавить, 1=SelectMenu, 2=±/✎/🗑, 3=пусто, 4=навигация.
                                     // Ряд 3 оставляем пустым по логике Шагов 2/3 (SelectMenu + ± = 2 ряда; у нас + 2 кнопки = 3 ряда).
                                     cb.WithButton("⬅ Назад (4.1)", BuildCustomId(VampireWizardAction.BackToDisciplines, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                      .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvBackgrounds, draft.CharacterId), ButtonStyle.Primary, row: 4)
                                       .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 4);
                                     if (VampireAdvantagesResolver.IsBackgroundsComplete(draft))
@@ -1069,6 +1094,7 @@ public static class VampireWizardComponents
 
                                     // Ряд 3: единый ряд «⬅ Назад / Сбросить группу / Сбросить всё / Далее» (только при завершении).
                                     cb.WithButton("⬅ Назад (4.2)", BuildCustomId(VampireWizardAction.BackToBackgrounds, draft.CharacterId), ButtonStyle.Secondary, row: 3)
+                                      .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 3)
                                       .WithButton("Сбросить группу", BuildCustomId(VampireWizardAction.ResetAdvVirtues, draft.CharacterId), ButtonStyle.Primary, row: 3)
                                       .WithButton("Сбросить весь шаг 4", BuildCustomId(VampireWizardAction.ResetAdvAll, draft.CharacterId), ButtonStyle.Danger, row: 3);
                                     if (VampireAdvantagesResolver.IsVirtuesComplete(draft))
@@ -1177,6 +1203,7 @@ public static class VampireWizardComponents
                                                                         // (Merits/Flaws), а не сразу на 4.3. Иначе игрок теряет состояние
                                                                         // каскада без возможности вернуться на 5.1.
                                                                         cb.WithButton("⬅ Назад (5.1)", BuildCustomId(VampireWizardAction.FinishingBackToMfStep, draft.CharacterId), ButtonStyle.Secondary, row: 4)
+                                                                          .WithButton(VampireWizardStepHelp.ButtonLabel, BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId), ButtonStyle.Secondary, row: 4)
                                                                           .WithButton("Сбросить всё", BuildCustomId(VampireWizardAction.FinishingReset, draft.CharacterId), ButtonStyle.Danger, row: 4);
 
                                                                         // Пункт 19: кнопка «Готово → лист» доступна только когда Шаг 5
@@ -2014,6 +2041,10 @@ public static class VampireWizardComponents
             BuildCustomId(VampireWizardAction.BackToAdvantages, draft.CharacterId),
             ButtonStyle.Secondary,
             row: 4)
+          .WithButton(VampireWizardStepHelp.ButtonLabel,
+            BuildCustomId(VampireWizardAction.StepHelp, draft.CharacterId),
+            ButtonStyle.Secondary,
+            row: 4)
           .WithButton("Сбросить этот шаг",
             BuildCustomId(VampireWizardAction.FinishingResetMfStep, draft.CharacterId),
             ButtonStyle.Danger,
@@ -2176,12 +2207,13 @@ public static class VampireWizardComponents
         VampireWizardAction.Cancel      => "cancel",
         VampireWizardAction.ConfirmCancel => "confirm_cancel",
         VampireWizardAction.ResumeWizard  => "resume_wizard",
+        VampireWizardAction.StepHelp       => "step_help",
+        VampireWizardAction.StepHelpClose  => "step_help_close",
                 VampireWizardAction.AttrInc     => "attr_inc",
                 VampireWizardAction.AttrDec     => "attr_dec",
                                 VampireWizardAction.AttrPriority => "attr_priority",
                                 VampireWizardAction.AttrSelect   => "attr_select",
-                                VampireWizardAction.AttrPageNext => "attr_page_next",
-                                VampireWizardAction.AttrPagePrev => "attr_page_prev",
+                                VampireWizardAction.AttrGroupSelect => "attr_group_select",
                 VampireWizardAction.ResetAttrProgress => "reset_attr_progress",
                 VampireWizardAction.ResetAttrGroup    => "reset_attr_group",
                 VampireWizardAction.ResetAttrAll      => "reset_attr_all",
@@ -2275,12 +2307,13 @@ public static class VampireWizardComponents
             case "cancel":         action = VampireWizardAction.Cancel;       return true;
             case "confirm_cancel": action = VampireWizardAction.ConfirmCancel; return true;
             case "resume_wizard":  action = VampireWizardAction.ResumeWizard;  return true;
+            case "step_help":      action = VampireWizardAction.StepHelp;      return true;
+            case "step_help_close": action = VampireWizardAction.StepHelpClose; return true;
             case "attr_inc":       action = VampireWizardAction.AttrInc;       return true;
             case "attr_dec":       action = VampireWizardAction.AttrDec;       return true;
             case "attr_priority":  action = VampireWizardAction.AttrPriority;  return true;
             case "attr_select":    action = VampireWizardAction.AttrSelect;    return true;
-            case "attr_page_next": action = VampireWizardAction.AttrPageNext; return true;
-            case "attr_page_prev": action = VampireWizardAction.AttrPagePrev; return true;
+            case "attr_group_select": action = VampireWizardAction.AttrGroupSelect; return true;
             case "reset_attr_progress": action = VampireWizardAction.ResetAttrProgress; return true;
             case "reset_attr_group":    action = VampireWizardAction.ResetAttrGroup;    return true;
             case "reset_attr_all":      action = VampireWizardAction.ResetAttrAll;      return true;

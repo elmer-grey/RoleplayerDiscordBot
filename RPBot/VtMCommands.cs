@@ -169,7 +169,7 @@ public sealed class VampireCommands
                 }
             }
 
-            // Если у кнопки есть arg-часть (Шаг 2: имя атрибута), пробуем TryParseWithArg.
+            // Защита: если в кнопке есть arg-часть (Шаг 2: имя атрибута), пробуем TryParseWithArg.
             if (VampireWizardComponents.TryParseWithArg(
                     component.Data.CustomId, out var argAction, out var argCharId, out var arg))
             {
@@ -180,6 +180,23 @@ public sealed class VampireCommands
             if (!VampireWizardComponents.TryParse(component.Data.CustomId, out var action, out var btnCharId))
             {
                 await component.FollowupEphemeralAsync("⚠️ Не удалось разобрать кнопку визарда.", delaySeconds: 3);
+                return;
+            }
+
+            // «✕ Закрыть» на сообщении справки: удаляет само сообщение справки.
+            // Перехвачено ДО поиска сессии — закрытие работает, даже когда сессия
+            // визарда уже завершена/сброшена.
+            if (action == VampireWizardAction.StepHelpClose)
+            {
+                try
+                {
+                    await component.Message.DeleteAsync();
+                }
+                catch
+                {
+                    // Сообщение уже удалено (параллельный клик / автоудаление
+                    // через WizardMessageCleaner) — не критично.
+                }
                 return;
             }
 
@@ -204,6 +221,16 @@ public sealed class VampireCommands
                 $"⏳ Сначала введите значение для «{HumanFieldName(session.PendingField)}» " +
                 $"(или нажмите кнопку другого поля, чтобы сменить его).",
                 delaySeconds: 3);
+            return;
+        }
+
+        // Кнопка «ℹ️ Справка» — контекстная справка по текущему шагу визарда.
+        // Разрешена на любом шаге и во время текстового ввода поля (allowlist
+        // ниже), потому что справка не мутирует сессию и не трогает сообщение
+        // визарда — уходит отдельным DM-сообщением с автоудалением.
+        if (action == VampireWizardAction.StepHelp)
+        {
+            await SendStepHelpMessageAsync(component, session);
             return;
         }
 
@@ -1940,20 +1967,29 @@ public sealed class VampireCommands
                                     }
                                     return;
                                 }
-                            case VampireWizardAction.AttrPageNext:
-                            case VampireWizardAction.AttrPagePrev:
+                            case VampireWizardAction.AttrGroupSelect:
                                 {
-                                    // arg = текущая группа (для контроля).
-                                    var delta = action == VampireWizardAction.AttrPageNext ? +1 : -1;
+                                    // arg = текущая группа (контроль), выбор = новая группа.
+                                    // Единый стиль с AbilityGroupSelect (Шаг 3): вместо
+                                    // бывших кнопок «◀ Группа / Группа ▶» группа листается
+                                    // SelectMenu; логика смены AttrPageIndex и сброс
+                                    // AttrSelected — из старых кейсов AttrPageNext/Prev.
+                                    var selection = component.Data.Values?.FirstOrDefault();
+                                    if (string.IsNullOrEmpty(selection)
+                                        || !System.Enum.TryParse<VampireAttributeGroup>(selection, out var newGroup))
+                                    {
+                                        await component.FollowupEphemeralAsync(
+                                            $"⚠ Выбранная группа не распознана: {selection}", delaySeconds: 3);
+                                        return;
+                                    }
                                     lock (session.Gate)
                                     {
-                                        var newIdx = (session.AttrPageIndex + delta + 3) % 3;
-                                        session.AttrPageIndex = newIdx;
+                                        session.AttrPageIndex = (int)newGroup;
                                         // Сбрасываем выбранный атрибут, если он не в новой группе.
                                         if (!string.IsNullOrEmpty(session.AttrSelected))
                                         {
                                             var grp = VampireAttributeCatalog.FindGroup(session.AttrSelected);
-                                            if (!grp.HasValue || (int)grp.Value != newIdx)
+                                            if (!grp.HasValue || grp.Value != newGroup)
                                             {
                                                 session.AttrSelected = null;
                                             }
@@ -2349,10 +2385,12 @@ public sealed class VampireCommands
             case VampireWizardAction.ClearSire:
             case VampireWizardAction.ClearBio:
             case VampireWizardAction.ResetGeneration:
-            // Навигация/отмена — всегда разрешены.
+        // Навигация/отмена — всегда разрешены.
             case VampireWizardAction.Cancel:
             case VampireWizardAction.ConfirmCancel:
             case VampireWizardAction.ResumeWizard:
+            // Справка по шагу — только чтение, разрешена и во время ввода.
+            case VampireWizardAction.StepHelp:
                 return true;
             default:
                 return false;
@@ -2418,6 +2456,41 @@ public sealed class VampireCommands
             await RerenderWizardAsync(component, session);
         }
         catch { /* не критично */ }
+    }
+
+    /// <summary>
+    /// Отправить в DM контекстную справку по текущему шагу визарда (кнопка
+    /// «ℹ️ Справка»). Основное сообщение визарда не трогаем — справка уходит
+    /// ОТДЕЛЬНЫМ сообщением ниже, с кнопкой «✕ Закрыть» и автоудалением через
+    /// <see cref="WizardMessageCleaner"/> (5 минут), чтобы личка не захламлялась.
+    /// </summary>
+    private static async Task SendStepHelpMessageAsync(
+        SocketMessageComponent component,
+        VampireWizardSession session)
+    {
+        // Шаг 4 разветвляется на 4.1/4.2/4.3 — контент и футер справки берём
+        // из session.AdvantagesSubStep; draft нужен для блока «Ваши дисциплины».
+        VampireCharacter? draft;
+        VampireWizardAdvantagesSubStep advSub;
+        lock (session.Gate)
+        {
+            draft = session.Draft;
+            advSub = session.AdvantagesSubStep;
+        }
+        var help = VampireWizardStepHelp.BuildStepHelpEmbed(session.Step, draft, advSub);
+        if (help == null)
+        {
+            await component.FollowupEphemeralAsync("ℹ️ Для этого шага справка недоступна.", delaySeconds: 3);
+            return;
+        }
+
+        var dm = await session.GetOrCreateDmChannelAsync(component.User);
+        var msg = await dm.SendMessageAsync(
+            embed: help,
+            components: VampireWizardStepHelp.BuildCloseComponents(session.Draft.CharacterId));
+        WizardMessageCleaner.ScheduleAsync(msg, 300);
+        BotLogger.Info(LogCategory.VtM,
+            $"[WizardStepHelp] Отправлена справка по шагу {session.Step} (подшаг {advSub}) для character={session.Draft.CharacterId.ToString("N")}.");
     }
 
     private static async Task RerenderWizardAsync(

@@ -396,6 +396,7 @@ public class VampireWizardTests : IsolatedDataTestBase
             VampireWizardAction.SetBio,      VampireWizardAction.ClearBio,
             VampireWizardAction.ClearSire,   VampireWizardAction.SetSire,
             VampireWizardAction.Next,        VampireWizardAction.Cancel,
+            VampireWizardAction.StepHelp,    VampireWizardAction.StepHelpClose,
         };
         foreach (var a in actions)
         {
@@ -420,6 +421,166 @@ public class VampireWizardTests : IsolatedDataTestBase
     {
         Assert.True(VampireWizardComponents.IsOurButton("vtm_wiz:next:abc"));
         Assert.False(VampireWizardComponents.IsOurButton("vtm_btn:desc:abc"));
+    }
+
+    // ── Wizard step help (кнопка «ℹ️ Справка») ───────────────────────
+
+    [Fact]
+    public void StepHelpButton_PresentOnEveryStepBuilder()
+    {
+        var d = NewDraft();
+        var builders = new MessageComponent[]
+        {
+            VampireWizardComponents.BuildForConceptStep(d),
+            VampireWizardComponents.BuildForAttributesStep(d),
+            VampireWizardComponents.BuildForAbilitiesStep(d),
+            VampireWizardComponents.BuildForDisciplinesStep(d),
+            VampireWizardComponents.BuildForBackgroundsStep(d),
+            VampireWizardComponents.BuildForVirtuesStep(d),
+            VampireWizardComponents.BuildForMeritsFlawsStep(d),
+            VampireWizardComponents.BuildForFinishingStep(d),
+        };
+
+        var expectedCid = VampireWizardComponents.BuildCustomId(VampireWizardAction.StepHelp, d.CharacterId);
+        for (var i = 0; i < builders.Length; i++)
+        {
+            var labels = builders[i].Components.OfType<ActionRowComponent>()
+                .SelectMany(r => r.Components.OfType<ButtonComponent>())
+                .Select(b => b.Label)
+                .ToList();
+            var rowLimit = builders[i].Components.OfType<ActionRowComponent>().Count();
+            Assert.True(rowLimit <= 5, $"Builder #{i}: {rowLimit} рядов превышает лимит Discord");
+            Assert.Contains(VampireWizardStepHelp.ButtonLabel, labels);
+            var helpButton = builders[i].Components.OfType<ActionRowComponent>()
+                .SelectMany(r => r.Components.OfType<ButtonComponent>())
+                .FirstOrDefault(b => b.Label == VampireWizardStepHelp.ButtonLabel);
+            Assert.NotNull(helpButton);
+            Assert.Equal(expectedCid, helpButton!.CustomId);
+        }
+    }
+
+    [Fact]
+    public void StepHelpEmbed_HasContentForEveryWizardStep()
+    {
+        foreach (var step in new[]
+                 {
+                     VampireWizardStep.Concept, VampireWizardStep.Attributes,
+                     VampireWizardStep.Abilities, VampireWizardStep.Advantages,
+                     VampireWizardStep.MeritsFlaws, VampireWizardStep.FinishingTouches,
+                 })
+        {
+            var emb = VampireWizardStepHelp.BuildStepHelpEmbed(step);
+            Assert.NotNull(emb);
+            Assert.False(string.IsNullOrWhiteSpace(emb!.Title));
+            Assert.False(string.IsNullOrWhiteSpace(emb.Description));
+            Assert.True(emb.Description!.Length <= EmbedBuilder.MaxDescriptionLength,
+                $"Справка шага {step}: описание длиннее лимита Discord");
+            // У каждой справки есть ссылка на серверную /vampire_help-секцию.
+            Assert.Contains("/vampire_help", emb.Description, StringComparison.Ordinal);
+        }
+
+        // Для шагов без справки (Completed) — null, а не пустой embed.
+        Assert.Null(VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.Completed));
+    }
+
+    [Fact]
+    public void StepHelpEmbed_AdvantagesHasSubstepVariantsAndFooters()
+    {
+        var variants = new (VampireWizardAdvantagesSubStep Sub, string FooterToken, string HelpSection)[]
+        {
+            (VampireWizardAdvantagesSubStep.Disciplines, "шаг 4.1", "Дисциплины"),
+            (VampireWizardAdvantagesSubStep.Backgrounds, "шаг 4.2", "Фоны"),
+            (VampireWizardAdvantagesSubStep.Virtues, "шаг 4.3", "Добродетели"),
+        };
+        var titles = new List<string?>();
+        foreach (var (sub, footerToken, helpSection) in variants)
+        {
+            var emb = VampireWizardStepHelp.BuildStepHelpEmbed(
+                VampireWizardStep.Advantages, draft: null, advSub: sub);
+            Assert.NotNull(emb);
+            Assert.Contains(footerToken, emb!.Footer?.Text, StringComparison.Ordinal);
+            Assert.Contains(helpSection, emb.Description, StringComparison.Ordinal);
+            titles.Add(emb.Title);
+        }
+        // Три подшага — три разных титра.
+        Assert.Equal(3, titles.Distinct().Count());
+    }
+
+    [Fact]
+    public void StepHelpEmbed_DisciplinesBlock_ShowsLevelsAndMissingHint()
+    {
+        // Каитиф без выбранных дисциплин — подсказка о переименовании слота.
+        var caitiff = NewDraft();
+        caitiff.Clan = "Каитиф";
+        var empty = VampireWizardStepHelp.BuildStepHelpEmbed(
+            VampireWizardStep.Advantages, draft: caitiff,
+            advSub: VampireWizardAdvantagesSubStep.Disciplines);
+        Assert.Contains("пока ничего не выбрано", empty!.Description, StringComparison.Ordinal);
+
+        // Клан: в справке сразу все клановые дисциплины с уровнями прокачки 1–3.
+        var clan = NewDraft();
+        clan.Clan = "Гангрел";
+        var clanEmb = VampireWizardStepHelp.BuildStepHelpEmbed(
+            VampireWizardStep.Advantages, draft: clan,
+            advSub: VampireWizardAdvantagesSubStep.Disciplines);
+        Assert.Contains("**Анимализм**", clanEmb!.Description, StringComparison.Ordinal);
+        Assert.Contains("**Стойкость**", clanEmb.Description, StringComparison.Ordinal);
+        Assert.Contains("**Метаморфозы**", clanEmb.Description, StringComparison.Ordinal);
+        // Уровень 1 из каталога присутствует (текст совпадает с JSON-справкой).
+        Assert.Contains("Шёпот зверей", clanEmb.Description, StringComparison.Ordinal);
+        // Пометки об открытости уровней больше не используются.
+        Assert.DoesNotContain("(не открыт)", clanEmb.Description, StringComparison.Ordinal);
+
+        // У выбранной дисциплины показывается её текущий уровень.
+        clan.Disciplines["Анимализм"] = 2;
+        var emb = VampireWizardStepHelp.BuildStepHelpEmbed(
+            VampireWizardStep.Advantages, draft: clan,
+            advSub: VampireWizardAdvantagesSubStep.Disciplines);
+        Assert.Contains("**Анимализм** — уровень 2/5", emb!.Description, StringComparison.Ordinal);
+
+        // Справка 5.1/5.2/4.2/4.3 не содержит блока дисциплин.
+        var mf = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.MeritsFlaws);
+        Assert.DoesNotContain("Дисциплины клана", mf!.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ваши дисциплины", mf.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StepHelpEmbed_UsesApprovedWording()
+    {
+        var attributes = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.Attributes)!.Description!;
+        var finishing = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.FinishingTouches)!.Description!;
+        var mf = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.MeritsFlaws)!.Description!;
+        var concept = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.Concept)!.Description!;
+
+        // п.1: «изъян», не «слабость».
+        Assert.Contains("клановый изъян", concept, StringComparison.Ordinal);
+        Assert.DoesNotContain("слабость", concept, StringComparison.Ordinal);
+        // п.3: Носферату/Самеди — «зачёркнута изъяном, всегда 0».
+        Assert.Contains("зачёркнута клановым изъяном", attributes, StringComparison.Ordinal);
+        // п.4: никакого «freebie-каскада» и «задизейблены».
+        Assert.DoesNotContain("freebie", attributes + mf + finishing, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("задизейблены", mf, StringComparison.Ordinal);
+        // п.7/8: заморозка — по кнопке «Заморозить», а не по подтверждению.
+        Assert.Contains("Заморозить", mf, StringComparison.Ordinal);
+        // п.9: во фьюжн-справке 5.2 нет дубля фразы про заморозку ДиН.
+        Assert.DoesNotContain("замораживаются", finishing, StringComparison.Ordinal);
+        // Русификация: «Ввод ниже»-нюанс описан по реальному UI Шага 1.
+        Assert.Contains("(ввод ниже)", concept, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StepHelpCloseComponents_RoundTripsToStepHelpClose()
+    {
+        var id = Guid.NewGuid();
+        var mc = VampireWizardStepHelp.BuildCloseComponents(id);
+        var cid = mc.Components.OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components.OfType<ButtonComponent>())
+            .Select(b => b.CustomId)
+            .FirstOrDefault();
+        Assert.NotNull(cid);
+        Assert.True(VampireWizardComponents.TryParse(cid!, out var parsed, out var parsedId));
+        Assert.Equal(VampireWizardAction.StepHelpClose, parsed);
+        Assert.Equal(id, parsedId);
     }
 
     // ── Wizard session / registry ────────────────────────────────────
@@ -743,7 +904,7 @@ public class VampireWizardTests : IsolatedDataTestBase
             }
 
             [Fact]
-            public void BuildAttributesStep_HasAttrSelectAndPaginationButtons()
+            public void BuildAttributesStep_HasGroupSelectAndAttrSelect()
             {
                 var draft = NewDraft();
                 draft.AttributesPriority = "PhysicalFirst"; // с приоритетом
@@ -752,17 +913,21 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<SelectMenuComponent>()
                     .ToList();
-                // 2 SelectMenu: приоритет + атрибут текущей группы.
-                Assert.Equal(2, menus.Count);
-                Assert.Contains("attr_select", menus[1].CustomId);
+                // 3 SelectMenu (единый стиль с Шагом 3): приоритет + группа + атрибут.
+                Assert.Equal(3, menus.Count);
+                Assert.Contains("attr_priority", menus[0].CustomId);
+                Assert.Contains("attr_group_select", menus[1].CustomId);
+                Assert.Contains("attr_select", menus[2].CustomId);
+                // Меню группы: 3 опции, активная (Социальные = pageIndex 1) помечена.
+                Assert.Equal(3, menus[1].Options.Count);
 
                 var buttons = GetRows(comp).SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
                 // Кнопки ± по выбранному атрибуту (с приоритетом).
                 Assert.Contains(buttons, b => b.CustomId.Contains("attr_inc:") && b.CustomId.Contains("Обаяние"));
                 Assert.Contains(buttons, b => b.CustomId.Contains("attr_dec:") && b.CustomId.Contains("Обаяние"));
-                // Кнопки навигации по группам.
-                Assert.Contains(buttons, b => b.CustomId.Contains("attr_page_next:"));
-                Assert.Contains(buttons, b => b.CustomId.Contains("attr_page_prev:"));
+                // Кнопки пагинации групп удалены — группа листается меню (attr_group_select).
+                Assert.DoesNotContain(buttons, b => b.CustomId.Contains("attr_page_next:"));
+                Assert.DoesNotContain(buttons, b => b.CustomId.Contains("attr_page_prev:"));
                 // Кнопка «Сбросить всё».
                 Assert.Contains(buttons, b => b.CustomId.Contains("reset_attr_all:"));
             }
@@ -980,8 +1145,9 @@ public class VampireWizardTests : IsolatedDataTestBase
                     .SelectMany(r => r.Components)
                     .OfType<SelectMenuComponent>()
                     .ToList();
-                Assert.Equal(2, menus.Count);
-                var attrMenu = menus[1];
+                // Ряд 1 — меню группы, ряд 2 — меню атрибута (единый стиль с Шагом 3).
+                Assert.Equal(3, menus.Count);
+                var attrMenu = menus[2];
                 Assert.Contains(attrMenu.Options, o => o.Label.Contains("Восприятие"));
                 Assert.Contains(attrMenu.Options, o => o.Label.Contains("Интеллект"));
                 Assert.Contains(attrMenu.Options, o => o.Label.Contains("Смекалка"));

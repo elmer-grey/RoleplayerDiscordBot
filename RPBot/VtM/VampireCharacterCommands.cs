@@ -1029,6 +1029,14 @@ internal sealed class VampireCharacterCommands
     {
         var msg = await command.Channel.SendMessageAsync(embed: VampireSheetEmbed.Build(character));
 
+        // Под листом — тем же сообщением-цепочкой отправляем описание + аватар
+        // (embed «Описание» = Bio + ThumbnailUrl-аватар; null, если пусты).
+        // По содержимому это дубликат DM-блока «Описание», чтобы на сервере
+        // не приходилось отдельно звать бота в личку.
+        var desc = VampireDescriptionEmbed.Build(character);
+        if (desc != null)
+            await command.Channel.SendMessageAsync(embed: desc);
+
         await displayIndex.RegisterAsync(
             character.CharacterId.ToString("N"),
             msg.Channel.Id,

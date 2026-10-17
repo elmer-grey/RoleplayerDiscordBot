@@ -5044,6 +5044,8 @@ await Task.CompletedTask;
                             await HandleVampireWizardPriorityAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:attr_select:"))
                                             await HandleVampireWizardAttrSelectAsync(component);
+                                        else if (cid.StartsWith("vtm_wiz:attr_group_select:"))
+                                            await HandleVampireWizardAttrGroupSelectAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:ability_priority:"))
                             await HandleVampireWizardAbilityPriorityAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:ability_group_select:"))
@@ -5487,9 +5489,107 @@ await Task.CompletedTask;
                                     }
                                 }
 
-                                                    /// <summary>
-                                                    /// Обработка выбора приоритета групп в SelectMenu (Шаг 3 «Способности»).
-                                                    /// </summary>
+                                            /// <summary>
+                                            /// Обработка SelectMenu выбора активной группы атрибутов (Шаг 2, единый
+                                            /// стиль с Шагом 3 — вместо бывших кнопок «◀ Группа / Группа ▶»).
+                                            /// CustomId: <c>vtm_wiz:attr_group_select:{cid}:{OldGroup}</c>, value: <c>{NewGroup}</c>.
+                                            /// </summary>
+                                            private async Task HandleVampireWizardAttrGroupSelectAsync(SocketMessageComponent component)
+                                            {
+                                                try
+                                                {
+                                                    // DeferAsync первым — см. комментарий в AttrSelect: медленный DM
+                                                    // при ModifyAsync выходит за 3-секундное окно Discord.
+                                                    await component.DeferAsync(ephemeral: true);
+                                                    if (!VampireWizardComponents.TryParseWithArg(
+                                                            component.Data.CustomId, out _, out _, out _))
+                                                    {
+                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: true);
+                                                        return;
+                                                    }
+
+                                                    var selected = component.Data.Values;
+                                                    if (selected == null || selected.Count == 0)
+                                                    {
+                                                        await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: true);
+                                                        return;
+                                                    }
+                                                    if (!System.Enum.TryParse<VampireAttributeGroup>(selected.First(), out var newGroup))
+                                                    {
+                                                        await component.FollowupAsync(
+                                                            $"⚠️ Неизвестная группа: {selected.First()}", ephemeral: true);
+                                                        return;
+                                                    }
+
+                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
+                                                    if (session == null)
+                                                    {
+                                                        await component.FollowupAsync(
+                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                            ephemeral: true);
+                                                        return;
+                                                    }
+                                                    if (session.Step != VampireWizardStep.Attributes)
+                                                    {
+                                                        await component.FollowupAsync(
+                                                            "⚠️ Эта кнопка доступна только на Шаге 2 (характеристики). " +
+                                                            $"Текущий шаг: {session.Step}.",
+                                                            ephemeral: true);
+                                                        return;
+                                                    }
+                                                    if (session.PendingField != null)
+                                                    {
+                                                        await component.FollowupAsync(
+                                                            "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
+                                                            ephemeral: true);
+                                                        return;
+                                                    }
+
+                                                    lock (session.Gate)
+                                                    {
+                                                        session.AttrPageIndex = (int)newGroup;
+                                                        // Сбрасываем выбранный атрибут, если он не в новой группе
+                                                        // (то же поведение, что у старых кнопок AttrPageNext/Prev).
+                                                        if (!string.IsNullOrEmpty(session.AttrSelected))
+                                                        {
+                                                            var grp = VampireAttributeCatalog.FindGroup(session.AttrSelected);
+                                                            if (!grp.HasValue || grp.Value != newGroup)
+                                                                session.AttrSelected = null;
+                                                        }
+                                                    }
+
+                                                    // Перерисовать DM (через кеш канала сессии).
+                                                    try
+                                                    {
+                                                        var dm = await session.GetOrCreateDmChannelAsync(component.User);
+                                                        var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
+                                                        if (msg is IUserMessage um)
+                                                        {
+                                                            var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
+                                                            var comp = VampireWizardComponents.BuildForAttributesStep(
+                                                                session.Draft, session.AttrPageIndex, session.AttrSelected);
+                                                            await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
+                                                        }
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора группы: {ex.Message}");
+                                                    }
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAttrGroupSelectAsync: {ex.Message}");
+                                                    try
+                                                    {
+                                                        await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе группы.", delaySeconds: 3);
+                                                    }
+                                                    catch { }
+                                                }
+                                            }
+
+                                                /// <summary>
+                                                /// Обработка выбора приоритета групп в SelectMenu (Шаг 3 «Способности»).
+                                                /// </summary>
                                                     private async Task HandleVampireWizardAbilityPriorityAsync(SocketMessageComponent component)
                                                     {
                                                         try
