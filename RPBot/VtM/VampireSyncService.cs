@@ -254,6 +254,12 @@ public class VampireSyncService
                     VampireFrenzyEmbed.Build(ch),
                     VampireFrenzyComponents.Build(ch),
                     ct);
+            case DmBlockKind.Experience:
+                return _discord.UpdateEmbedAndComponentsAsync(
+                    handle,
+                    VampireExperienceEmbed.Build(ch),
+                    VampireExperienceComponents.Build(ch.CharacterId),
+                    ct);
             case DmBlockKind.Clan:
             {
                 var embed = VampireClanEmbed.Build(ch);

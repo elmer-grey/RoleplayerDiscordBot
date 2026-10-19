@@ -7936,9 +7936,19 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
     }
     var guildId = guildIdOpt.Value;
 
+    // Деферим сразу и эфемерно: дальше идут сетевые операции (DM-канал, рендер
+    // листа), которые не успевают в 3-секундное окно. Все ответы ниже —
+    // FollowupAsync, наследующий ephemeral от дефера. Прежний вариант — обычная
+    // SendMessageAsync с флагом MessageFlags.Ephemeral — Discord игнорирует этот
+    // флаг на не-интеракционных сообщениях, и «эфемерный» текст уходил публично.
+    try { await component.DeferAsync(ephemeral: true); }
+    catch { /* уже ответили / токен истёк — followup всё равно доступен 15 мин */ }
+
     // Удаляем само сообщение с кнопками, чтобы не висело после выбора.
     try { await component.Message.DeleteAsync(); }
     catch { /* уже удалено / нет прав */ }
+
+    Task ReplyMenuAsync(string text) => component.FollowupAsync(text, ephemeral: true);
 
     var userId = component.User.Id;
 
@@ -7951,9 +7961,9 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 var session = VampireWizardRegistry.Instance.Get(guildId, userId);
                 if (session == null || session.Draft == null)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "❌ Не найден черновик для продолжения. Нажми /vampire_create ещё раз.",
-                        flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "❌ Не найден черновик для продолжения. Нажми /vampire_create ещё раз."); }
+                    catch { }
                     return;
                 }
                 // Bug 2026-10-01 (recreate-buttons-missing): если у Draft остался
@@ -7979,8 +7989,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 var user = guild?.GetUser(userId);
                 if (user == null)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "⚠️ Не удалось определить пользователя."); } catch { }
                     return;
                 }
                 IDMChannel? dm;
@@ -8006,6 +8016,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     BotLogger.Warn(LogCategory.Discord,
                         $"[vtm-create-choice] RenderCurrentStep failed: {ex.Message}");
                 }
+                try { await ReplyMenuAsync("✅ Экран визарда открыт в личных сообщениях."); }
+                catch { }
                 return;
             }
             case VampireCharacterCommands.CreateChoice.ActionNew:
@@ -8016,8 +8028,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 var user = guild?.GetUser(userId);
                 if (user == null)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "⚠️ Не удалось определить пользователя."); } catch { }
                     return;
                 }
                 IDMChannel? dm;
@@ -8059,23 +8071,25 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     BotLogger.Warn(LogCategory.Discord,
                         $"[vtm-create-choice] RenderCurrentStep (new) failed: {ex.Message}");
                 }
+                try { await ReplyMenuAsync("✅ Визард начат заново — экран отправлен в личные сообщения."); }
+                catch { }
                 return;
             }
             case VampireCharacterCommands.CreateChoice.ActionRerender:
             {
                 if (characterId == Guid.Empty)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "⚠️ Не указан персонаж для перерендера.", flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "⚠️ Не указан персонаж для перерендера."); } catch { }
                     return;
                 }
                 var storage = await VampireStorageCache.GetAsync(guildId);
                 var ch = storage.GetByCharacterId(characterId);
                 if (ch == null)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "❌ Персонаж не найден в хранилище. Возможно, его уже удалили.",
-                        flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "❌ Персонаж не найден в хранилище. Возможно, его уже удалили."); }
+                    catch { }
                     return;
                 }
                 var displayIndex = new VampireDisplayIndex(guildId);
@@ -8089,8 +8103,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 var user2 = guild2?.GetUser(userId);
                 if (user2 == null)
                 {
-                    try { await component.Channel.SendMessageAsync(
-                        "⚠️ Не удалось определить пользователя.", flags: MessageFlags.Ephemeral); } catch { }
+                    try { await ReplyMenuAsync(
+                        "⚠️ Не удалось определить пользователя."); } catch { }
                     return;
                 }
                 IDMChannel? dm;
@@ -8109,10 +8123,9 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 {
                     var embed = VampireSheetEmbed.Build(ch);
                     // ── B: при перерендере этот персонаж становится активным.
-                    // Эфемерный ответ — в канал, где была нажата кнопка
-                    // (как в твоём описании: «Сейчас активный <имя>. Для
-                    // изменения нажмите кнопку «Активный персонаж» на другом
-                    // листе персонажа»).
+                    // Эфемерный followup (наследует ephemeral от дефера в начале
+                    // обработчика) — «Сейчас активный <имя>. Для изменения нажмите
+                    // кнопку «Активный персонаж» на другом листе персонажа».
                     var prevActiveId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId);
                     var wasAlreadyActive = prevActiveId.HasValue && prevActiveId.Value == ch.CharacterId;
                     VampireActiveRegistry.Instance.SetActiveCharacterId(guildId, ch.PlayerId, ch.CharacterId);
@@ -8133,18 +8146,16 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
 
                     if (!wasAlreadyActive)
                     {
-                        try
-                        {
-                            await component.Channel.SendMessageAsync(
-                                $"Сейчас активный «{ch.CharacterName}». " +
-                                "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа.",
-                                flags: MessageFlags.Ephemeral);
-                        }
-                        catch (Exception ephEx)
-                        {
-                            BotLogger.Warn(LogCategory.VtM,
-                                $"[vtm-create-choice] Rerender ephemeral failed: {ephEx.Message}");
-                        }
+                        try { await ReplyMenuAsync(
+                            $"Сейчас активный «{ch.CharacterName}». " +
+                            "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа."); }
+                        catch { }
+                    }
+                    else
+                    {
+                        try { await ReplyMenuAsync(
+                            "✅ Свежий лист отправлен в личные сообщения."); }
+                        catch { }
                     }
                 }
                 catch (Exception ex)
@@ -8156,8 +8167,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
             }
             default:
             {
-                try { await component.Channel.SendMessageAsync(
-                    $"⚠️ Неизвестное действие: {action}", flags: MessageFlags.Ephemeral); } catch { }
+                try { await ReplyMenuAsync(
+                    $"⚠️ Неизвестное действие: {action}"); } catch { }
                 return;
             }
         }
@@ -8166,12 +8177,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
     {
         BotLogger.Error(LogCategory.Discord,
             $"[vtm-create-choice] handler failed: {ex.GetType().Name}: {ex.Message}");
-        try
-        {
-            await component.Channel.SendMessageAsync(
-                "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.",
-                flags: MessageFlags.Ephemeral);
-        }
+        try { await component.FollowupAsync(
+            "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.", ephemeral: true); }
         catch { }
     }
 }

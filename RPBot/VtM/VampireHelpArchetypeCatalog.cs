@@ -17,12 +17,12 @@ namespace RPBot.VtM;
 /// <para>Структура JSON:</para>
 /// <code>
 /// {
-///   "schema_version": 1,
+///   "schema_version": 5,
 ///   "source": "...",
 ///   "topic": "Архетипы / Натура / Маска",
 ///   "lead": "...",                    // общий текст про Архетип, Натуру, Маску, Consonance
 ///   "archetypes": [
-///     { "name": "Автократ", "restore": "добившись власти" },
+///     { "name": "Автократ", "restore": "каждый раз, когда добивается власти …" },
 ///     ...
 ///   ]
 /// }
@@ -229,8 +229,10 @@ public static class VampireHelpArchetypeCatalog
     }
 
     /// <summary>
-    /// Полный текст «Архетип X — восстановление воли за Y» для конкретного архетипа.
-    /// Используется в bundle: «Автократ — восстановление воли за добившись власти».
+    /// Полный текст «{Имя} восстанавливает пункт Воли {условие}» для конкретного архетипа
+    /// — дословно по V20 (рус. стр. 92–101):
+    /// «Автократ восстанавливает пункт Воли каждый раз, когда добивается власти над другими индивидами».
+    /// Используется в bundle персонажа.
     /// </summary>
     public static string FormatForArchetype(string? archetypeName)
     {
@@ -238,7 +240,7 @@ public static class VampireHelpArchetypeCatalog
         if (entry == null) return "";
         return string.IsNullOrEmpty(entry.Restore)
             ? entry.Name
-            : $"{entry.Name} — восстановление воли за **{entry.Restore}**";
+            : $"{entry.Name} восстанавливает пункт Воли {entry.Restore}.";
     }
 
     /// <summary>
@@ -256,7 +258,7 @@ public static class VampireHelpArchetypeCatalog
                 name: a.Name,
                 description: string.IsNullOrEmpty(a.Restore)
                     ? ""
-                    : $"Восстановление воли за **{a.Restore}**.",
+                    : $"Восстанавливает пункт Воли {a.Restore}.",
                 extra: a.Restore));
         }
         return new VampireHelpSection(

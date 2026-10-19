@@ -533,6 +533,46 @@ public static class VampireWizardDmHandler
             // 3) Шлём свежее сообщение и обновляем id под локом.
             var sent = await dmChannel.SendMessageAsync(text, embed: embed, components: components);
             lock (session.Gate) { session.DmMessageId = sent.Id; }
+
+            // 4) Авто-закрытие контекстной справки («ℹ️ Справка»), если она была
+            //    открыта на ДРУГОМ шаге (или другом подшаге Шага 4): справка
+            //    описывает конкретный экран, после перехода она вводит в
+            //    заблуждение. Перерисовка того же шага справку не закрывает.
+            await CloseStaleStepHelpAsync(dmChannel, session);
+        }
+
+        /// <summary>
+        /// Удалить сообщение контекстной справки, если оно относится к другому
+        /// шагу/подшагу, чем текущий экран визарда. Вызывается после каждой
+        /// перерисовки через <see cref="ReplaceAsync"/> (переходы шагов,
+        /// навигация 4.1→4.2→4.3, возврат «Назад»).
+        /// </summary>
+        private static async Task CloseStaleStepHelpAsync(
+            IMessageChannel dmChannel,
+            VampireWizardSession session)
+        {
+            ulong? helpId;
+            VampireWizardStep helpStep;
+            VampireWizardAdvantagesSubStep helpSub;
+            lock (session.Gate)
+            {
+                helpId = session.StepHelpMessageId;
+                if (helpId == null) return;
+                helpStep = session.StepHelpStep;
+                helpSub = session.StepHelpSubStep;
+                if (helpStep == session.Step && helpSub == session.AdvantagesSubStep) return;
+                session.StepHelpMessageId = null;
+            }
+            try
+            {
+                await dmChannel.DeleteMessageAsync(helpId.Value);
+            }
+            catch
+            {
+                // Сообщение уже удалено (автоудаление / ручное закрытие) — не критично.
+            }
+            BotLogger.Info(LogCategory.VtM,
+                $"[WizardStepHelp] Авто-закрыта справка по шагу {(int)helpStep}/{helpSub} — переход на шаг {(int)session.Step}/{session.AdvantagesSubStep}.");
         }
 
         /// <summary>

@@ -1992,6 +1992,11 @@ public static class VampireWizardComponents
             itemsMenu.WithPlaceholder(frozen
                 ? "🔒 Выбор заблокирован"
                 : "Сначала выберите раздел выше");
+            // Discord принимает SelectMenu только с 1..25 опциями — пустое
+            // (даже заблокированное) меню роняет ModifyAsync с 50035
+            // BASE_TYPE_BAD_LENGTH. Ставим нейтральную заглушку: меню
+            // disabled и не кликабельно, а значение фильтрует обработчик.
+            itemsMenu.AddOption(frozen ? "🔒" : "— Сначала выберите раздел —", "__placeholder__");
         }
         cb.WithSelectMenu(itemsMenu, row: 1);
 

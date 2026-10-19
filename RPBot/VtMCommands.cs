@@ -197,6 +197,19 @@ public sealed class VampireCommands
                     // Сообщение уже удалено (параллельный клик / автоудаление
                     // через WizardMessageCleaner) — не критично.
                 }
+
+                // Справка закрыта кнопкой «✕ Закрыть» — сбросить сохранённый id,
+                // иначе тоггл «ℹ️ Справка» посчитает её открытой и следующий клик
+                // будет «закрывать» уже несуществующее сообщение вместо открытия.
+                var closedHelpSession = FindActiveSessionForUser(component.User.Id, btnCharId);
+                if (closedHelpSession != null)
+                {
+                    lock (closedHelpSession.Gate)
+                    {
+                        closedHelpSession.StepHelpMessageId = null;
+                    }
+                    closedHelpSession.MarkDirty();
+                }
                 return;
             }
 
@@ -2238,11 +2251,14 @@ public sealed class VampireCommands
                                     return null;
                                 }
                                 // Специальные значения arg "band:…"/"__clear_band__" от
-                                // устаревших сообщений с band-фильтром больше не являются
-                                // пунктами каталога — фильтр заменён пагинацией блоками.
+                                // устаревших сообщений с band-фильтром и "__placeholder__"
+                                // от заблокированного меню больше не являются пунктами
+                                // каталога — фильтр заменён пагинацией блоками.
                                 // Старые значения просто игнорируем (UI уже перерисован).
                                 if (!string.IsNullOrEmpty(arg)
-                                    && (arg.StartsWith("band:", StringComparison.Ordinal) || arg == "__clear_band__"))
+                                    && (arg.StartsWith("band:", StringComparison.Ordinal)
+                                        || arg == "__clear_band__"
+                                        || arg == "__placeholder__"))
                                 {
                                     return null;
                                 }
@@ -2473,25 +2489,79 @@ public sealed class VampireCommands
         // из session.AdvantagesSubStep; draft нужен для блока «Ваши дисциплины».
         VampireCharacter? draft;
         VampireWizardAdvantagesSubStep advSub;
+        ulong? openHelpId;
         lock (session.Gate)
         {
             draft = session.Draft;
             advSub = session.AdvantagesSubStep;
-        }
-        var help = VampireWizardStepHelp.BuildStepHelpEmbed(session.Step, draft, advSub);
-        if (help == null)
-        {
-            await component.FollowupEphemeralAsync("ℹ️ Для этого шага справка недоступна.", delaySeconds: 3);
-            return;
+
+            // Тоггл: если справка уже открыта — второе нажатие закрывает ЕЁ ЖЕ
+            // (удаляет сохранённое сообщение), а не открывает дубликат.
+            openHelpId = session.StepHelpMessageId;
+            session.StepHelpMessageId = null;
+            session.MarkDirty();
+
+            // Гонка двойного клика: отправка ещё в полёте — игнорируем этот клик.
+            if (openHelpId == null && session.StepHelpSendInProgress) return;
+            if (openHelpId == null) session.StepHelpSendInProgress = true;
         }
 
-        var dm = await session.GetOrCreateDmChannelAsync(component.User);
-        var msg = await dm.SendMessageAsync(
-            embed: help,
-            components: VampireWizardStepHelp.BuildCloseComponents(session.Draft.CharacterId));
-        WizardMessageCleaner.ScheduleAsync(msg, 300);
-        BotLogger.Info(LogCategory.VtM,
-            $"[WizardStepHelp] Отправлена справка по шагу {session.Step} (подшаг {advSub}) для character={session.Draft.CharacterId.ToString("N")}.");
+        if (openHelpId != null)
+        {
+            try
+            {
+                var openDm = await session.GetOrCreateDmChannelAsync(component.User);
+                await openDm.DeleteMessageAsync(openHelpId.Value);
+                BotLogger.Info(LogCategory.VtM,
+                    $"[WizardStepHelp] Справка закрыта повторным нажатием (msg={openHelpId.Value}).");
+                return;
+            }
+            catch (Exception closeEx)
+            {
+                // Сообщение уже удалено (игрок закрыл сам / автоудаление) —
+                // открываем справку заново, чтобы кнопка не становилась «мёртвой».
+                BotLogger.Info(LogCategory.VtM,
+                    $"[WizardStepHelp] Открытая справка msg={openHelpId.Value} не удалена ({closeEx.GetType().Name}) — открываю заново.");
+            }
+            lock (session.Gate)
+            {
+                if (session.StepHelpSendInProgress) return;
+                session.StepHelpSendInProgress = true;
+            }
+        }
+
+        try
+        {
+            var help = VampireWizardStepHelp.BuildStepHelpEmbed(session.Step, draft, advSub);
+            if (help == null)
+            {
+                await component.FollowupEphemeralAsync("ℹ️ Для этого шага справка недоступна.", delaySeconds: 3);
+                return;
+            }
+
+            var dm = await session.GetOrCreateDmChannelAsync(component.User);
+            var msg = await dm.SendMessageAsync(
+                embed: help,
+                components: VampireWizardStepHelp.BuildCloseComponents(draft!.CharacterId));
+            WizardMessageCleaner.ScheduleAsync(msg, 300);
+
+            // Запоминаем id справки + шаг (и подшаг Шага 4), на котором она открыта:
+            // ReplaceAsync при переходе на другой шаг закроет её автоматически.
+            lock (session.Gate)
+            {
+                session.StepHelpMessageId = msg.Id;
+                session.StepHelpStep = session.Step;
+                session.StepHelpSubStep = session.AdvantagesSubStep;
+            }
+            session.MarkDirty();
+
+            BotLogger.Info(LogCategory.VtM,
+                $"[WizardStepHelp] Отправлена справка по шагу {session.Step} (подшаг {advSub}) для character={draft.CharacterId.ToString("N")}.");
+        }
+        finally
+        {
+            lock (session.Gate) { session.StepHelpSendInProgress = false; }
+        }
     }
 
     private static async Task RerenderWizardAsync(
@@ -3169,14 +3239,24 @@ public static class VampireWizardCommands
             // должен оказаться самым последним сообщением в ЛС (п.3 баг-репорта).
             try
             {
+                // Служебная фраза имеет смысл только если у игрока уже есть
+                // ДРУГИЕ сохранённые персонажи. В этой точке драфт ещё не
+                // сохранён (UpsertDraftAsync ниже), поэтому CountByPlayerId
+                // возвращает число ПРЕЖНИХ персонажей. Первый персонаж кнопки
+                // «Активный персонаж» не получает (bug 34: показывается при
+                // числе персонажей > 1) — и «переключаться» не на что.
+                var priorCharacters = storage.CountByPlayerId(session.PlayerId);
                 VampireActiveRegistry.Instance.SetActiveCharacterId(
                     session.GuildId, session.PlayerId, session.Draft.CharacterId);
-                var charName = string.IsNullOrWhiteSpace(session.Draft.CharacterName)
-                    ? "персонаж"
-                    : session.Draft.CharacterName;
-                await dm.SendMessageAsync(
-                    $"Теперь можно переключать активного персонажа: сейчас активный — **{charName}**. " +
-                    "Для смены нажмите кнопку «Активный персонаж» на другом листе персонажа.");
+                if (priorCharacters > 0)
+                {
+                    var charName = string.IsNullOrWhiteSpace(session.Draft.CharacterName)
+                        ? "персонаж"
+                        : session.Draft.CharacterName;
+                    await dm.SendMessageAsync(
+                        $"Теперь можно переключать активного персонажа: сейчас активный — **{charName}**. " +
+                        "Для смены нажмите кнопку «Активный персонаж» на другом листе персонажа.");
+                }
             }
             catch (Exception activeEx)
             {

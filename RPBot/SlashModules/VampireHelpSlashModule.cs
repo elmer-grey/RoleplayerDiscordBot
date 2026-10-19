@@ -81,6 +81,10 @@ public sealed class VampireHelpSlashModule : ISlashCommandModule
         var components = VampireHelpComponents.BuildFullOverlay(
             section.Key, 0, VampireHelpEmbed.CalcPageCount(section.Key));
 
+        // Эфемерный ответ: справку и её кнопки видит/нажимает только вызвавший
+        // (не-эфемерная версия позволяла любому сервер-мейту кнопки нажимать).
+        // Побочка ephemeral — исчезает вместе со всплывающим окном; владелец
+        // выбрал этот вариант осознанно (19.10.2026). Ошибки ниже — ephemeral.
         await command.RespondAsync(embed: embed, components: components, ephemeral: true);
         return true;
     }

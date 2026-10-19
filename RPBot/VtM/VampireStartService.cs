@@ -196,6 +196,11 @@ public static class VampireStartService
         result.Upgrades.Add(("help_virtues", VampireHelpVirtuesCatalog.UpgradeIfStale()));
         result.Upgrades.Add(("help_willpower_health", VampireHelpWillpowerHealthCatalog.UpgradeIfStale()));
 
+        // Пересев обновил файлы на диске, но кеши каталогов в памяти
+        // продолжают отдавать прежние данные до рестарта. Сбрасываем все
+        // кеши: при первом обращении каталог лениво перечитает новый файл.
+        VampireCatalogCacheReset.ResetAll();
+
         // ─── Шаг 3. Тестовый персонаж в DM. ──────────────────────────────
         var dm = await command.User.CreateDMChannelAsync();
         var testChar = BuildTestCharacter(command.User);

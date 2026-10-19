@@ -47,7 +47,7 @@ public static class VampireHelpBundleBuilder
                         sb.AppendLine($"• Архетип: **{c.Archetype}**");
                         var entry = VampireHelpArchetypeCatalog.FindByName(c.Archetype);
                         if (entry != null && !string.IsNullOrEmpty(entry.Restore))
-                            sb.AppendLine($"    Воля восстанавливается за **{entry.Restore}**.");
+                            sb.AppendLine($"    Персонаж восстанавливает пункт Воли {entry.Restore}.");
                     }
                     if (!string.IsNullOrWhiteSpace(c.Nature))
                         sb.AppendLine($"• Натура: **{c.Nature}** — как ведёт себя персонаж.");

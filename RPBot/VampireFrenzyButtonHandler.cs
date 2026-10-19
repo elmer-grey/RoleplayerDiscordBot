@@ -49,13 +49,13 @@ namespace RPBot
                 var character = _storage.GetByCharacterId(characterId);
                 if (character == null)
                 {
-                    if (!deferred) await component.RespondAsync("❌ Персонаж не найден.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred, "❌ Персонаж не найден.", ephemeral: true);
                     return;
                 }
 
                 if (component.User.Id != character.PlayerId)
                 {
-                    if (!deferred) await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred, "⛔ Это не твой персонаж.", ephemeral: true);
                     return;
                 }
 
@@ -78,8 +78,7 @@ namespace RPBot
                         await HandleResetAccumulators(component, character, guildId, deferred).ConfigureAwait(false);
                         break;
                     default:
-                        if (!deferred)
-                            await component.RespondAsync("❓ Неизвестное действие.", ephemeral: true).ConfigureAwait(false);
+                        await ReplySafeAsync(component, deferred, "❓ Неизвестное действие.", ephemeral: true);
                         break;
                 }
             }
@@ -90,37 +89,45 @@ namespace RPBot
             }
         }
 
+        /// <summary>
+        /// Единый ответ на компонент: RespondAsync, если interaction ещё не
+        /// отвечен, иначе FollowupAsync. Ветки вида «if (!deferred)» после
+        /// успешного дефера молча пропускали ответ — пользователь не получал
+        /// никакого сообщения.
+        /// </summary>
+        private static async Task ReplySafeAsync(
+            SocketMessageComponent component, bool deferred, string text, bool ephemeral)
+        {
+            try
+            {
+                if (deferred)
+                    await component.FollowupAsync(text, ephemeral: ephemeral).ConfigureAwait(false);
+                else
+                    await component.RespondAsync(text, ephemeral: ephemeral).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Токен истёк / interaction уже отвечен — молча глотаем.
+            }
+        }
+
         private async Task HandleClearAtavism(SocketMessageComponent component, VampireCharacter character, ulong guildId, bool deferred)
         {
             if ((character.ActiveAtavismEntries == null || character.ActiveAtavismEntries.Count == 0)
                 && (character.ActiveAtavisms == null || character.ActiveAtavisms.Count == 0))
             {
-                if (!deferred)
-                {
-                    await component.RespondAsync("ℹ️ Нет активных атавизмов, которые можно удалить.", ephemeral: true).ConfigureAwait(false);
-                }
+                await ReplySafeAsync(component, deferred,
+                    "ℹ️ Нет активных атавизмов, которые можно удалить.", ephemeral: true);
                 return;
             }
             var removed = VampireFrenzyResolver.ClearLastAtavism(character);
             await _storage.UpsertAsync(character).ConfigureAwait(false);
             await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
-            // После deferral Discord ждёт Followup (не RespondAsync).
-            if (deferred)
-            {
-                await component.FollowupAsync(
-                    removed != null
-                        ? $"✅ Атавизм «{removed}» снят."
-                        : "✅ Последний атавизм снят.",
-                    ephemeral: true).ConfigureAwait(false);
-            }
-            else
-            {
-                await component.RespondAsync(
-                    removed != null
-                        ? $"✅ Атавизм «{removed}» снят."
-                        : "✅ Последний атавизм снят.",
-                    ephemeral: true).ConfigureAwait(false);
-            }
+            await ReplySafeAsync(component, deferred,
+                removed != null
+                    ? $"✅ Атавизм «{removed}» снят."
+                    : "✅ Последний атавизм снят.",
+                ephemeral: true);
         }
 
         /// <summary>
@@ -140,12 +147,8 @@ namespace RPBot
             var rsBefore = character.RötschreckAccumulatedSuccesses;
             if (frBefore == 0 && rsBefore == 0)
             {
-                if (!deferred)
-                {
-                    await component.RespondAsync(
-                        "ℹ️ Аккумуляторы уже пусты.",
-                        ephemeral: true).ConfigureAwait(false);
-                }
+                await ReplySafeAsync(component, deferred,
+                    "ℹ️ Аккумуляторы уже пусты.", ephemeral: true);
                 return;
             }
             VampireFrenzyResolver.ResetAccumulators(character);
@@ -154,10 +157,7 @@ namespace RPBot
             var reply =
                 $"🧹 Аккумуляторы сброшены " +
                 $"(было: ярость {frBefore}, Ротшрек {rsBefore}).";
-            if (deferred)
-                await component.FollowupAsync(reply, ephemeral: true).ConfigureAwait(false);
-            else
-                await component.RespondAsync(reply, ephemeral: true).ConfigureAwait(false);
+            await ReplySafeAsync(component, deferred, reply, ephemeral: true);
         }
 
         /// <summary>
@@ -216,10 +216,16 @@ namespace RPBot
         public async Task HandleStimulusSelectedAsync(SocketMessageComponent component)
         {
             if (component == null) return;
+            // Бросок на сервере публикуем обычным сообщением в канал — кубы
+            // должны быть видны всем («все кубики на сервере — не эфемерные»).
+            // В ЛС остаёмся ephemeral. Ошибки всегда ephemeral: их текст
+            // доставляется и после дефера (прежде ветки «if (!deferred)»
+            // молча пропадали — выбор меню «не реагировал»).
+            bool publicRoll = component.GuildId.HasValue;
             bool deferred = false;
             try
             {
-                await component.DeferAsync(ephemeral: true);
+                await component.DeferAsync(ephemeral: !publicRoll);
                 deferred = true;
             }
             catch
@@ -232,7 +238,8 @@ namespace RPBot
                 if (!VampireFrenzyStimulusComponents.TryParseMenu(component.Data.CustomId,
                         out var kind, out var characterId))
                 {
-                    if (!deferred) await component.RespondAsync("⚠️ Не удалось разобрать выбор стимула.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred,
+                        "⚠️ Не удалось разобрать выбор стимула.", ephemeral: true);
                     return;
                 }
                 var guildId = component.GuildId.HasValue ? component.GuildId.Value : 0;
@@ -243,7 +250,7 @@ namespace RPBot
                     guildId = VampireActiveRegistry.Instance.GetLastGuildForPlayer(ownerId);
                     if (guildId == 0)
                     {
-                        if (!deferred) await component.RespondAsync(
+                        await ReplySafeAsync(component, deferred,
                             "⚠️ Не удалось определить сервер листа.", ephemeral: true);
                         return;
                     }
@@ -252,25 +259,29 @@ namespace RPBot
                 var character = storage.GetByCharacterId(characterId);
                 if (character == null)
                 {
-                    if (!deferred) await component.RespondAsync("❌ Персонаж не найден.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred,
+                        "❌ Персонаж не найден.", ephemeral: true);
                     return;
                 }
                 if (component.User.Id != character.PlayerId)
                 {
-                    if (!deferred) await component.RespondAsync("⛔ Это не твой персонаж.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred,
+                        "⛔ Это не твой персонаж.", ephemeral: true);
                     return;
                 }
 
                 var selected = component.Data.Values?.FirstOrDefault();
                 if (string.IsNullOrEmpty(selected))
                 {
-                    if (!deferred) await component.RespondAsync("⚠️ Стимул не выбран.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred,
+                        "⚠️ Стимул не выбран.", ephemeral: true);
                     return;
                 }
                 var stimulus = VampireFrenzyResolver.FindStimulus(kind, selected);
                 if (stimulus == null)
                 {
-                    if (!deferred) await component.RespondAsync($"⚠️ Неизвестный стимул: {selected}.", ephemeral: true);
+                    await ReplySafeAsync(component, deferred,
+                        $"⚠️ Неизвестный стимул: {selected}.", ephemeral: true);
                     return;
                 }
 
@@ -302,10 +313,7 @@ namespace RPBot
                 var dicePreview = FormatDiceRoll(result);
                 var stimulusText = $"🎯 Стимул: **{stimulus.Label}** (сложность {computedDifficulty})";
                 var reply = $"{stimulusText}\n{brief}\nКубы: {dicePreview}";
-                if (deferred)
-                    await component.FollowupAsync(reply, ephemeral: true).ConfigureAwait(false);
-                else
-                    await component.RespondAsync(reply, ephemeral: true).ConfigureAwait(false);
+                await ReplySafeAsync(component, deferred, reply, ephemeral: !publicRoll);
             }
             catch (Exception ex)
             {

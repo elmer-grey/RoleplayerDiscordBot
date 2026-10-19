@@ -134,6 +134,20 @@ public static class VampireSpecializationCatalog
     }
 
     /// <summary>
+    /// Сбросить статический кеш каталога. Вызывается из
+    /// <see cref="VampireCatalogCacheReset.ResetAll"/> после пересева словарей
+    /// (и в изолированных тестах, меняющих RPBOT_DATA_DIR).
+    /// </summary>
+    public static void ResetForTests()
+    {
+        lock (_gate)
+        {
+            _cache = null;
+            _loadedFrom = "";
+        }
+    }
+
+    /// <summary>
     /// Возвращает пример специализации для <paramref name="paramName"/>.
     /// Если ни категория, ни имя не нашлись — возвращает дефолт
     /// «бег / клинки / Тёмные ритуалы».

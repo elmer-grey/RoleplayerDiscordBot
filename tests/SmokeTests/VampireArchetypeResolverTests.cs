@@ -102,11 +102,11 @@ public class VampireArchetypeResolverTests
     }
 
     [Theory]
-    [InlineData("Автократ",         "властвовать")]
-    [InlineData("Бонвиван",         "наслаждение")]
-    [InlineData("Борец",            "одолеть")]
-    [InlineData("Исследователь",    "загадка")]
-    [InlineData("Традиционалист",   "прежде")]
+    [InlineData("Автократ",         "власти")]
+    [InlineData("Бонвиван",         "насладиться")]
+    [InlineData("Борец",            "превозмочь")]
+    [InlineData("Исследователь",    "проблему")]
+    [InlineData("Традиционалист",   "старые пути")]
     public void GetArchetypeRestoreCondition_ReturnsDescription(string name, string expectedContains)
     {
         var desc = VampireParameterCatalog.GetArchetypeRestoreCondition(name);

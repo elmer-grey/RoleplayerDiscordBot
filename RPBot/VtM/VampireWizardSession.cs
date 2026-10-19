@@ -135,6 +135,26 @@ public sealed class VampireWizardSession
     public ulong DmChannelId { get; set; }
 
     /// <summary>
+    /// ID сообщения с открытой контекстной справкой («ℹ️ Справка») в DM.
+    /// null — справка закрыта. Используется для тоггла: повторное нажатие
+    /// кнопки закрывает это же сообщение, а не открывает дубликат.
+    /// </summary>
+    public ulong? StepHelpMessageId { get; set; }
+
+    /// <summary>Шаг, на котором справка была открыта — для авто-закрытия при переходе на другой шаг.</summary>
+    public VampireWizardStep StepHelpStep { get; set; } = VampireWizardStep.Concept;
+
+    /// <summary>Подшаг Шага 4, на котором справка была открыта (для авто-закрытия при смене экрана 4.1→4.2→4.3).</summary>
+    public VampireWizardAdvantagesSubStep StepHelpSubStep { get; set; } = VampireWizardAdvantagesSubStep.None;
+
+    /// <summary>
+    /// Защита от гонки двойного клика «ℹ️ Справка»: <c>true</c>, пока идёт
+    /// отправка сообщения справки. Только в памяти (персистится через
+    /// <see cref="VampireWizardPersistence"/> поле не имеет смысла после рестарта).
+    /// </summary>
+    public bool StepHelpSendInProgress { get; set; }
+
+    /// <summary>
     /// Кеш DM-канала (<see cref="IDMChannel"/>) для текущей сессии. Заполняется
     /// лениво при первом обращении и переиспользуется во всех hot paths визарда.
     /// <para>Без кеша каждый обработчик кнопки Шага 1 / 2 / 3 / 4 / 5
@@ -456,11 +476,23 @@ public sealed class VampireWizardRegistry
     }
 
     /// <summary>Удалить сессию по (guildId, playerId). Возвращает true, если было что удалять.</summary>
+    /// <remarks>
+    /// Удалённый ключ помечается грязным: иначе при пустом <c>_dirty</c>
+    /// фоновый flush не перезапишет файл, и sessions.json навсегда останется
+    /// с завершённой сессией — «зомби», которая при каждом рестарте
+    /// восстанавливается (<c>LoadFromDiskAsync</c>) и начинает отвечать
+    /// подсказками «жду кнопку» на любые сообщения в ЛС.
+    /// </remarks>
     public bool Remove(ulong guildId, ulong playerId)
     {
         lock (_gate)
         {
-            return _byKey.Remove((guildId, playerId));
+            if (_byKey.Remove((guildId, playerId)))
+            {
+                _dirty.Add((guildId, playerId));
+                return true;
+            }
+            return false;
         }
     }
 
@@ -472,8 +504,13 @@ public sealed class VampireWizardRegistry
             var keys = _byKey.Where(kv => kv.Value.PlayerId == userId)
                               .Select(kv => kv.Key)
                               .ToList();
-            foreach (var k in keys) _byKey.Remove(k);
-            return keys.Count > 0;
+            if (keys.Count == 0) return false;
+            foreach (var k in keys)
+            {
+                _byKey.Remove(k);
+                _dirty.Add(k); // см. <see cref="Remove"/>
+            }
+            return true;
         }
     }
 
@@ -501,17 +538,53 @@ public sealed class VampireWizardRegistry
 
     /// <summary>
     /// Загрузить все сессии с диска. Существующие сессии с тем же ключом
-    /// перезаписываются. Возвращает количество восстановленных сессий.
+    /// перезаписываются. Возвращает количество восстановленных сессий
+    /// (срезанные зомби-сессии не учитываются).
     /// </summary>
     public async Task<int> LoadFromDiskAsync(CancellationToken ct = default)
     {
         var persistence = new VampireWizardPersistence();
         var loaded = await persistence.LoadAllAsync(ct).ConfigureAwait(false);
         if (loaded.Count == 0) return 0;
+
         var recoveredAt = DateTime.UtcNow;
+        var skipped = new List<(ulong, ulong)>();
+        var filtered = new List<KeyValuePair<(ulong, ulong), VampireWizardSession>>
+            (loaded.Count);
+        foreach (var kv in loaded)
+        {
+            var s = kv.Value;
+            var d = s.Draft;
+            if (d != null && d.Step5Finalized
+                && string.IsNullOrEmpty(s.PendingField)
+                && string.IsNullOrEmpty(s.PendingDisciplineRename)
+                && string.IsNullOrEmpty(s.PendingBackgroundOp)
+                && !s.PendingFinishingBackgroundName)
+            {
+                // Зомби-сессия: визард заморозил Шаг 5 и не ждёт ни одного
+                // текстового ввода. Живая сессия на этом отрезке всегда ждёт
+                // текст (специализации/имя — PendingField). Такую сессию
+                // оставила в файле старая версия Remove — она не помечала
+                // файл грязным и FlushAsync пропускал запись при пустом
+                // _dirty. Лист уже опубликован (персонаж в storage), так что
+                // сессию не восстанавливаем, а при следующем flush она
+                // исчезнет из sessions.json (прочие восстановленные сессии
+                // помечаются грязной ниже).
+                skipped.Add(kv.Key);
+                continue;
+            }
+            filtered.Add(kv);
+        }
+        if (skipped.Count > 0)
+        {
+            BotLogger.Info(LogCategory.VtM,
+                $"[Wizard] LoadFromDiskAsync: пропущено завершённых (зомби-)сессий: " +
+                $"{skipped.Count} ({string.Join(", ", skipped.Select(k => $"{k.Item2}@{k.Item1}"))}).");
+        }
+
         lock (_gate)
         {
-            foreach (var kv in loaded)
+            foreach (var kv in filtered)
             {
                 // Шаг 5.1: при рестарте бота сбрасываем выбор раздела —
                 // пользователь должен явно выбрать «Достоинства» / «Недостатки»
@@ -531,7 +604,7 @@ public sealed class VampireWizardRegistry
                 _dirty.Add(kv.Key);
             }
         }
-        return loaded.Count;
+        return filtered.Count;
     }
 
     /// <summary>

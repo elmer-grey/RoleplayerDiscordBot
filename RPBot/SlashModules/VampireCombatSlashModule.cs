@@ -121,8 +121,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         builder.Add(new SlashCommandBuilder()
             .WithName("vampire_soak")
             .WithDescription(
-                "Проверка на прочность (поглощение) V20, стр. 292: Вын+Стойк, " +
-                "для губительных — только Стойкость. Сложность 6.")
+                "Проверка поглощения V20 (стр. 292): Вын+Стойк, губительные — только Стойк. Сложность 6.")
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("урон")
                 .WithDescription("Уровней урона по персонажу (0..30).")

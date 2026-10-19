@@ -45,6 +45,9 @@ public sealed class VampireWizardPersistence
         public VampireCharacter Draft { get; set; } = new();
         public ulong? DmMessageId { get; set; }
         public ulong DmChannelId { get; set; }
+        public ulong? StepHelpMessageId { get; set; }
+        public VampireWizardStep StepHelpStep { get; set; }
+        public VampireWizardAdvantagesSubStep StepHelpSubStep { get; set; }
         public ulong? PendingAskMessageId { get; set; }
         public string? PendingField { get; set; }
         public string? PendingDisciplineRename { get; set; }
@@ -158,6 +161,9 @@ public sealed class VampireWizardPersistence
             Draft = s.Draft ?? new VampireCharacter(),
             DmMessageId = s.DmMessageId,
             DmChannelId = s.DmChannelId,
+            StepHelpMessageId = s.StepHelpMessageId,
+            StepHelpStep = s.StepHelpStep,
+            StepHelpSubStep = s.StepHelpSubStep,
             PendingAskMessageId = s.PendingAskMessageId,
             PendingField = s.PendingField,
             PendingDisciplineRename = s.PendingDisciplineRename,
@@ -209,6 +215,9 @@ public sealed class VampireWizardPersistence
             Draft = dto.Draft ?? new VampireCharacter(),
             DmMessageId = dto.DmMessageId,
             DmChannelId = dto.DmChannelId,
+            StepHelpMessageId = dto.StepHelpMessageId,
+            StepHelpStep = dto.StepHelpStep,
+            StepHelpSubStep = dto.StepHelpSubStep,
             PendingAskMessageId = dto.PendingAskMessageId,
             PendingField = dto.PendingField,
             PendingDisciplineRename = dto.PendingDisciplineRename,
