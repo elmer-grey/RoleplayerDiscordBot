@@ -99,11 +99,18 @@ internal sealed class VampireMoralityCommands
         if (!deferred)
         {
             try { await component.RespondAsync(text, components: components, ephemeral: true); }
-            catch { /* token expired */ }
+            catch (Exception ex)
+            {
+                // token expired — ответить уже нельзя; фиксируем для диагностики.
+                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-morality/safe-followup] RespondAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
+            }
             return;
         }
         try { await component.FollowupAsync(text, components: components, ephemeral: true); }
-        catch { /* token expired */ }
+        catch (Exception ex)
+        {
+            try { BotLogger.Warn(LogCategory.Discord, $"[vtm-morality/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
+        }
     }
 
     /// <summary>

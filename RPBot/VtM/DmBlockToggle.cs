@@ -152,7 +152,10 @@ internal static class DmBlockToggle
     {
         if (!deferred) return;
         try { await component.FollowupAsync(text, ephemeral: true); }
-        catch { /* token expired / unknown interaction */ }
+        catch (Exception ex)
+        {
+            try { BotLogger.Warn(LogCategory.VtM, $"[DmBlockToggle/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
+        }
     }
 }
 

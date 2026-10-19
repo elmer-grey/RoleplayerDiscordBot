@@ -88,7 +88,10 @@ namespace RPBot.VtM
                 if (!deferred)
                 {
                     try { await component.RespondAsync("⚠️ Не удалось обработать кнопку.", ephemeral: true); }
-                    catch { /* best-effort */ }
+                    catch (Exception rex)
+                    {
+                        try { BotLogger.Warn(LogCategory.Discord, $"[vtm-help] best-effort RespondAsync failed: action={action} section={sectionKey} user={component.User.Id} {rex}"); } catch { }
+                    }
                 }
                 else
                 {
@@ -171,11 +174,14 @@ namespace RPBot.VtM
                     });
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Фолбэк: исходное сообщение недоступно (например, удалено).
                 try { await component.FollowupAsync(embed: embed, components: cb, ephemeral: true); }
-                catch { /* token expired / unknown interaction */ }
+                catch (Exception fex)
+                {
+                    try { BotLogger.Warn(LogCategory.Discord, $"[vtm-help-nav] ModifyOriginalResponseAsync failed → FollowupAsync also failed: section={sectionKey} page={pageIndex} user={component.User.Id} {fex}"); } catch { }
+                }
             }
         }
 

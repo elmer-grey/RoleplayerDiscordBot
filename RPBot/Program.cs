@@ -5018,8 +5018,8 @@ await Task.CompletedTask;
             }
             catch (Exception ex)
             {
-                try { await PredictionErrorLogger.LogAsync("HandleButtonExecuted", ex, $"customId={component.Data.CustomId}").ConfigureAwait(false); } catch { }
-                BotLogger.Error(LogCategory.Discord, $"[ButtonExecuted:{component.Data.CustomId}] {ex.GetType().Name}: {ex.Message}");
+                try { await PredictionErrorLogger.LogAsync("HandleButtonExecuted", ex, $"customId={component.Data.CustomId} user={component.User.Id} guild={component.GuildId}").ConfigureAwait(false); } catch { }
+                BotLogger.Error(LogCategory.Discord, $"[ButtonExecuted:{component.Data.CustomId}] user={component.User.Id} guild={component.GuildId} {ex}");
                 await LogError($"Ошибка обработки кнопки: {ex.Message}");
                 try
                 {
@@ -5182,8 +5182,8 @@ await Task.CompletedTask;
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.Discord, $"[SelectMenuExecuted:{component.Data.CustomId}] {ex.GetType().Name}: {ex.Message}");
-                await LogError($"Ошибка обработки SelectMenu: {ex.Message}");
+                BotLogger.Error(LogCategory.Discord, $"[SelectMenuExecuted:{component.Data.CustomId}] user={component.User.Id} guild={component.GuildId} {ex}");
+                await LogError($"Ошибка обработки SelectMenu ({component.Data.CustomId}, user={component.User.Id}, guild={component.GuildId}): {ex}");
                 try
                 {
                     if (!component.HasResponded)
@@ -9500,7 +9500,7 @@ private static async Task TryDeleteAskMessageAsync(
                 // Пишем в общий логгер (категория Predict подходит — она уже используется для всех
                 // нештатных ситуаций взаимодействий) и дублируем в Cmd, чтобы было видно в обоих фильтрах.
                 try { await PredictionErrorLogger.LogAsync("OnSlashCommandExecuted", ex, $"cmd={name} user={command?.User?.Id} guild={command?.GuildId}").ConfigureAwait(false); } catch { }
-                BotLogger.Error(LogCategory.Cmd, $"[SlashCommand:{name}] {ex.GetType().Name}: {ex.Message}");
+                BotLogger.Error(LogCategory.Cmd, $"[SlashCommand:{name}] user={command?.User?.Id} guild={command?.GuildId} {ex}");
 
                 // Пытаемся ответить пользователю, чтобы Discord не показывал «Приложение не отвечает».
                 // RespondAsync можно вызвать только один раз — поэтому пробуем и через Respond, и через Followup.

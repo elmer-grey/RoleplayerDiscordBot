@@ -235,7 +235,10 @@ public static class VampireWizardCrashRecoveryService
                     m.Components = null;
                 }).ConfigureAwait(false);
             }
-            catch { /* ignore */ }
+            catch (Exception mex)
+            {
+                try { BotLogger.Warn(LogCategory.VtM, $"[CrashRecovery] Fail-ветка: ModifyAsync также failed: player={playerId} {mex.GetType().Name}: {mex.Message}"); } catch { }
+            }
         }
         return true;
     }

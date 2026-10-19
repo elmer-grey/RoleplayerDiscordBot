@@ -347,7 +347,7 @@ public sealed class VampireCommands
                                             }
                                             catch (Exception ex)
                                             {
-                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 3→4: {ex.Message}");
+                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 3→4 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                             }
                                 return;
                             }
@@ -367,7 +367,7 @@ public sealed class VampireCommands
                                             }
                                             catch (Exception ex)
                                             {
-                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 2→3: {ex.Message}");
+                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 2→3 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                             }
                                             return;
                                         }
@@ -394,7 +394,7 @@ public sealed class VampireCommands
                             }
                             catch (Exception ex)
                             {
-                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 1→2: {ex.Message}");
+                                BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 1→2 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                             }
                             return;
 
@@ -407,7 +407,7 @@ public sealed class VampireCommands
                             }
                             catch (Exception ex)
                             {
-                                BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 2→1: {ex.Message}");
+                                BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 2→1 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                             }
                             return;
 
@@ -420,7 +420,7 @@ public sealed class VampireCommands
                                                     }
                                                     catch (Exception ex)
                                                     {
-                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 3→2: {ex.Message}");
+                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 3→2 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                     }
                                                     return;
 
@@ -787,7 +787,7 @@ public sealed class VampireCommands
                                                         catch (Exception ex)
                                                         {
                                                             BotLogger.Error(LogCategory.Discord,
-                                                                $"Ошибка при возврате на 4.1 после ResetAdvAll: {ex.Message}");
+                                                                $"Ошибка при возврате на 4.1 после ResetAdvAll [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         // Удаляем диалог подтверждения, чтобы он не висел.
                                                         try { await component.Message.DeleteAsync(); }
@@ -821,7 +821,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4→3: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4→3 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -841,7 +841,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4.2/4.3→4.1: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4.2/4.3→4.1 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -862,7 +862,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4.3→4.2: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 4.3→4.2 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -894,7 +894,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.1→4.2: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.1→4.2 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -941,7 +941,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.2→4.3: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.2→4.3 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -993,7 +993,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.3→5: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 4.3→5 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                             await component.FollowupEphemeralAsync("❌ Не удалось открыть Шаг 5.", delaySeconds: 3);
                                                         }
                                                         return;
@@ -1355,7 +1355,7 @@ public sealed class VampireCommands
                                                                                                         }
                                                                                                         catch (Exception ex)
                                                                                                         {
-                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 5.1→5.2: {ex.Message}");
+                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при переходе 5.1→5.2 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                                                                             await component.FollowupEphemeralAsync("❌ Не удалось открыть Шаг 5.2.", delaySeconds: 3);
                                                                                                         }
                                                                                                         return;
@@ -1389,7 +1389,7 @@ public sealed class VampireCommands
                                                                                                         }
                                                                                                         catch (Exception ex)
                                                                                                         {
-                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5.2→5.1: {ex.Message}");
+                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5.2→5.1 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                                                                             await component.FollowupEphemeralAsync("❌ Не удалось вернуться на Шаг 5.1.", delaySeconds: 3);
                                                                                                         }
                                                                                                         return;
@@ -1544,7 +1544,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате к редактированию: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате к редактированию [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         await component.FollowupEphemeralAsync(
                                                             "✏ Возврат к редактированию. Можно пройти по шагам заново.",
@@ -1624,7 +1624,7 @@ public sealed class VampireCommands
                                                                                         }
                                                                                         catch (Exception ex)
                                                                                         {
-                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3: {ex.Message}");
+                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате 5→4.3 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                                                         }
                                                                                         // Через FollowupEphemeralAsync — иначе сообщение «↩️ Возврат»
                                                                                         // остаётся в DM до ручного удаления (см. WizardMessageCleaner).
@@ -1654,7 +1654,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -1691,7 +1691,7 @@ public sealed class VampireCommands
                                                         }
                                                         catch (Exception ex)
                                                         {
-                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5: {ex.Message}");
+                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при возврате каскада Шага 5 [char={session.Draft.CharacterId.ToString("N")}] {ex}");
                                                         }
                                                         return;
                                                     }
@@ -2472,7 +2472,11 @@ public sealed class VampireCommands
             }
             await RerenderWizardAsync(component, session);
         }
-        catch { /* не критично */ }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[WizardRerender] Шаг 1 (Концепция), Modify-fallback → полный ререндер failed: char={session.Draft.CharacterId.ToString("N")} {ex}");
+        }
     }
 
     /// <summary>
@@ -2601,7 +2605,11 @@ public sealed class VampireCommands
                 await VampireWizardDmHandler.RenderConceptStepAsync(dm, session);
             }
         }
-        catch { /* не критично */ }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[WizardRerender] Полный ререндер failed: step={session.Step} sub={session.AdvantagesSubStep} char={session.Draft.CharacterId.ToString("N")} {ex}");
+        }
     }
 
     /// <summary>
@@ -2697,7 +2705,11 @@ public sealed class VampireCommands
             var dm = await session.GetOrCreateDmChannelAsync(component.User);
             await RerenderAdvantagesAsync(dm, session);
         }
-        catch { /* не критично */ }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[WizardRerender] Ререндер Шага 4 failed: sub={session.AdvantagesSubStep} char={session.Draft.CharacterId.ToString("N")} {ex}");
+        }
     }
 
     /// <summary>

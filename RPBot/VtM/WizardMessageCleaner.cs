@@ -124,21 +124,12 @@ public static class WizardMessageCleaner
     {
         if (message == null) return;
         if (delaySeconds <= 0) return;
-        BotLogger.Info(
-            LogCategory.System,
-            $"[WizardCleaner] ScheduleAsync: scheduled msg id={message.Id} channel={message.Channel.Id} delay={delaySeconds}s.");
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
-                BotLogger.Info(
-                    LogCategory.System,
-                    $"[WizardCleaner] ScheduleAsync: deleting msg id={message.Id} channel={message.Channel.Id}.");
                 await message.DeleteAsync().ConfigureAwait(false);
-                BotLogger.Info(
-                    LogCategory.System,
-                    $"[WizardCleaner] ScheduleAsync: deleted msg id={message.Id}.");
             }
             catch (Exception ex)
             {
@@ -169,21 +160,12 @@ public static class WizardMessageCleaner
                 $"[WizardCleaner] ScheduleFollowupCleanupAsync: missing appId/token for followup id={followupMessageId} — skip.");
             return;
         }
-        BotLogger.Info(
-            LogCategory.System,
-            $"[WizardCleaner] ScheduleFollowupCleanupAsync: scheduled followup id={followupMessageId} delay={delaySeconds}s.");
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
-                BotLogger.Info(
-                    LogCategory.System,
-                    $"[WizardCleaner] ScheduleFollowupCleanupAsync: deleting followup id={followupMessageId} via interaction token.");
                 await InteractionFollowupDeleter.DeleteAsync(appId, token, followupMessageId).ConfigureAwait(false);
-                BotLogger.Info(
-                    LogCategory.System,
-                    $"[WizardCleaner] ScheduleFollowupCleanupAsync: deleted followup id={followupMessageId}.");
             }
             catch (Exception ex)
             {

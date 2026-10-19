@@ -256,10 +256,19 @@ internal sealed class VampireSheetButtonHandler
         if (!deferred)
         {
             try { await component.RespondAsync(text, ephemeral: true); }
-            catch { /* token expired / unknown interaction */ }
+            catch (Exception ex)
+            {
+                // token expired / unknown interaction — первичная ошибка уже залогирована выше.
+                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-sheet/safe-followup] RespondAsync failed: customId={component.Data.CustomId} user={component.User.Id} text='{Truncate(text)}' {ex}"); } catch { }
+            }
             return;
         }
         try { await component.FollowupAsync(text, ephemeral: true); }
-        catch { /* token expired / unknown interaction */ }
+        catch (Exception ex)
+        {
+            try { BotLogger.Warn(LogCategory.Discord, $"[vtm-sheet/safe-followup] FollowupAsync failed: customId={component.Data.CustomId} user={component.User.Id} text='{Truncate(text)}' {ex}"); } catch { }
+        }
     }
+
+    private static string Truncate(string s) => s.Length > 60 ? s.Substring(0, 60) + "…" : s;
 }

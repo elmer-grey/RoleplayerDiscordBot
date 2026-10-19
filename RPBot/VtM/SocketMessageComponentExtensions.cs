@@ -80,9 +80,6 @@ public static class SocketMessageComponentExtensions
         // на старый путь через GetOriginalResponseAsync, чтобы не терять cleanup.
         if (sent != null)
         {
-            BotLogger.Info(
-                LogCategory.System,
-                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} ephemeral_flag={(sent.Flags & MessageFlags.Ephemeral) == MessageFlags.Ephemeral} delay={delaySeconds}s.");
             WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
         }
         else
@@ -109,9 +106,6 @@ public static class SocketMessageComponentExtensions
         var sent = await component.FollowupAsync(text, components: components, ephemeral: true);
         if (sent != null)
         {
-            BotLogger.Info(
-                LogCategory.System,
-                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} with_components=True delay={delaySeconds}s.");
             WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
         }
         else
@@ -137,9 +131,6 @@ public static class SocketMessageComponentExtensions
         var sent = await component.FollowupAsync(embed: embed, components: components, ephemeral: true);
         if (sent != null)
         {
-            BotLogger.Info(
-                LogCategory.System,
-                $"[WizardCleaner] FollowupEphemeralAsync: sent id={sent.Id} channel={sent.Channel.Id} embed_with_components=True delay={delaySeconds}s.");
             WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
         }
         else
