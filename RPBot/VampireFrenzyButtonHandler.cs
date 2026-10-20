@@ -77,6 +77,9 @@ namespace RPBot
                     case VampireFrenzyAction.ResetAccumulators:
                         await HandleResetAccumulators(component, character, guildId, deferred).ConfigureAwait(false);
                         break;
+                    case VampireFrenzyAction.SpendWillpowerHold:
+                        await HandleSpendWillpowerHold(component, character, guildId, deferred).ConfigureAwait(false);
+                        break;
                     default:
                         await ReplySafeAsync(component, deferred, "❓ Неизвестное действие.", ephemeral: true);
                         break;
@@ -158,6 +161,40 @@ namespace RPBot
                 $"🧹 Аккумуляторы сброшены " +
                 $"(было: ярость {frBefore}, Ротшрек {rsBefore}).";
             await ReplySafeAsync(component, deferred, reply, ephemeral: true);
+        }
+
+        /// <summary>
+        /// «Взять себя в руки» (V20 печатная 324): потрать 1 пк воли —
+        /// персонаж контролирует себя один ход, пока проверка ярости не
+        /// окончательно пройдена или не решён рассказчик. Аккумулятор
+        /// сдерживания НЕ меняется: это не успех проверки, а прямое усилие воли.
+        /// </summary>
+        private async Task HandleSpendWillpowerHold(
+            SocketMessageComponent component,
+            VampireCharacter character,
+            ulong guildId,
+            bool deferred)
+        {
+            if (character.WillpowerPoints <= 0)
+            {
+                await ReplySafeAsync(component, deferred,
+                    "❌ Воли не осталось — взять себя в руки нечем.", ephemeral: true);
+                return;
+            }
+
+            var wpBefore = character.WillpowerPoints;
+            character.WillpowerPoints -= 1;
+            await _storage.UpsertAsync(character).ConfigureAwait(false);
+            await VampireSyncHelper.RequestDebounceAsync(guildId, character.CharacterId, component.User.Id).ConfigureAwait(false);
+
+            BotLogger.Info(LogCategory.VtM,
+                $"[FrenzyWpHold] charId={character.CharacterId} wpBefore={wpBefore} wpAfter={character.WillpowerPoints}.");
+
+            await ReplySafeAsync(component, deferred,
+                $"🧠 Персонаж потратил 1 пункт воли и взял себя в руки на ход " +
+                $"(воля: {wpBefore} → {character.WillpowerPoints}). " +
+                "После хода Зверь снова берёт верх, если ярость не исчерпана.",
+                ephemeral: true);
         }
 
         /// <summary>

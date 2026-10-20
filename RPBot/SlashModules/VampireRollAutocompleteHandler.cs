@@ -126,16 +126,14 @@ public static class VampireRollAutocompleteHandler
     ///         сгруппированные по названию параметра.</item>
     ///   <item>Если активного чарника нет — пустой список (нечего подсказывать).</item>
     /// </list>
-    /// <para>Первая подсказка всегда — «(без специализации)» с пустым value,
-    /// чтобы игрок мог явно отключить специализацию.</para>
+    /// <para>Поле опциональное: без выбора лист сам подставит специализацию
+    /// навыка/характеристики броска, поэтому заглушек «(без специализации)»
+    /// и «auto» нет (согласовано с владельцем 2026-10-20) — только реальные
+    /// значения из листа.</para>
     /// </summary>
     private static IReadOnlyList<ChoiceCandidate> BuildSpecializationCandidates()
     {
         var results = new List<ChoiceCandidate>();
-        // Явная опция «без специализации» — важна для случаев, когда в листе
-        // есть специализация, но в этом броске игрок бьёт по другой теме.
-        results.Add(new ChoiceCandidate("(без специализации)", ""));
-        results.Add(new ChoiceCandidate("⭐ Из листа (auto)", "*"));
 
         var specs = _currentSpecializations;
         if (specs == null || specs.Count == 0)

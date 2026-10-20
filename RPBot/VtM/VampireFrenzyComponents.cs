@@ -21,6 +21,9 @@ namespace RPBot.VtM
         ClearAtavism,
         /// <summary>Сбросить аккумуляторы успехов сдерживания (Frenzy и Rötschreck).</summary>
         ResetAccumulators,
+        /// <summary>Потратить 1 пк воли, чтобы взять себя в руки на один ход
+        /// (V20 печатная 324). Не меняет аккумулятор сдерживания.</summary>
+        SpendWillpowerHold,
     }
 
     /// <summary>Константы и фабрика кнопок для карточки ярости.</summary>
@@ -68,6 +71,17 @@ namespace RPBot.VtM
                     BuildId(VampireFrenzyAction.ResetAccumulators, character.CharacterId, "fr"),
                     ButtonStyle.Secondary);
             }
+
+            // «Взять себя в руки» (V20 печатная 324): потратить 1 пк воли —
+            // контроль над собой на один ход, пока Зверь не усмирён (аккумулятор
+            // < 5). Кнопка показывается только тогда, когда это имеет смысл.
+            if (character.FrenzyAccumulatedSuccesses < 5
+                && character.RötschreckAccumulatedSuccesses < 5)
+            {
+                builder = builder.WithButton("🧠 Взять себя в руки (−1 воля)",
+                    BuildId(VampireFrenzyAction.SpendWillpowerHold, character.CharacterId, "fr"),
+                    ButtonStyle.Success);
+            }
             return builder.Build();
         }
 
@@ -110,6 +124,7 @@ namespace RPBot.VtM
             VampireFrenzyAction.RollRotschreck => "rollrotschreck",
             VampireFrenzyAction.ClearAtavism   => "clearatav",
             VampireFrenzyAction.ResetAccumulators => "resetacc",
+            VampireFrenzyAction.SpendWillpowerHold => "wphold",
             _ => throw new ArgumentOutOfRangeException(nameof(a)),
         };
 
@@ -121,6 +136,7 @@ namespace RPBot.VtM
                 case "rollrotschreck": action = VampireFrenzyAction.RollRotschreck; return true;
                 case "clearatav":      action = VampireFrenzyAction.ClearAtavism;   return true;
                 case "resetacc":       action = VampireFrenzyAction.ResetAccumulators; return true;
+                case "wphold":         action = VampireFrenzyAction.SpendWillpowerHold; return true;
                 default:               action = default;                            return false;
             }
         }

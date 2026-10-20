@@ -185,7 +185,10 @@ public class VampireAtavismTests
         var row = Assert.IsType<Discord.ActionRowComponent>(Assert.Single(mc.Components));
         var buttons = row.Components.OfType<Discord.ButtonComponent>().ToList();
         Assert.Contains(buttons, b => b.CustomId!.Contains(":clearatav:"));
-        Assert.Equal(3, buttons.Count); // RollFrenzy / RollRotschreck / ClearAtavism
+        // RollFrenzy / RollRotschreck / ClearAtavism / Взять себя в руки (−1 воля)
+        // (кнопка воли показывается при аккумуляторах < 5 — тут нули).
+        Assert.Equal(4, buttons.Count);
+        Assert.Contains(buttons, b => b.CustomId!.Contains(":wphold:"));
     }
 
     // ── Хелперы ────────────────────────────────────────────────────────
