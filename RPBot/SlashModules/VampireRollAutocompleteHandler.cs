@@ -46,13 +46,19 @@ public static class VampireRollAutocompleteHandler
     /// чарника нет: подсказок дисциплин не будет (предлагать только реально
     /// изученные дисциплины — требование владельца 2026-10-20).
     /// </param>
+    /// <param name="abilityChoices">
+    /// Навыки активного чарника с хотя бы одной точкой. <c>null</c>/пусто — подсказок
+    /// навыков не будет (предлагать ненакачанное нельзя — требование владельца
+    /// 2026-10-20).
+    /// </param>
     public static IReadOnlyList<AutocompleteResult> Suggest(
         string commandName,
         string focusedOption,
         string userInput,
-        IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null)
+        IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null,
+        IReadOnlyList<string>? abilityChoices = null)
     {
-        var candidates = BuildCandidates(commandName, focusedOption, disciplineChoices);
+        var candidates = BuildCandidates(commandName, focusedOption, disciplineChoices, abilityChoices);
         if (candidates == null) return Array.Empty<AutocompleteResult>();
 
         if (string.IsNullOrWhiteSpace(userInput))
@@ -95,16 +101,13 @@ public static class VampireRollAutocompleteHandler
     private static IReadOnlyList<ChoiceCandidate>? BuildCandidates(
         string commandName,
         string focusedOption,
-        IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null)
+        IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null,
+        IReadOnlyList<string>? abilityChoices = null)
     {
         return (commandName, focusedOption) switch
         {
             ("vampire_roll", "характеристика") => Wrap(VampireParameterCatalog.Characteristics),
-            ("vampire_roll", "навык") => Wrap(
-                VampireParameterCatalog.Talents
-                    .Concat(VampireParameterCatalog.Skills)
-                    .Concat(VampireParameterCatalog.Knowledges)
-                    .ToArray()),
+            ("vampire_roll", "навык") => WrapAbilities(abilityChoices),
             ("vampire_roll", "специализация") => BuildSpecializationCandidates(),
             ("vampire_roll", "дисциплина") => WrapDisciplines(disciplineChoices),
             ("vampire_roll", "модификатор") => BuildRollModifierCandidates(),
@@ -212,6 +215,22 @@ public static class VampireRollAutocompleteHandler
                     : kv.Key;
                 return new ChoiceCandidate(Truncate(label, 100), kv.Key);
             })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Подсказки для поля «навык»: ТОЛЬКО навыки с хотя бы одной точкой
+    /// на листе активного чарника (требование владельца 2026-10-20).
+    /// Активного чарника нет — подсказок не будет.
+    /// </summary>
+    private static IReadOnlyList<ChoiceCandidate> WrapAbilities(
+        IReadOnlyList<string>? abilityChoices)
+    {
+        if (abilityChoices == null || abilityChoices.Count == 0)
+            return Array.Empty<ChoiceCandidate>();
+
+        return abilityChoices
+            .Select(n => new ChoiceCandidate(n, n))
             .ToList();
     }
 
@@ -325,6 +344,7 @@ public static class VampireRollAutocompleteHandler
             // Если запрашивают дисциплины для /vampire_roll — попробуем подсмотреть
             // активного чарника и предложить ТОЛЬКО реально изученные им дисциплины.
             IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null;
+            IReadOnlyList<string>? abilityChoices = null;
             if (interaction.Data.CommandName == "vampire_roll"
                 && interaction.GuildId.HasValue)
             {
@@ -350,11 +370,15 @@ public static class VampireRollAutocompleteHandler
                 // Дисциплины фильтруем только когда запрашивают это поле.
                 if (focused.Name == "дисциплина")
                     disciplineChoices = TryResolveActiveDisciplineChoices(active);
+
+                // Навыки: только с хотя бы одной точкой на листе.
+                if (focused.Name == "навык")
+                    abilityChoices = TryResolveActiveAbilityChoices(active);
             }
 
             var results = Suggest(
                 interaction.Data.CommandName, focused.Name,
-                focused.Value?.ToString() ?? "", disciplineChoices);
+                focused.Value?.ToString() ?? "", disciplineChoices, abilityChoices);
             await interaction.RespondAsync(results);
 
             var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
@@ -423,6 +447,24 @@ public static class VampireRollAutocompleteHandler
         return slots
             .Select(name => new KeyValuePair<string, int>(
                 name, VampireAdvantagesResolver.GetDisciplineValue(character, name)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Навыки активного чарника с хотя бы одной точкой (Шаг 3 + freebie),
+    /// в порядке каталога таланты → навыки → знания.
+    /// <c>null</c> — активного чарника нет (предлагать ненакачанное нельзя).
+    /// </summary>
+    private static IReadOnlyList<string>? TryResolveActiveAbilityChoices(
+        VampireActiveContext? active)
+    {
+        var character = active?.Character;
+        if (character == null) return null;
+
+        return VampireParameterCatalog.Talents
+            .Concat(VampireParameterCatalog.Skills)
+            .Concat(VampireParameterCatalog.Knowledges)
+            .Where(name => character.GetAbilityValue(name) > 0)
             .ToList();
     }
 }
