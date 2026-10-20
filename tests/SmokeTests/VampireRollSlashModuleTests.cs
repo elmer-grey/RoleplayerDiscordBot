@@ -62,10 +62,40 @@ public class VampireRollSlashModuleTests
         Assert.Equal(10, r.Difficulty);                    // 10 + 1, но clamp на 10
     }
 
-    // ─── Дисциплина увеличивает пул ────────────────────────────────────────
+    // ─── Дисциплины: книжно прописанные пассивные кубики ───────────────────
 
     [Fact]
     public void BuildPool_Discipline_AddsLevelToPool()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 2, ["Драка"] = 2 },
+            disciplines: new() { ["Стремительность"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Драка", "Стремительность", 0, 6);
+
+        Assert.Equal(7, r.PoolSize);                       // 2 + 2 + 3
+        Assert.Equal(3, r.DisciplineValue);
+        Assert.Equal("Стремительность", r.DisciplineName);
+        Assert.Null(r.DisciplineNote);                     // пара подходит — пояснение не нужно
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_Potence_AddsToStrengthPools()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Сила"] = 2, ["Драка"] = 2 },
+            disciplines: new() { ["Мощь"] = 2 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Сила", "Драка", "Мощь", 0, 6);
+
+        Assert.Equal(6, r.PoolSize);                       // 2 + 2 + 2
+        Assert.Null(r.DisciplineNote);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_WrongPair_DoesNotAddDice()
     {
         var c = MakeCharacter(
             attributes: new() { ["Сила"] = 2, ["Драка"] = 2 },
@@ -74,9 +104,54 @@ public class VampireRollSlashModuleTests
 
         var r = RollContext.BuildPool(c, "Сила", "Драка", "Стремительность", 0, 6);
 
-        Assert.Equal(7, r.PoolSize);                       // 2 + 2 + 3
+        Assert.Equal(4, r.PoolSize);                       // 2 + 2, без +3
         Assert.Equal(3, r.DisciplineValue);
-        Assert.Equal("Стремительность", r.DisciplineName);
+        Assert.NotNull(r.DisciplineNote);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_Fortitude_NeverAddsDice()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Выносливость"] = 3 },
+            disciplines: new() { ["Стойкость"] = 2 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Выносливость", null, "Стойкость", 0, 6);
+
+        Assert.Equal(3, r.PoolSize);                       // без +2
+        Assert.Contains("поглощени", r.DisciplineNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_NamedDiscipline_DoesNotAddDice()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Восприятие"] = 3, ["Бдительность"] = 2 },
+            disciplines: new() { ["Анимализм"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Восприятие", "Бдительность", "Анимализм", 0, 6);
+
+        Assert.Equal(5, r.PoolSize);                       // без +3
+        Assert.Contains("по своим правилам", r.DisciplineNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_FreebieOnlyValue_IsUsed()
+    {
+        // Дисциплина куплена только на freebie (Шаг 5): значение должно
+        // браться через VampireAdvantagesResolver.GetDisciplineValue.
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 2 },
+            disciplines: new() { ["Стремительность"] = 0 },
+            hunger: 1);
+        c.FreebieDisciplines = new() { ["Стремительность"] = 2 };
+
+        var r = RollContext.BuildPool(c, "Ловкость", null, "Стремительность", 0, 6);
+
+        Assert.Equal(4, r.PoolSize);                       // 2 + 2 (freebie)
+        Assert.Equal(2, r.DisciplineValue);
     }
 
     // ─── Бонусные / штрафные кубы ──────────────────────────────────────────
@@ -259,13 +334,237 @@ public class VampireRollSlashModuleTests
         Assert.Contains("пул", ex.Message.ToLower());
     }
 
+    // ─── Авто-модификаторы достоинств/недостатков ──────────────────────────
+
+    [Fact]
+    public void BuildPool_NaturalLeader_Leadership_GainsTwoDice()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Обаяние"] = 3, ["Лидерство"] = 2 },
+            merits: new() { ["Прирождённый лидер"] = 5 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Обаяние", "Лидерство", null, 0, 6);
+
+        Assert.Equal(7, r.PoolSize);                       // 3 + 2 + 2
+        Assert.Contains(r.Modifiers, m => m.Source == "Прирождённый лидер" && m.PoolDelta == 2);
+    }
+
+    [Fact]
+    public void BuildPool_NaturalLeader_OtherAbility_NoDice()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Обаяние"] = 3, ["Красноречие"] = 2 },
+            merits: new() { ["Прирождённый лидер"] = 5 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Обаяние", "Красноречие", null, 0, 6);
+
+        Assert.Equal(5, r.PoolSize);
+        Assert.Empty(r.Modifiers);
+    }
+
+    [Fact]
+    public void BuildPool_ComputerExpert_Informatics_DifficultyDown()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Интеллект"] = 3, ["Информатика"] = 2 },
+            merits: new() { ["Компьютерщик"] = 1 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Интеллект", "Информатика", null, 0, 6);
+
+        Assert.Equal(5, r.PoolSize);
+        Assert.Equal(4, r.Difficulty);                     // 6 − 2
+        Assert.Contains(r.Modifiers, m => m.Source == "Компьютерщик" && m.DifficultyDelta == -2);
+    }
+
+    [Fact]
+    public void BuildPool_IntimidatingLook_Intimidation_DifficultyDown()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Сила"] = 3, ["Запугивание"] = 2 },
+            merits: new() { ["Мордоворот"] = 1 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Сила", "Запугивание", null, 0, 6);
+
+        Assert.Equal(5, r.Difficulty);                     // 6 − 1
+    }
+
+    [Fact]
+    public void BuildPool_Ugliness_SocialRolls_DifficultyUp()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Привлекательность"] = 3, ["Этикет"] = 2 },
+            flaws: new() { ["Уродство"] = 4 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Привлекательность", "Этикет", null, 0, 6);
+
+        Assert.Equal(8, r.Difficulty);                     // 6 + 2
+        Assert.Contains(r.Modifiers, m => m.Source == "Уродство" && m.DifficultyDelta == +2);
+    }
+
+    [Fact]
+    public void BuildPool_Ugliness_PhysicalRolls_NoPenalty()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Сила"] = 3, ["Драка"] = 2 },
+            flaws: new() { ["Уродство"] = 4 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Сила", "Драка", null, 0, 6);
+
+        Assert.Equal(6, r.Difficulty);
+        Assert.Empty(r.Modifiers);
+    }
+
+    [Theory]
+    [InlineData("Одноглазый", 1)]
+    [InlineData("Светящиеся глаза", 1)]
+    public void BuildPool_EyeFlaws_Shooting_DifficultyUp(string flaw, int delta)
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 3, ["Стрельба"] = 2 },
+            flaws: new() { [flaw] = 1 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Стрельба", null, 0, 6);
+
+        Assert.Equal(5, r.PoolSize);
+        Assert.Equal(6 + delta, r.Difficulty);
+    }
+
+    [Fact]
+    public void BuildPool_ConditionalHints_ListedForScene()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Привлекательность"] = 3, ["Этикет"] = 2 },
+            flaws: new() { ["Могильный запах"] = 1, ["Посмешище"] = 2 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Привлекательность", "Этикет", null, 0, 6);
+
+        Assert.Contains(r.ConditionalHints, h => h.StartsWith("«Могильный запах»", StringComparison.Ordinal));
+        Assert.Contains(r.ConditionalHints, h => h.StartsWith("«Посмешище»", StringComparison.Ordinal));
+        Assert.DoesNotContain(r.ConditionalHints, h => h.StartsWith("«Одноглазый»", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BuildPool_PerceptionHints_ReferenceOnlyOwnedFlaws()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Восприятие"] = 3, ["Бдительность"] = 2 },
+            flaws: new() { ["Тугоухость"] = 1 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Восприятие", "Бдительность", null, 0, 6);
+
+        Assert.Contains(r.ConditionalHints, h => h.StartsWith("«Тугоухость»", StringComparison.Ordinal));
+        Assert.DoesNotContain(r.ConditionalHints, h => h.StartsWith("«Плохое зрение»", StringComparison.Ordinal));
+    }
+
+    // ─── Боевой модификатор и броня ────────────────────────────────────────
+
+    [Fact]
+    public void BuildPool_CombatModifier_BackAttack_AddsTwoDice()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 3, ["Стрельба"] = 2 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Стрельба", null, 0, 6,
+            combatModifierKey: "атака_с_тыла");
+
+        Assert.Equal(7, r.PoolSize);                       // 3 + 2 + 2
+        Assert.Contains(r.Modifiers, m => m.Source == "Атака с тыла" && m.PoolDelta == 2);
+    }
+
+    [Fact]
+    public void BuildPool_UnknownCombatModifier_Throws()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 3 },
+            hunger: 1);
+
+        Assert.Throws<ArgumentException>(
+            () => RollContext.BuildPool(c, "Ловкость", null, null, 0, 6,
+                combatModifierKey: "прицеливание"));
+    }
+
+    [Fact]
+    public void BuildPool_Armor_ComfortAppliesToDexterityPools()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 3, ["Скрытность"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Скрытность", null, 0, 6,
+            armorKey: "класс_4");
+
+        Assert.Equal(4, r.PoolSize);                       // 3 + 3 − 2
+        Assert.Contains(r.Modifiers, m => m.Source.Contains("Класс IV", StringComparison.Ordinal) && m.PoolDelta == -2);
+    }
+
+    [Fact]
+    public void BuildPool_Armor_ComfortIgnoredForNonDexterity()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Сила"] = 5, ["Драка"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Сила", "Драка", null, 0, 6,
+            armorKey: "класс_4");
+
+        Assert.Equal(8, r.PoolSize);                       // без штрафа
+        Assert.Contains(r.Modifiers, m => m.PoolDelta == 0); // note-only модификатор
+    }
+
+    [Fact]
+    public void BuildPool_UnknownArmor_Throws()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 3 },
+            hunger: 1);
+
+        Assert.Throws<ArgumentException>(
+            () => RollContext.BuildPool(c, "Ловкость", null, null, 0, 6,
+                armorKey: "нет_такого"));
+    }
+
+    // ─── Клампы ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void BuildPool_ModifierDifficulty_ClampedToValidRange()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Обаяние"] = 3, ["Лидерство"] = 2 },
+            merits: new() { ["Прирождённый лидер"] = 5 },
+            hunger: 1);
+
+        // 2 - 2 = 0 → кламп до 2
+        var low = RollContext.BuildPool(c, "Обаяние", "Лидерство", null, 0, 2);
+        Assert.Equal(2, low.Difficulty);
+
+        // 6 + 2 (Компьютерщик не при Лидерстве) — проверим верх: 10 без навыка + штрафов нет.
+        var c2 = MakeCharacter(
+            attributes: new() { ["Привлекательность"] = 3 },
+            flaws: new() { ["Уродство"] = 4 },
+            hunger: 1);
+        var high = RollContext.BuildPool(c2, "Привлекательность", null, null, 0, 10);
+        Assert.Equal(10, high.Difficulty);                 // кламп сверху
+    }
+
     // ─── Хелпер ────────────────────────────────────────────────────────────
 
     private static VampireCharacter MakeCharacter(
         Dictionary<string, int>? attributes = null,
         Dictionary<string, int>? disciplines = null,
         Dictionary<string, string>? specializations = null,
-        int hunger = 0)
+        int hunger = 0,
+        Dictionary<string, int>? merits = null,
+        Dictionary<string, int>? flaws = null)
     {
         // Разделяем входной словарь на характеристики (Шаг 2) и навыки (Шаг 3),
         // раскладывая по реальным структурам персонажа: AttributesStruct и AbilitiesStruct.
@@ -292,6 +591,8 @@ public class VampireRollSlashModuleTests
             Attributes = new(),
             Disciplines = disciplines ?? new(),
             Specializations = specializations ?? new(),
+            Merits = merits ?? new(),
+            Flaws = flaws ?? new(),
         };
         return c;
     }

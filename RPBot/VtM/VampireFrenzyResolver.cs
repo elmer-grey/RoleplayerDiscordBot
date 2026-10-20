@@ -113,12 +113,25 @@ public static class VampireFrenzyResolver
     /// </param>
     /// <param name="conscience">Совесть (1..5). Используется только при «ужасных» стимулах.</param>
     /// <param name="clan">Клан персонажа (влияет на модификаторы).</param>
-    public static int ComputeDifficulty(FrenzyKind kind, int stimulusComplexity, int conscience, string clan)
+    /// <param name="character">
+    /// Лист персонажа: недостаток «Вспыльчивость» добавляет +2 к сложности
+    /// (V20, печатные стр. 525). Необязательно — <c>null</c> = без листа.
+    /// </param>
+    public static int ComputeDifficulty(
+        FrenzyKind kind,
+        int stimulusComplexity,
+        int conscience,
+        string clan,
+        VampireCharacter? character = null)
     {
         var baseDiff = Math.Clamp(stimulusComplexity, 3, MaxDifficulty);
         if (IsBrujah(clan))
         {
             // Бруха: +2 к сложности, но не выше 10 (стр. 300).
+            baseDiff = Math.Min(MaxDifficulty, baseDiff + 2);
+        }
+        if (character?.Flaws != null && character.Flaws.ContainsKey("Вспыльчивость"))
+        {
             baseDiff = Math.Min(MaxDifficulty, baseDiff + 2);
         }
         return baseDiff;
@@ -157,6 +170,10 @@ public static class VampireFrenzyResolver
             var hunger = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
             value = Math.Max(0, Math.Min(value, value - Math.Max(0, hunger - 1)));
         }
+        // Достоинство «Спокойный» (V20 стр. 524): пул любых проверок сопротивления
+        // приступам ярости увеличивается на два d10 (в т.ч. Ротшрек).
+        if (character.Merits != null && character.Merits.ContainsKey("Спокойный"))
+            value += 2;
         return value;
     }
 

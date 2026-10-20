@@ -77,6 +77,21 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithRequired(false)
                     .WithAutocomplete(true))
                 .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("модификатор")
+                    .WithDescription(
+                        "Боевой модификатор атаки (V20 стр. 293-294): фланг, тыл и т.п.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)
+                    .WithAutocomplete(true))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("броня")
+                    .WithDescription(
+                        "Класс брони V20: неудобство применяется к проверкам Ловкости. " +
+                        "Защита учитывается в /vampire_soak.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)
+                    .WithAutocomplete(true))
+                .AddOption(new SlashCommandOptionBuilder()
                     .WithName("бонус")
                     .WithDescription(
                         "Доп. d10 (например, +2 благоприятные, -1 травма). По умолчанию 0.")
@@ -167,11 +182,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         TryGetInt(command, "сложность", out var inputDifficulty);
         if (inputDifficulty == 0) inputDifficulty = 6;
         var inputLabel = TryGetString(command, "ярлык");
+        var inputModifier = TryGetString(command, "модификатор");
+        var inputArmor = TryGetString(command, "броня");
         BotLogger.Info(LogCategory.System,
             $"[vampire_roll][INPUT] user={command.User.Id} guild={command.GuildId} " +
             $"характеристика='{inputCharacteristic}' навык='{inputAbility}' " +
             $"дисциплина='{inputDiscipline}' спец='{inputSpecRaw}' " +
-            $"бонус={inputBonus} сложность={inputDifficulty} ярлык='{inputLabel}'");
+            $"бонус={inputBonus} сложность={inputDifficulty} ярлык='{inputLabel}' " +
+            $"модификатор='{inputModifier}' броня='{inputArmor}'");
 
         var characteristic = inputCharacteristic;
         if (string.IsNullOrWhiteSpace(characteristic))
@@ -183,6 +201,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         var ability = TryGetString(command, "навык")?.Trim();
         var discipline = TryGetString(command, "дисциплина")?.Trim();
+        var combatModifier = TryGetString(command, "модификатор")?.Trim();
+        var armor = TryGetString(command, "броня")?.Trim();
         var adHocSpecialization = ResolveSpecialization(
             TryGetString(command, "специализация")?.Trim());
         TryGetInt(command, "бонус", out var bonus);
@@ -227,7 +247,9 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 disciplineName: discipline,
                 bonusDice: bonus,
                 difficulty: difficulty,
-                adHocSpecialization: adHocSpecialization);
+                adHocSpecialization: adHocSpecialization,
+                combatModifierKey: combatModifier,
+                armorKey: armor);
         }
         catch (ArgumentException ex)
         {
@@ -467,10 +489,12 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         if (hasDiscipline)
         {
-            eb.AddField(
-                "Дисциплина",
-                $"{build.DisciplineName} (дисциплина {build.DisciplineValue})",
-                inline: false);
+            var disciplineText = $"{build.DisciplineName} (дисциплина {build.DisciplineValue})";
+            if (!string.IsNullOrWhiteSpace(build.DisciplineNote))
+            {
+                disciplineText += $"\n{build.DisciplineNote}";
+            }
+            eb.AddField("Дисциплина", disciplineText, inline: false);
         }
 
         // ── 4. Пул: разбивка по regular/hunger, бонус/штраф.
@@ -490,6 +514,34 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             poolLines.Add($"Штраф за здоровье: {build.HealthPenalty}");
         }
         eb.AddField("Пул", string.Join("\n", poolLines), inline: false);
+
+        // ── 4a. Применённые модификаторы (ДиН, броня, боевые преимущества).
+        // Ручной «бонус» не дублируем — он уже показан выше как «Бонус/штраф (явный)».
+        if (build.Modifiers.Count > 0)
+        {
+            var modLines = new List<string>();
+            foreach (var m in build.Modifiers)
+            {
+                var parts = new List<string>();
+                if (m.PoolDelta != 0)
+                    parts.Add($"пул {(m.PoolDelta > 0 ? "+" : "")}{m.PoolDelta}");
+                if (m.DifficultyDelta != 0)
+                    parts.Add($"сложность {(m.DifficultyDelta > 0 ? "+" : "")}{m.DifficultyDelta}");
+                var effect = parts.Count > 0 ? $": {string.Join(", ", parts)}" : ": без изменения кубов";
+                modLines.Add($"• {m.Source}{effect} — {m.Note}");
+            }
+            eb.AddField("Модификаторы", string.Join("\n", modLines), inline: false);
+        }
+
+        // ── 4b. Ситуативные правила, которые механика не может решить сама.
+        if (build.ConditionalHints.Count > 0)
+        {
+            var hintLines = build.ConditionalHints.Select(h => $"• {h}");
+            eb.AddField(
+                "Возможные модификаторы",
+                string.Join("\n", hintLines),
+                inline: false);
+        }
 
         // ── 5. Специализация — отдельное поле, чтобы сразу было видно в итоге.
         if (!string.IsNullOrEmpty(build.Specialization))
@@ -666,15 +718,16 @@ public static class RollContext
     }
 
     /// <summary>
-    /// Пул по правилам V20: характеристика + навык + дисциплина + бонус.
+    /// Пул по правилам V20: характеристика + навык + дисциплина + бонус,
+    /// плюс авто-модификаторы (ДиН, броня, боевые преимущества).
     /// </summary>
     /// <remarks>
     /// <para>V20 (rules-source/v20_pages270-320.txt стр. 1889-1900): пул = сумма
     /// показателей одной характеристики и одной способности. Если навык не указан —
     /// пул = одна характеристика, сложность +1.</para>
-    /// <para>Дисциплина (rules-source/v20_p280-320.txt стр. 744-747): Стремительность
-    /// и Стойкость увеличивают пул проверок, в которых используются соответствующие
-    /// характеристики.</para>
+    /// <para>Дисциплина (rules-source/v20_p280-320.txt стр. 744-747): пассивные кубики
+    /// дают только Стремительность (пулы Ловкости) и Мощь (пулы Силы). Стойкость
+    /// работает только в поглощении, прочие дисциплины не дают пассивных модификаторов.</para>
     /// </remarks>
     public static BuildResult BuildPool(
         VampireCharacter character,
@@ -683,7 +736,9 @@ public static class RollContext
         string? disciplineName,
         int bonusDice,
         int difficulty,
-        string? adHocSpecialization = null)
+        string? adHocSpecialization = null,
+        string? combatModifierKey = null,
+        string? armorKey = null)
     {
         if (character == null) throw new ArgumentNullException(nameof(character));
         if (string.IsNullOrWhiteSpace(characteristicName))
@@ -742,14 +797,53 @@ public static class RollContext
             specialization = adHocSpecialization.Trim();
         }
 
+        // Дисциплина: значение берётся по правилам листа (Шаг 4.1 + freebie) через
+        // VampireAdvantagesResolver.GetDisciplineValue — прямое чтение character.Disciplines
+        // игнорировало бы дисциплины, купленные на freebie (Шаг 5).
+        // Кубики в пул идут только у книжно прописанных пар:
+        // Стремительность → Ловкость, Мощь → Сила (см. VampireRollModifierResolver).
         int disciplineValue = 0;
+        int disciplinePoolBonus = 0;
         string? disciplineResolvedName = null;
+        string? disciplineNote = null;
         if (!string.IsNullOrWhiteSpace(disciplineName))
         {
             disciplineResolvedName = disciplineName.Trim();
-            if (!character.Disciplines.TryGetValue(disciplineResolvedName, out disciplineValue))
+            (disciplineValue, disciplinePoolBonus, disciplineNote) =
+                VampireRollModifierResolver.ResolveDiscipline(
+                    character, disciplineResolvedName, characteristicNameNorm);
+            if (disciplineValue <= 0)
                 throw new ArgumentException(
                     $"Дисциплина «{disciplineResolvedName}» не изучена персонажем.");
+        }
+
+        // Авто-модификаторы достоинств/недостатков + ситуативные подсказки для СТ.
+        var modifiers = new List<VampireRollModifier>();
+        var conditionalHints = new List<string>();
+        var advantages = VampireRollModifierResolver.ResolveAdvantages(
+            character,
+            characteristicNameNorm,
+            hasAbility ? abilityResolvedName : null,
+            effectiveDifficulty);
+        modifiers.AddRange(advantages.Modifiers);
+        conditionalHints.AddRange(advantages.ConditionalHints);
+
+        // Выбранные боевой модификатор / броня (этап 4).
+        if (!string.IsNullOrWhiteSpace(combatModifierKey))
+        {
+            var combatMod = VampireRollModifierResolver.ResolveCombatModifier(combatModifierKey);
+            if (combatMod == null)
+                throw new ArgumentException(
+                    $"«{combatModifierKey}» — неизвестный боевой модификатор. Однозначную механику " +
+                    "имеют: атака_с_фланга, атака_с_тыла, обездвижен_противник, ослепленный_противник.");
+            modifiers.Add(combatMod);
+        }
+        if (!string.IsNullOrWhiteSpace(armorKey))
+        {
+            var armorMod = VampireRollModifierResolver.ResolveArmorComfort(armorKey, characteristicNameNorm);
+            if (armorMod == null)
+                throw new ArgumentException($"Броня «{armorKey}» не найдена в таблице брони V20.");
+            modifiers.Add(armorMod);
         }
 
         // V20 стр. 302: штраф за раны вычитается из пула автоматически.
@@ -761,11 +855,19 @@ public static class RollContext
         int healthPenalty = character.Health?.TablePenalty ?? 0;
         int bonusWithPenalty = bonusDice + healthPenalty;
 
-        int pool = characteristicValue + abilityValue + disciplineValue + bonusWithPenalty;
+        int modifierPoolDelta = modifiers.Sum(m => m.PoolDelta);
+        int modifierDifficultyDelta = modifiers.Sum(m => m.DifficultyDelta);
+
+        int pool = characteristicValue + abilityValue + disciplinePoolBonus
+            + bonusWithPenalty + modifierPoolDelta;
         if (pool < 1)
             throw new ArgumentException(
                 $"Итоговый пул {pool} < 1 (хар-ка {characteristicValue}, навык {abilityValue}, " +
-                $"дисциплина {disciplineValue}, бонус {bonusDice}, штраф за здоровье {healthPenalty}).");
+                $"дисциплина +{disciplinePoolBonus} из {disciplineValue}, бонус {bonusDice}, " +
+                $"штраф за здоровье {healthPenalty}, модификаторы {modifierPoolDelta}).");
+
+        // Итоговая сложность: ручная (+1 без навыка) ± авто-модификаторы, кламп в 2..10.
+        effectiveDifficulty = Math.Clamp(effectiveDifficulty + modifierDifficultyDelta, 2, 10);
 
         var hunger = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
 
@@ -782,7 +884,10 @@ public static class RollContext
             DisciplineValue: disciplineValue,
             BonusDice: bonusDice,
             AbilityMissingPenalty: !hasAbility,
-            HealthPenalty: healthPenalty);
+            HealthPenalty: healthPenalty,
+            Modifiers: modifiers,
+            ConditionalHints: conditionalHints,
+            DisciplineNote: disciplineNote);
     }
 
     /// <summary>
@@ -801,7 +906,10 @@ public static class RollContext
         int DisciplineValue,
         int BonusDice,
         bool AbilityMissingPenalty,
-        int HealthPenalty);
+        int HealthPenalty,
+        IReadOnlyList<VampireRollModifier> Modifiers,
+        IReadOnlyList<string> ConditionalHints,
+        string? DisciplineNote);
 }
 
 /// <summary>

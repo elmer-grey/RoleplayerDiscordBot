@@ -83,6 +83,60 @@ public class VampireFrenzyResolverTests
         Assert.Equal(3, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Rötschreck));
     }
 
+    // Достоинство «Спокойный» (V20 стр. 524): пул сопротивления ярости +2 d10.
+    [Fact]
+    public void ComputePoolSize_ComposedMerits_GainsTwoDice()
+    {
+        var c = Make(selfControl: 4);
+        c.Merits["Спокойный"] = 3;
+        Assert.Equal(6, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+    }
+
+    [Fact]
+    public void ComputePoolSize_ComposedMerits_RotschreckAlsoGains()
+    {
+        var c = Make(courage: 2);
+        c.Merits["Спокойный"] = 3;
+        Assert.Equal(4, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Rötschreck));
+    }
+
+    [Fact]
+    public void ComputePoolSize_ComposedMerits_StacksAfterHungerCut()
+    {
+        // Голод режет добродетель, а бонус мерита прибавляется после.
+        var c = Make(selfControl: 4);
+        c.Hunger = 3;                                    // 4 − (3−1) = 2
+        c.Merits["Спокойный"] = 3;                       // 2 + 2 = 4
+        Assert.Equal(4, VampireFrenzyResolver.ComputePoolSize(c, VampireFrenzyResolver.FrenzyKind.Frenzy));
+    }
+
+    // Недостаток «Вспыльчивость» (V20 стр. 525): сложность сопротивления ярости +2.
+    [Fact]
+    public void ComputeDifficulty_HotTempered_FrenzyDifficultyUp()
+    {
+        var c = Make(selfControl: 3);
+        c.Flaws["Вспыльчивость"] = 2;
+        Assert.Equal(8, VampireFrenzyResolver.ComputeDifficulty(
+            VampireFrenzyResolver.FrenzyKind.Frenzy, 6, 3, "Вентру", c));
+    }
+
+    [Fact]
+    public void ComputeDifficulty_HotTempered_CappedAtTen()
+    {
+        var c = Make(selfControl: 3);
+        c.Flaws["Вспыльчивость"] = 2;
+        Assert.Equal(10, VampireFrenzyResolver.ComputeDifficulty(
+            VampireFrenzyResolver.FrenzyKind.Frenzy, 8, 3, "Вентру", c));
+    }
+
+    [Fact]
+    public void ComputeDifficulty_HotTempered_WithoutCharacterParameter_NoChange()
+    {
+        // Вызовы без листа (существующие сайты) не ломаются.
+        Assert.Equal(6, VampireFrenzyResolver.ComputeDifficulty(
+            VampireFrenzyResolver.FrenzyKind.Frenzy, 6, 3, "Вентру"));
+    }
+
     [Fact]
     public void ComputeDifficulty_AddsBrujahBonus()
     {

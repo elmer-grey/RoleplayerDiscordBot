@@ -332,7 +332,8 @@ namespace RPBot
                     kind: kind,
                     stimulusComplexity: stimComplexity,
                     conscience: conscience,
-                    clan: character.Clan ?? "");
+                    clan: character.Clan ?? "",
+                    character: character);
 
                 var accumulated = VampireFrenzyResolver.GetAccumulated(character, kind);
                 var result = VampireFrenzyResolver.Roll(
@@ -373,7 +374,8 @@ namespace RPBot
                 kind: kind,
                 stimulusComplexity: difficulty,
                 conscience: character.Virtues?.TryGetValue(VampireParameterCatalog.VirtueConscience, out var cons) == true ? cons : 1,
-                clan: character.Clan ?? "");
+                clan: character.Clan ?? "",
+                character: character);
 
             var accumulated = VampireFrenzyResolver.GetAccumulated(character, kind);
 
