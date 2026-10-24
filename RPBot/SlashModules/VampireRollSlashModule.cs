@@ -159,19 +159,6 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
-        // Ack сразу — Discord ждёт ответа ≤3 сек. Без этого любой тяжёлый
-        // путь (Discord API для публикации embed/файлов) роняет
-        // «Cannot respond to an interaction after 3 seconds» (50035/таймаут).
-        try
-        {
-            await command.DeferAsync(ephemeral: true);
-        }
-        catch (Discord.Net.HttpException dex)
-            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
-        {
-            // Токен истёк — продолжаем, но Followup тоже может не сработать.
-        }
-
         // ── Диагностика: фиксируем ввод, чтобы можно было сверить
         // «что прислал юзер → что посчитали → что отправили».
         var inputCharacteristic = TryGetString(command, "характеристика");
@@ -194,7 +181,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var characteristic = inputCharacteristic;
         if (string.IsNullOrWhiteSpace(characteristic))
         {
-            await command.FollowupAsync("Укажи характеристику.", ephemeral: true);
+            await command.RespondAsync("Укажи характеристику.", ephemeral: true);
             return true;
         }
         characteristic = characteristic.Trim();
@@ -213,7 +200,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var registry = RollContext.Registry;
         if (registry == null)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 "Бросок VtM временно недоступен: реестр не инициализирован.",
                 ephemeral: true);
             return true;
@@ -221,7 +208,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var activeLookup = RollContext.ActiveCharacterLookup;
         if (activeLookup == null || !command.GuildId.HasValue)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 "Бросок по листу работает только на сервере и требует активного чарника. " +
                 "Сначала используй /vampire_bind в канале.",
                 ephemeral: true);
@@ -231,7 +218,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var active = await activeLookup(command.GuildId.Value, command.User.Id);
         if (active == null)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
                 ephemeral: true);
             return true;
@@ -253,20 +240,20 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         catch (ArgumentException ex)
         {
-            await command.FollowupAsync($"Ошибка пула: {ex.Message}", ephemeral: true);
+            await command.RespondAsync($"Ошибка пула: {ex.Message}", ephemeral: true);
             return true;
         }
 
         if (build.PoolSize < 1)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 "Итоговый пул < 1 — бросок не нужен.",
                 ephemeral: true);
             return true;
         }
         if (build.PoolSize > VampireDicePool.MaxTotalDice)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 $"Итоговый пул {build.PoolSize} превышает максимум " +
                 $"{VampireDicePool.MaxTotalDice}.",
                 ephemeral: true);
@@ -274,14 +261,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         if (build.Hunger < 0 || build.Hunger > VampireDicePool.MaxHunger)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 $"Голод персонажа ({build.Hunger}) вне диапазона 0..{VampireDicePool.MaxHunger}.",
                 ephemeral: true);
             return true;
         }
         if (build.Hunger > build.PoolSize)
         {
-            await command.FollowupAsync(
+            await command.RespondAsync(
                 $"Голод ({build.Hunger}) не может превышать размер пула ({build.PoolSize}).",
                 ephemeral: true);
             return true;
@@ -297,7 +284,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         catch (ArgumentException ex)
         {
-            await command.FollowupAsync($"Ошибка броска: {ex.Message}", ephemeral: true);
+            await command.RespondAsync($"Ошибка броска: {ex.Message}", ephemeral: true);
             return true;
         }
 
@@ -347,6 +334,22 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             $"attachments={images.Count} " +
             $"hasComponents={components != null} " +
             $"channel={command.Channel.Id}");
+
+        // Публичный defer строго перед публикацией: первый followup после
+        // type-5 дефера Discord редактирует loading-сообщение, и его видимость
+        // наследуется от дефера (эфемерность followup'а при этом игнорируется).
+        // Раньше здесь был эфемерный defer — из-за этого пост с результатом
+        // виден только вызвавшему. Публикация (REST multipart) — самая долгая
+        // часть пути, её и защищает дефер в 3-секундном окне.
+        try
+        {
+            await command.DeferAsync();
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Токен истёк — PublishAsync вернёт null и залогирует.
+        }
 
         // По дизайн-решению («вариант 4», 2026-10-17): пост — сам ответ
         // команды (статическое сообщение с эмбедом, стрип кубов вложением,

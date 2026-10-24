@@ -198,18 +198,6 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
-        // DeferAsync СРАЗУ, до резолвов и публикации: обработчик ищет активного
-        // персонажа/оружие и синхронно отправляет пост в канал — суммарно это
-        // занимает часто > 3 секунд (лог 2026-10-14 21:21:29: «Cannot respond
-        // to an interaction after 3 seconds» уже на финальном ephemeral-ответе,
-        // т.е. публикация прошла, а ack не успел).
-        try { await command.DeferAsync(ephemeral: true); }
-        catch
-        {
-            // Interaction уже отвечен/задеферен — продолжаем; все ответы ниже
-            // идут через RespondEphemeralAsync (Respond до дефера, Followup после).
-        }
-
         // attack всегда обязателен.
         if (!TryGetInt(command, "attack", out var attack))
         {
@@ -480,6 +468,19 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             Text = "Vampire: the Masquerade V20, стр. 291–292.",
         };
 
+        // Публичный defer строго перед публикацией: первый followup после
+        // type-5 дефера Discord редактирует loading-сообщение, и его видимость
+        // наследуется от дефера (эфемерность followup'а при этом игнорируется).
+        // Раньше здесь был эфемерный defer — из-за этого пост с результатом
+        // виден только вызвавшему. Ошибки валидации выше идут Respond'ом до
+        // дефера и остаются приватными. Публикация (REST) — самая долгая
+        // часть пути, её и защищает дефер в 3-секундном окне.
+        try { await command.DeferAsync(); }
+        catch
+        {
+            // Токен истёк — PublishAsync вернёт null и залогирует.
+        }
+
         if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
             return true;
         return true;
@@ -617,13 +618,6 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
-        // DeferAsync СРАЗУ: бросок/публикация синхронные, риск уйти за 3 с.
-        try { await command.DeferAsync(ephemeral: true); }
-        catch
-        {
-            // Уже отвечен/задеферен — продолжаем через RespondEphemeralAsync.
-        }
-
         if (!TryGetInt(command, "урон", out var rawDamage) || rawDamage < 0)
         {
             await RespondEphemeralAsync(command, "Параметр `урон` — целое неотрицательное число (0..30).");
@@ -724,6 +718,19 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         {
             Text = "Занеси остаток кнопками панели здоровья (/, Х, Ж). V20 стр. 292-293, 305.",
         };
+
+        // Публичный defer строго перед публикацией: первый followup после
+        // type-5 дефера Discord редактирует loading-сообщение, и его видимость
+        // наследуется от дефера (эфемерность followup'а при этом игнорируется).
+        // Раньше здесь был эфемерный defer — из-за этого пост с результатом
+        // виден только вызвавшему. Ошибки валидации выше идут Respond'ом до
+        // дефера и остаются приватными. Публикация (REST) — самая долгая
+        // часть пути, её и защищает дефер в 3-секундном окне.
+        try { await command.DeferAsync(); }
+        catch
+        {
+            // Токен истёк — PublishAsync вернёт null и залогирует.
+        }
 
         if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
             return true;
