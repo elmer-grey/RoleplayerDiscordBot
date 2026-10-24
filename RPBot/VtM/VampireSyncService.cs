@@ -271,6 +271,15 @@ public class VampireSyncService
                     null,
                     ct);
             }
+            case DmBlockKind.Help:
+                // Справка — интерактивный overlay (HelpBundle со своим меню
+                // навигации, включая выбранную страницу). Перерисовывать её из
+                // дебаунсера изменений персонажа нельзя: reset'нулось бы место,
+                // на котором остановился игрок, а фоновая подсветка меняется
+                // слишком редко, чтобы того стоить. Личные подсветки обновятся
+                // при следующем открытии блока. Личный блок: 2026-10-24,
+                // «Unknown block kind Help» сыпался на каждый sync.
+                return Task.CompletedTask;
             default:
                 throw new InvalidOperationException($"Unknown block kind {kind}");
         }

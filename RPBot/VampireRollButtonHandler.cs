@@ -592,10 +592,19 @@ public sealed class VampireRollButtonHandler
         if (!Authorizes(component, originalUserId))
             return await ReplyNotYoursAsync(component, "Это не твой бросок.");
 
-        await component.Message.ModifyAsync(msg =>
+        try
         {
-            msg.Components = VampireRollComponents.BuildEmpty();
-        });
+            await component.Message.ModifyAsync(msg =>
+            {
+                msg.Components = VampireRollComponents.BuildEmpty();
+            });
+        }
+        catch (Discord.Net.HttpException ex) when (ex.HttpCode == HttpStatusCode.NotFound)
+        {
+            // Сообщение уже удалено (вручную / автоочистка кнопок) — цель
+            // «снять кнопки» достигнута; лог 2026-10-24 18:11: vam_done сыпал
+            // 10008 Uncaught в верховный обработчик.
+        }
         await component.DeferAsync(ephemeral: true);
         return true;
     }
