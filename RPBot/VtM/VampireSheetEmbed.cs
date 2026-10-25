@@ -547,7 +547,13 @@ public static class VampireSheetEmbed
         {
             sb.AppendLine("**Недостатки**");
             foreach (var kv in c.Flaws!)
-                sb.Append("• ").Append(kv.Key).Append(" — ").Append(kv.Value).AppendLine();
+            {
+                var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
+                    && VampireMeritsFlawsResolver.AutoWeakBloodActive(c);
+                sb.Append("• ").Append(kv.Key).Append(" — ").Append(kv.Value);
+                if (isAutoWeakBlood) sb.Append(" — авто (Шаг 1)");
+                sb.AppendLine();
+            }
         }
         return sb.ToString();
     }

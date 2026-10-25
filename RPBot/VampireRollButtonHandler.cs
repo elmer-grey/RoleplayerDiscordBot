@@ -287,6 +287,10 @@ public sealed class VampireRollButtonHandler
         // воли за повторный бросок худших regular-кубов. Один pragma-блок
         // на всю операцию, чтобы не разбрасывать disable/restore по строкам.
 #pragma warning disable CS0618
+        // П.6 фидбека: перед тратой подтягиваем запас WP к потолку
+        // (Смелость + bonus) — иначе старый персонаж с легаси-дефолтом 5
+        // при Воля 7 получит отказ «не хватает» раньше инициализации.
+        active.Character.EnsureWillpowerPointsValid();
         if (active.Character.WillpowerPoints < 1)
         {
             BotLogger.Warn(LogCategory.VtM,
@@ -340,7 +344,8 @@ public sealed class VampireRollButtonHandler
             ? $"(запрошено {requestedCount}, доступно {snapshot.RegularCount})"
             : "";
         var embed = BuildRerollEmbed(newRegular, snapshot.HungerDice, snapshot.Specialization,
-            actualCount, hybridAfter, active.Character.WillpowerPoints, labelSuffix);
+            actualCount, hybridAfter, active.Character.WillpowerPoints, snapshot.Difficulty,
+            labelSuffix, strip);
 
         BotLogger.Info(LogCategory.VtM,
             $"[WillpowerReroll] Переброс выполнен: user={originalUserId} " +
@@ -378,59 +383,41 @@ public sealed class VampireRollButtonHandler
         int rerolledCount,
         HybridRollResult hybrid,
         int willpowerPoints,
-        string labelSuffix)
+        int difficulty,
+        string labelSuffix,
+        FileAttachment? strip)
     {
         var eb = new EmbedBuilder
         {
             Title = "🎲 Переброс за волю (−1 WP)",
             Color = new Color(0x5B3A8C),
         };
+        // Картинка кубов — через attachment-схему, иначе она уезжает под
+        // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24).
+        if (strip != null)
+            eb.WithImageUrl("attachment://vampire_roll_strip.png");
         var regularStr = newRegular.Length == 0 ? "—" : string.Join(", ", newRegular);
         var hungerStr = hungerDice == null || hungerDice.Length == 0 ? "—" : string.Join(", ", hungerDice);
         eb.AddField(
-            "Кубы (regular — обновлены)",
-            $"regular ({newRegular.Length}): {regularStr}\nhunger ({hungerDice?.Length ?? 0}): {hungerStr}",
+            "Кубы (обычные — обновлены)",
+            $"Обычные ({newRegular.Length}): {regularStr}\nГолодные ({hungerDice?.Length ?? 0}): {hungerStr}",
             inline: false);
-        eb.AddField("Переброшено", $"{rerolledCount} худших regular {labelSuffix}", inline: true);
+        eb.AddField("Переброшено", $"{rerolledCount} худших обычных {labelSuffix}", inline: true);
         eb.AddField("Воли осталось", willpowerPoints.ToString(), inline: true);
 
-        // Гибридный подсчёт V20+V5 v2 (EvaluateHybrid) — даёт breakdown
-        // по regular+hunger и итог с label исхода.
-        eb.AddField("Подсчёт успехов",
-            BuildHybridBreakdown(newRegular, hungerDice ?? Array.Empty<int>(), specialization, hybrid),
-            inline: false);
+        // Специализация + «Итог» — ровно как при обычном броске (/vampire_roll),
+        // общим кодом (VampireRollOutcomeFormatter): фидбек владельца
+        // 2026-10-28 — «идентично тому, что пишется при обычном броске».
+        var specLine = VampireRollOutcomeFormatter.SpecializationLine(
+            specialization, newRegular);
+        if (specLine != null)
+        {
+            eb.AddField("Специализация", specLine, inline: false);
+        }
         eb.AddField("Итог",
-            $"**{hybrid.Label()}** — {hybrid.Total} успехов",
-            inline: true);
+            string.Join("\n", VampireRollOutcomeFormatter.OutcomeLines(hybrid, difficulty)),
+            inline: false);
         return eb.Build();
-    }
-
-    /// <summary>Краткий breakdown для embed'а reroll/repeat: regular+hunger, специализация, отмены.</summary>
-    private static string BuildHybridBreakdown(
-        int[] regular, int[] hunger, string? specialization, HybridRollResult hybrid)
-    {
-        bool hasSpec = !string.IsNullOrWhiteSpace(specialization);
-        var sb = new System.Text.StringBuilder();
-        int regTens = regular.Count(d => d == 10);
-        int regSix = regular.Count(d => d >= 6 && d < 10);
-        int hunTens = hunger.Count(d => d == 10);
-        int hunSix = hunger.Count(d => d >= 6 && d < 10);
-        if (hasSpec)
-        {
-            sb.Append($"regular: 6–9 ×{regSix} + 10 ×{regTens}×2 (спец.) + ");
-            sb.Append($"hunger: 6–9 ×{hunSix} + 10 ×{hunTens}×2 (спец.) → ");
-        }
-        else
-        {
-            sb.Append($"regular: 6–9 ×{regSix} + 10 ×{regTens} + ");
-            sb.Append($"hunger: 6–9 ×{hunSix} + 10 ×{hunTens} → ");
-        }
-        sb.Append($"итого {hybrid.RegAfter + hybrid.HunAfter}");
-        if (hybrid.RegOnes > 0 || hybrid.HunOnes > 0)
-        {
-            sb.Append($", отмен «1» {hybrid.RegOnes + hybrid.HunOnes}");
-        }
-        return sb.ToString();
     }
 
     private async Task<bool> HandleBackAsync(SocketMessageComponent component, ulong originalUserId)
@@ -543,26 +530,30 @@ public sealed class VampireRollButtonHandler
             Title = "🔁 Повторная попытка (сложность +1)",
             Color = new Color(0x5B3A8C),
         };
+        // Картинка кубов — через attachment-схему, иначе она уезжает под
+        // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24):
+        // repeat-embed был единственным без WithImageUrl, из-за чего
+        // PNG уходил под сообщением и embed выглядел иначе переброса.
+        eb.WithImageUrl("attachment://vampire_roll_strip.png");
         eb.AddField("Сложность", $"{snapshot.Difficulty} → {repeat.NewDifficulty}", inline: true);
         eb.AddField("Пул", $"{snapshot.PoolSize} (не изменился)", inline: true);
         eb.AddField(
-            "Кубы (regular)",
+            "Кубы (обычные)",
             $"{repeat.NewRegularDice.Length}: {regStr}",
             inline: false);
         eb.AddField(
-            "Кубы (hunger)",
+            "Кубы (голодные)",
             $"{repeat.NewHungerDice.Length}: {hunStr}",
             inline: false);
-        eb.AddField(
-            "Подсчёт успехов",
-            BuildHybridBreakdown(repeat.NewRegularDice, repeat.NewHungerDice, snapshot.Specialization, hybridRepeat),
-            inline: false);
+        var specLineRepeat = VampireRollOutcomeFormatter.SpecializationLine(
+            snapshot.Specialization, repeat.NewRegularDice);
+        if (specLineRepeat != null)
+        {
+            eb.AddField("Специализация", specLineRepeat, inline: false);
+        }
         eb.AddField(
             "Итог",
-            $"**{hybridRepeat.Label()}** — {hybridRepeat.Total} успехов" +
-            (!string.IsNullOrEmpty(snapshot.Specialization)
-                ? $" (с учётом специализации «{snapshot.Specialization}», 10 = 2)"
-                : ""),
+            string.Join("\n", VampireRollOutcomeFormatter.OutcomeLines(hybridRepeat, repeat.NewDifficulty)),
             inline: false);
         eb.Footer = new EmbedFooterBuilder
         {

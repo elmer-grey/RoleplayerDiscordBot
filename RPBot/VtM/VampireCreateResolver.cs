@@ -165,11 +165,21 @@ public static class VampireCreateResolver
                         case "generation":
                             if (!int.TryParse(value, out var gen))
                                 return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange,
-                                    "Поколение должно быть числом от 3 до 15.");
-                            if (gen < 3 || gen > 15)
+                                    "Поколение должно быть числом от 8 до 15.");
+                            if (gen < 8 || gen > 15)
                                 return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange,
-                                    $"Поколение должно быть от 3 до 15 (получено {gen}).");
+                                    $"Поколение должно быть от 8 до 15 (получено {gen}).");
+                            // Авт-факт «Поколение» (V20): при gen < 13 занимает пул фактов.
+                            var genSyncError = VampireAdvantagesResolver.ValidateGenerationBackgroundChange(draft, gen);
+                            if (genSyncError != null)
+                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, genSyncError);
+                            // Авто-недостаток «Слабая кровь» (gen 14–15): проверяем перерасход до мутации.
+                            var weakBloodError = VampireMeritsFlawsResolver.ValidateWeakBloodFlawChange(draft, gen);
+                            if (weakBloodError != null)
+                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, weakBloodError);
                             draft.Generation = gen;
+                            VampireAdvantagesResolver.SyncGenerationBackground(draft);
+                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(draft);
                             break;
 
                         default:
@@ -197,7 +207,16 @@ public static class VampireCreateResolver
             case "demeanor": draft.Demeanor = ""; break;
             case "bio":     draft.Bio = ""; break;
                         case "sire":    draft.Sire = ""; break;
-                                                case "generation": draft.Generation = 13; break; // возврат к дефолту
+                        case "generation":
+                            // Возврат к дефолту 13: авт-факт «Поколение» пересчитывается (удаляется при gen >= 13),
+                            // авто-недостаток «Слабая кровь» снимается. При перерасходе — отказ без мутации.
+                            var wbClearError = VampireMeritsFlawsResolver.ValidateWeakBloodFlawChange(draft, 13);
+                            if (wbClearError != null)
+                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, wbClearError);
+                            draft.Generation = 13;
+                            VampireAdvantagesResolver.SyncGenerationBackground(draft);
+                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(draft);
+                            break;
                         default:
                             return Fail(draft, VampireCreateConceptFailure.UnknownField,
                                 $"Неизвестное поле «{field}».");
@@ -253,7 +272,8 @@ public static class VampireCreateResolver
         AppendFieldStatus(sb, "Маска (demeanor)", draft.Demeanor);
         AppendFieldStatus(sb, "Хроника (chronicle)", draft.Chronicle, optional: true);
         AppendFieldStatus(sb, "Сир (sire)",      draft.Sire, optional: true);
-        sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой выше; 3–15)_");
+        sb.AppendLine($"• Поколение (generation): **{draft.Generation}**  _(можно изменить кнопкой ниже; 8–15)_");
+        sb.AppendLine("  " + FormatGenerationPoolHint(draft.Generation));
         AppendFieldStatus(sb, "Описание (bio)",   draft.Bio, optional: true);
 
                 if (!string.IsNullOrEmpty(draft.Clan))
@@ -268,6 +288,27 @@ public static class VampireCreateResolver
             ? "✅ Все обязательные поля заполнены. Нажмите «Далее», чтобы перейти к шагу 2 (характеристики)."
             : "⏳ Заполните оставшиеся поля. Когда все 4 обязательных поля будут готовы, появится кнопка «Далее».");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Приписка про авт-факт «Поколение» рядом с полем поколения на Шаге 1:
+    /// показывает, сколько очков из пула фактов 5 уйдёт на факт (ранг = 13 − поколение)
+    /// и сколько останется на остальные факты. По V20 фоновый раздел.
+    /// </summary>
+    public static string FormatGenerationPoolHint(int generation)
+    {
+        var pool = VampireAdvantagesCatalog.BackgroundPool;
+        var rank = VampireAdvantagesResolver.GenerationBackgroundRankFor(generation);
+        if (rank == 0)
+        {
+            var weakBloodNote = generation >= VampireMeritsFlawsResolver.AutoWeakBloodMinGeneration
+                ? $"; недостаток «{VampireMeritsFlawsResolver.WeakBloodFlawName}» [4 пт] назначается автоматически и добавит +4 к пулу Шага 5.2"
+                : "";
+            return $"_(авт-факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» не создаётся — все {pool} очков фактов свободны{weakBloodNote})_";
+        }
+        if (rank >= pool)
+            return $"_(авт-факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» займёт ранг {rank} — весь пул фактов ({pool}/{pool}) уйдёт на него; на остальные факты очков не останется)_";
+        return $"_(авт-факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» займёт ранг {rank} — на остальные факты останется {pool - rank} из {pool} очков)_";
     }
 
     /// <summary>Список подсказок для каждого клана (для UI выбора).</summary>

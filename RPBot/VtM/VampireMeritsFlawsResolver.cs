@@ -32,6 +32,8 @@ public static class VampireMeritsFlawsResolver
         MaxFlawsReached,
         /// <summary>Не хватает свободных пунктов на покупку Merit (V20 стр. 91).</summary>
         InsufficientFreebies,
+        /// <summary>Пункт управляется автоматически (например, «Слабая кровь» при поколении 14–15).</summary>
+        AutoManaged,
     }
 
     public readonly struct Decision
@@ -73,6 +75,21 @@ public static class VampireMeritsFlawsResolver
     public static int FlawsCount(VampireCharacter draft)
         => draft?.Flaws?.Count ?? 0;
 
+    /// <summary>
+    /// Сумма цен Flaws без авто-недостатка «Слабая кровь»: лимит 7 пт (V20 стр. 91)
+    /// регламентирует добровольный выбор, а слабокровие определяется поколением (Шаг 1).
+    /// </summary>
+    public static int FlawsCostWithoutAutoWeakBlood(VampireCharacter draft)
+    {
+        int cost = FlawsCost(draft);
+        if (!AutoWeakBloodActive(draft)) return cost;
+        var canonical = FindCanonical(WeakBloodFlawName, isMerit: false);
+        if (canonical != null && draft.Flaws != null
+            && draft.Flaws.TryGetValue(canonical, out var weakCost))
+            cost -= weakCost;
+        return cost;
+    }
+
     /// <summary>Максимум freebie-пунктов, которые можно получить за Flaw (V20 стр. 91).</summary>
     /// <remarks>
     /// V20 (точная цитата): «количество недостатков ограничено семью свободными пунктами
@@ -80,6 +97,97 @@ public static class VampireMeritsFlawsResolver
     /// увеличить до 22)». То есть лимит на сумму цен Flaws, а не на их количество.
     /// </remarks>
     public const int MaxFlawsBonus = 7;
+
+    // ─── Слабокровие (авто-недостаток «Слабая кровь») ──────────────
+
+    /// <summary>Каноническое имя недостатка «Слабая кровь» (V20, Приложение: 4 пт Физ).</summary>
+    public const string WeakBloodFlawName = "Слабая кровь";
+
+    /// <summary>Цена недостатка «Слабая кровь» (fallback, если каталог недоступен).</summary>
+    public const int WeakBloodFlawCost = 4;
+
+    /// <summary>Минимальное поколение, при котором слабокровие назначается автоматически (V20 стр. 31; V5 стр. 140–141).</summary>
+    public const int AutoWeakBloodMinGeneration = 14;
+
+    /// <summary>Активно ли авто-слабокровие для черновика (поколение 14–15).</summary>
+    public static bool AutoWeakBloodActive(VampireCharacter draft)
+        => draft != null && draft.Generation >= AutoWeakBloodMinGeneration;
+
+    /// <summary>
+    /// Синхронизировать авто-недостаток «Слабая кровь» с полем «Поколение» (аналог
+    /// <see cref="VampireAdvantagesResolver.SyncGenerationBackground"/>): при поколении
+    /// 14–15 недостаток ставится автоматически (+4 пт к пулу Шага 5.2), при поколении
+    /// ≤ 13 — снимается. Автопоставка обходит лимит 7 пт за недостатки (V20 стр. 91
+    /// регламентирует добровольный выбор; слабокровие определяется поколением).
+    /// </summary>
+    /// <remarks>
+    /// Снятие при смене поколения проверяет перерасход пула Шага 5.2 так же, как
+    /// <see cref="RemoveFlaw"/>: если траты Шага 5.2 уже съели освобождаемые пункты,
+    /// возвращается Fail — сначала верните траты.
+    /// </remarks>
+    public static Decision SyncWeakBloodFlaw(VampireCharacter draft)
+    {
+        if (draft == null) throw new ArgumentNullException(nameof(draft));
+        var canonical = FindCanonical(WeakBloodFlawName, isMerit: false);
+        if (canonical == null)
+            return Decision.Ok(); // каталог недоступен и без флаа — нечего синхронизировать
+        bool has = draft.Flaws != null && draft.Flaws.ContainsKey(canonical);
+
+        if (draft.Generation >= AutoWeakBloodMinGeneration)
+        {
+            if (has) return Decision.Ok();
+            int cost = VampireMeritsFlawsCatalog.FindFlaw(canonical)?.Cost ?? WeakBloodFlawCost;
+            var newFlaws = new System.Collections.Generic.Dictionary<string, int>(
+                draft.Flaws ?? new System.Collections.Generic.Dictionary<string, int>(),
+                StringComparer.Ordinal);
+            newFlaws[canonical] = cost;
+            draft.Flaws = newFlaws;
+            return Decision.Ok($"«{canonical}» назначено автоматически (поколение {draft.Generation}, +{cost} к пулу Шага 5.2).");
+        }
+
+        if (!has) return Decision.Ok();
+        // Пул Шага 5.2 упадёт — проверяем перерасход так же, как в RemoveFlaw.
+        int weakCost = draft.Flaws![canonical];
+        int postEffective = VampireFinishingResolver.BaseFreebiePool
+                            + (FlawsCost(draft) - weakCost)
+                            - MeritsCost(draft);
+        var consumed = VampireFinishingResolver.ConsumedFreebies(draft);
+        if (consumed > postEffective)
+            return Decision.Fail(Failure.InsufficientFreebies,
+                $"Нельзя сменить поколение: недостаток «{canonical}» снимается автоматически, " +
+                $"пул Шага 5.2 станет {postEffective}, а потрачено уже {consumed}. " +
+                "Сначала верните потраченные пункты на Шаге 5.2.");
+        var removed = new System.Collections.Generic.Dictionary<string, int>(
+            draft.Flaws!, StringComparer.Ordinal);
+        removed.Remove(canonical);
+        draft.Flaws = removed;
+        return Decision.Ok($"«{canonical}» снято автоматически (поколение {draft.Generation}).");
+    }
+
+    /// <summary>
+    /// Проверить, что смена поколения не упрётся в снятие авто-недостатка «Слабая кровь»
+    /// при перерасходе пула Шага 5.2 (важно при возврате на Шаг 1 после трат 5.2).
+    /// null — менять можно; иначе готовый текст ошибки для UI.
+    /// </summary>
+    public static string? ValidateWeakBloodFlawChange(VampireCharacter draft, int newGeneration)
+    {
+        if (draft == null) return null;
+        // Риск только при снятии: текущее поколение 14–15, новое ≤ 13, авто-флаа присутствует.
+        if (draft.Generation < AutoWeakBloodMinGeneration || newGeneration >= AutoWeakBloodMinGeneration)
+            return null;
+        var canonical = FindCanonical(WeakBloodFlawName, isMerit: false);
+        if (canonical == null || draft.Flaws == null
+            || !draft.Flaws.TryGetValue(canonical, out var weakCost))
+            return null;
+        int postEffective = VampireFinishingResolver.BaseFreebiePool
+                            + (FlawsCost(draft) - weakCost)
+                            - MeritsCost(draft);
+        var consumed = VampireFinishingResolver.ConsumedFreebies(draft);
+        if (consumed <= postEffective) return null;
+        return $"Нельзя сменить поколение: недостаток «{canonical}» снимается автоматически, " +
+               $"пул Шага 5.2 станет {postEffective}, а потрачено уже {consumed}. " +
+               "Сначала верните потраченные пункты на Шаге 5.2.";
+    }
 
     // ─── Add / Remove ──────────────────────────────────────────────
 
@@ -149,10 +257,19 @@ public static class VampireMeritsFlawsResolver
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя недостатка не указано.");
 
-        if (FlawsCost(draft) + cost > MaxFlawsBonus)
+        // Авто-недостаток «Слабая кровь» при поколении 14–15 управляется Шагом 1 и не удаляется вручную.
+        if (WeakBloodFlawName.Equals(name?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && AutoWeakBloodActive(draft))
+            return Decision.Fail(Failure.AutoManaged,
+                $"«{WeakBloodFlawName}» управляется автоматически полем «Поколение» (Шаг 1, 14–15) " +
+                "и не удаляется вручную. Смените поколение на Шаге 1.");
+
+        // Лимит 7 пт (V20 стр. 91) — для добровольного выбора; авто-«Слабая кровь» в нём не участвует.
+        int flawsWithoutAuto = FlawsCostWithoutAutoWeakBlood(draft);
+        if (flawsWithoutAuto + cost > MaxFlawsBonus)
             return Decision.Fail(Failure.MaxFlawsReached,
                 $"Сумма Flaws не должна превышать {MaxFlawsBonus} пунктов (V20 стр. 91). " +
-                $"Сейчас {FlawsCost(draft)}, пытаемся добавить ещё {cost}.");
+                $"Сейчас {flawsWithoutAuto}, пытаемся добавить ещё {cost}.");
 
         var canonical = FindCanonical(name, isMerit: false);
         if (canonical == null)
@@ -212,6 +329,13 @@ public static class VampireMeritsFlawsResolver
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя не указано.");
+
+        // Авто-недостаток «Слабая кровь» при поколении 14–15 управляется Шагом 1 и не удаляется вручную.
+        if (WeakBloodFlawName.Equals(name?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && AutoWeakBloodActive(draft))
+            return Decision.Fail(Failure.AutoManaged,
+                $"«{WeakBloodFlawName}» управляется автоматически полем «Поколение» (Шаг 1, 14–15) " +
+                "и не удаляется вручную. Смените поколение на Шаге 1.");
 
         var canonical = FindCanonical(name, isMerit: false);
         if (canonical == null || !draft.Flaws.ContainsKey(canonical))

@@ -33,7 +33,7 @@ public enum VampireWizardAction
     ClearSire,
         /// <summary>Задать поле «Хроника» (Chronicle) — название сюжета. Опционально.</summary>
         SetChronicle,
-    /// <summary>Задать поле «Поколение» (Generation, 3-15).</summary>
+    /// <summary>Задать поле «Поколение» (Generation, 8-15; 13 = стандарт неоната).</summary>
     SetGeneration,
     /// <summary>Сбросить поколение к 13 (дефолт).</summary>
     ResetGeneration,
@@ -57,6 +57,13 @@ public enum VampireWizardAction
         AttrInc,
         /// <summary>Уменьшить атрибут на 1 (Шаг 2).</summary>
         AttrDec,
+
+        /// <summary>
+        /// «⏫ Макс.» (Шаг 2, п.11 фидбека 2026-10-25): влить в атрибут максимум
+        /// очков за одно нажатие — резолвер вызывается в цикле до первого
+        /// отказа (потолок атрибута + остаток бюджета группы). Action-arg = имя атрибута.
+        /// </summary>
+        AttrMax,
                 /// <summary>SelectMenu выбора приоритета 7/5/3 (Шаг 2).</summary>
                 AttrPriority,
                 /// <summary>SelectMenu выбора атрибута в группе (Шаг 2). Action-arg = имя группы.</summary>
@@ -88,6 +95,12 @@ public enum VampireWizardAction
                 AbilityInc,
                 /// <summary>Уменьшить выбранную способность на 1 (Шаг 3).</summary>
                 AbilityDec,
+
+                /// <summary>
+                /// «⏫ Макс.» (Шаг 3, п.11 фидбека 2026-10-25): влить в выбранную способность
+                /// максимум очков (цикл Increment до отказа резолвера). Без arg — берётся из session.AbilitySelected.
+                /// </summary>
+                AbilityMax,
                 /// <summary>Задать специализацию (SelectMenu выбора подсказки или «Своя»). Action-arg = имя параметра.</summary>
                 SpecChoice,
                 /// <summary>Установить выбранную специализацию (SelectMenu). Action-arg = имя параметра.</summary>
@@ -111,6 +124,12 @@ public enum VampireWizardAction
                 DisciplineInc,
                 /// <summary>Уменьшить дисциплину на 1 (Шаг 4.1).</summary>
                 DisciplineDec,
+
+                /// <summary>
+                /// «⏫ Макс.» (Шаг 4.1, п.11 фидбека): влить в дисциплину максимум очков
+                /// (цикл Increment до отказа резолвера). Action-arg = имя дисциплины.
+                /// </summary>
+                DisciplineMax,
                 /// <summary>Переименовать дисциплину Каитифа (Шаг 4.1, открывает текстовый ввод). Action-arg = старое имя.</summary>
                 DisciplineRename,
                 /// <summary>Добавить факт биографии (Шаг 4.2, открывает текстовый ввод имени).</summary>
@@ -125,10 +144,22 @@ public enum VampireWizardAction
                 BackgroundInc,
                 /// <summary>Уменьшить ранг факта на 1 (Шаг 4.2). Action-arg = имя факта.</summary>
                 BackgroundDec,
+
+                /// <summary>
+                /// «⏫ Макс.» (Шаг 4.2, п.11 фидбека): поднять ранг факта до максимума
+                /// (цикл Increment до отказа резолвера). Action-arg = имя факта.
+                /// </summary>
+                BackgroundMax,
                 /// <summary>Увеличить добродетель на 1 (Шаг 4.3). Action-arg = имя добродетели.</summary>
                 VirtueInc,
                 /// <summary>Уменьшить добродетель на 1 (Шаг 4.3).</summary>
                 VirtueDec,
+
+                /// <summary>
+                /// «⏫ Макс.» (Шаг 4.3, п.11 фидбека): поднять добродетель до максимума
+                /// (цикл Increment до отказа резолвера). Action-arg = имя добродетели.
+                /// </summary>
+                VirtueMax,
                 /// <summary>Выбрать добродетель в SelectMenu (Шаг 4.3). Action-arg = имя добродетели.</summary>
                 VirtueSelect,
                 /// <summary>Сбросить только дисциплины (Шаг 4.1).</summary>
@@ -536,6 +567,11 @@ public static class VampireWizardComponents
                                         cb.WithButton($"+ {selectedAttribute} ({incShown})",
                                             BuildCustomIdWithArg(VampireWizardAction.AttrInc, draft.CharacterId, selectedAttribute!),
                                             incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
+                                        // П.11 фидбека: «⏫ Макс.» — сразу влить максимум
+                                        // возможного (учитывает потолок шага и бюджет группы).
+                                        cb.WithButton("⏫ Макс.",
+                                            BuildCustomIdWithArg(VampireWizardAction.AttrMax, draft.CharacterId, selectedAttribute!),
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
                 }
                 else if (selInGroup && !HasPriority(draft))
                 {
@@ -753,6 +789,10 @@ public static class VampireWizardComponents
                                         cb.WithButton($"+ {selectedAbility} ({incShown})",
                                             BuildCustomId(VampireWizardAction.AbilityInc, draft.CharacterId),
                                             incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
+                                        // П.11 фидбека: «⏫ Макс.» — сразу влить максимум возможного.
+                                        cb.WithButton("⏫ Макс.",
+                                            BuildCustomId(VampireWizardAction.AbilityMax, draft.CharacterId),
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 3);
                                     }
                                     else if (selInGroup && !HasAbilityPriority(draft))
                                     {
@@ -886,7 +926,10 @@ public static class VampireWizardComponents
                                                 ButtonStyle.Secondary, disabled: decDisabled, row: 1)
                                           .WithButton(incLabel,
                                                 BuildCustomIdWithArg(VampireWizardAction.DisciplineInc, draft.CharacterId, selArg),
-                                                ButtonStyle.Primary, disabled: incDisabled, row: 1);
+                                                ButtonStyle.Primary, disabled: incDisabled, row: 1)
+                                          .WithButton("⏫ Макс.",
+                                               BuildCustomIdWithArg(VampireWizardAction.DisciplineMax, draft.CharacterId, selArg),
+                                               incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 1);
 
                                         // Ряд 2: для Каитифа — «✎ Переименовать активную».
                                         if (isCaitiff)
@@ -1007,24 +1050,33 @@ public static class VampireWizardComponents
                                         selectedRank = r;
                                     }
                                     var hasSelection = selectedRank.HasValue;
-                                    var decDisabled = !hasSelection || selectedRank!.Value <= 1;
-                                    var incDisabled = !hasSelection || selectedRank!.Value >= VampireAdvantagesCatalog.PerFieldCap;
+                                    // Авт-факт «Поколение» — управляется Шагом 1: все кнопки редактирования блокируем.
+                                    var selectedIsGeneration = !string.IsNullOrWhiteSpace(selectedBackground)
+                                        && VampireAdvantagesResolver.IsGenerationBackground(selectedBackground!);
+                                    var decDisabled = !hasSelection || selectedRank!.Value <= 1 || selectedIsGeneration;
+                                    var incDisabled = !hasSelection || selectedRank!.Value >= VampireAdvantagesCatalog.PerFieldCap || selectedIsGeneration;
                                     // «✎ Переименовать» блокируется, если уже открыт ввод переименования
                                     // ИЛИ не выбран активный факт.
                                     var renameActive = !string.IsNullOrEmpty(pendingRename);
-                                    var renameDisabled = !hasSelection || renameActive;
+                                    var renameDisabled = !hasSelection || renameActive || selectedIsGeneration;
                                     string renameLabel = renameActive
                                         ? $"✎ Введите новое имя «{Truncate(pendingRename!, 14)}»"
                                         : "✎ Переименовать";
-                                    var removeDisabled = !hasSelection;
+                                    var removeDisabled = !hasSelection || selectedIsGeneration;
+                                    // В кнопках −/+ авт-факта поясняем, почему они мертвы.
+                                    string decLabel = selectedIsGeneration ? "− авто" : "− ранг";
+                                    string incLabel = selectedIsGeneration ? "+ авто" : "+ ранг";
 
                                     var selArg = selectedBackground ?? string.Empty;
-                                    cb.WithButton("− ранг",
+                                    cb.WithButton(decLabel,
                                         BuildCustomIdWithArg(VampireWizardAction.BackgroundDec, draft.CharacterId, selArg),
                                         ButtonStyle.Secondary, disabled: decDisabled, row: 2)
-                                      .WithButton("+ ранг",
+                                      .WithButton(incLabel,
                                         BuildCustomIdWithArg(VampireWizardAction.BackgroundInc, draft.CharacterId, selArg),
                                         ButtonStyle.Secondary, disabled: incDisabled, row: 2)
+                                      .WithButton("⏫ Макс.",
+                                       BuildCustomIdWithArg(VampireWizardAction.BackgroundMax, draft.CharacterId, selArg),
+                                       ButtonStyle.Secondary, disabled: incDisabled, row: 2)
                                       .WithButton(renameLabel,
                                         BuildCustomIdWithArg(VampireWizardAction.BackgroundRename, draft.CharacterId, selArg),
                                         ButtonStyle.Secondary, disabled: renameDisabled, row: 2)
@@ -1083,6 +1135,10 @@ public static class VampireWizardComponents
                                             ButtonStyle.Secondary, disabled: decDisabled, row: 1);
                                         cb.WithButton($"+ {selectedVirtue} ({incShown})",
                                             BuildCustomIdWithArg(VampireWizardAction.VirtueInc, draft.CharacterId, selectedVirtue!),
+                                            incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 1);
+                                        // П.11 фидбека: «⏫ Макс.» — сразу поднять до максимума.
+                                        cb.WithButton("⏫ Макс.",
+                                            BuildCustomIdWithArg(VampireWizardAction.VirtueMax, draft.CharacterId, selectedVirtue!),
                                             incDisabled ? ButtonStyle.Secondary : ButtonStyle.Primary, disabled: incDisabled, row: 1);
                                     }
                                     else
@@ -1708,13 +1764,18 @@ public static class VampireWizardComponents
                                         var rank = kv.Value;
                                         var nameShort = Truncate(name, 32);
                                         var isActive = !string.IsNullOrEmpty(selectedBackground) && name == selectedBackground;
+                                        // Авт-факт «Поколение»: редактирование запрещено — кнопки
+                                        // ниже заблокированы, поэтому в описании предупреждаем.
+                                        var isAutoGen = VampireAdvantagesResolver.IsGenerationBackground(name);
 
                                         menu.AddOption(new SelectMenuOptionBuilder()
                                             .WithLabel($"{(isActive ? "★ " : "")}«{nameShort}» (ранг {rank})")
                                             .WithValue(name)
-                                            .WithDescription(isActive
-                                                ? $"активный факт — нажмите −/+ / ✎ / 🗑 ниже"
-                                                : $"выбрать «{nameShort}» для редактирования")
+                                            .WithDescription(isAutoGen
+                                                ? "авто: задаётся поколением на Шаге 1"
+                                                : isActive
+                                                    ? $"активный факт — нажмите −/+ / ✎ / 🗑 ниже"
+                                                    : $"выбрать «{nameShort}» для редактирования")
                                             .WithDefault(isActive));
                                     }
 
@@ -2019,7 +2080,9 @@ public static class VampireWizardComponents
         if (draft.Flaws != null)
             foreach (var kv in draft.Flaws)
             {
-                var label = $"Недостаток: {kv.Key} ({kv.Value})";
+                var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
+                    && VampireMeritsFlawsResolver.AutoWeakBloodActive(draft);
+                var label = $"Недостаток: {kv.Key} ({kv.Value})" + (isAutoWeakBlood ? " [авто]" : "");
                 if (label.Length > 100) label = label.Substring(0, 99) + "…";
                 myMenu.AddOption(label, "flaw:" + kv.Key);
                 added++;
@@ -2033,12 +2096,19 @@ public static class VampireWizardComponents
         }
         if (added > 0) cb.WithSelectMenu(myMenu, row: 2);
 
-        // Ряд 4: кнопка удаления (рядом с меню — не помещаются, поэтому отдельный ряд).
+        // Ряд 4: кнопка удаления (рядом с меню — не помещаются, поэтому отдельный ряд)
+        // и кнопка поиска по каталогу ДиН (п.7 фидбека 2026-10-24 — не листать
+        // все страницы блоками, искать по запросу).
         bool canRemove = !frozen && !string.IsNullOrEmpty(selectedMfKey);
         cb.WithButton("❌ Удалить выбранный",
             BuildCustomId(VampireWizardAction.FinishingRemoveMf, draft.CharacterId),
             ButtonStyle.Danger,
             disabled: !canRemove,
+            row: 3)
+          .WithButton("🔍 Поиск",
+            VampireMfSearchComponents.BuildButtonCustomId(draft.CharacterId),
+            ButtonStyle.Secondary,
+            disabled: frozen,
             row: 3);
 
         // Ряд 5: навигация.
@@ -2085,6 +2155,9 @@ public static class VampireWizardComponents
                 "По правилам V20 стр. 86:\n" +
                 "• Достоинства — без ограничений.\n" +
                 "• Недостатки — сумма цен не более 7 пунктов.\n" +
+                (VampireMeritsFlawsResolver.AutoWeakBloodActive(draft)
+                    ? $"• Авто-недостаток «{VampireMeritsFlawsResolver.WeakBloodFlawName}» (поколение {draft.Generation}, Шаг 1) добавлен вне лимита и не удаляется вручную.\n"
+                    : "") +
                 "Достоинства уменьшают свободные пункты Шага 5.2, Недостатки их увеличивают.");
 
         // Блок «Что выбрано».
@@ -2101,7 +2174,11 @@ public static class VampireWizardComponents
         {
             sb.AppendLine($"**Недостатки** ({fCount} шт., сумма +{flawsSum}):");
             foreach (var kv in draft.Flaws!)
-                sb.AppendLine($"  • {kv.Key} ({kv.Value})");
+            {
+                var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
+                    && VampireMeritsFlawsResolver.AutoWeakBloodActive(draft);
+                sb.AppendLine($"  • {kv.Key} ({kv.Value}){(isAutoWeakBlood ? " — авто (Шаг 1)" : "")}");
+            }
         }
         if (mCount == 0 && fCount == 0)
             sb.AppendLine("Пока ничего не выбрано.");
@@ -2216,6 +2293,7 @@ public static class VampireWizardComponents
         VampireWizardAction.StepHelpClose  => "step_help_close",
                 VampireWizardAction.AttrInc     => "attr_inc",
                 VampireWizardAction.AttrDec     => "attr_dec",
+                VampireWizardAction.AttrMax     => "attr_max",
                                 VampireWizardAction.AttrPriority => "attr_priority",
                                 VampireWizardAction.AttrSelect   => "attr_select",
                                 VampireWizardAction.AttrGroupSelect => "attr_group_select",
@@ -2230,6 +2308,7 @@ public static class VampireWizardComponents
             VampireWizardAction.AbilitySelect       => "ability_select",
             VampireWizardAction.AbilityInc          => "ability_inc",
             VampireWizardAction.AbilityDec          => "ability_dec",
+            VampireWizardAction.AbilityMax          => "ability_max",
             VampireWizardAction.SpecChoice          => "spec_choice",
             VampireWizardAction.SpecSet             => "spec_set",
             VampireWizardAction.ResetAbilityProgress => "reset_ability_progress",
@@ -2240,6 +2319,7 @@ public static class VampireWizardComponents
             VampireWizardAction.DisciplineSelect     => "discipline_select",
             VampireWizardAction.DisciplineInc        => "discipline_inc",
             VampireWizardAction.DisciplineDec        => "discipline_dec",
+            VampireWizardAction.DisciplineMax        => "discipline_max",
             VampireWizardAction.DisciplineRename     => "discipline_rename",
             VampireWizardAction.BackgroundAdd        => "background_add",
             VampireWizardAction.BackgroundSelect     => "background_select",
@@ -2247,8 +2327,10 @@ public static class VampireWizardComponents
             VampireWizardAction.BackgroundRename     => "background_rename",
             VampireWizardAction.BackgroundInc        => "background_inc",
             VampireWizardAction.BackgroundDec        => "background_dec",
+            VampireWizardAction.BackgroundMax        => "background_max",
             VampireWizardAction.VirtueInc            => "virtue_inc",
             VampireWizardAction.VirtueDec            => "virtue_dec",
+            VampireWizardAction.VirtueMax            => "virtue_max",
             VampireWizardAction.VirtueSelect         => "virtue_select",
             VampireWizardAction.ResetAdvDisciplines  => "reset_adv_disciplines",
             VampireWizardAction.ResetAdvBackgrounds  => "reset_adv_backgrounds",
@@ -2316,6 +2398,7 @@ public static class VampireWizardComponents
             case "step_help_close": action = VampireWizardAction.StepHelpClose; return true;
             case "attr_inc":       action = VampireWizardAction.AttrInc;       return true;
             case "attr_dec":       action = VampireWizardAction.AttrDec;       return true;
+            case "attr_max":       action = VampireWizardAction.AttrMax;       return true;
             case "attr_priority":  action = VampireWizardAction.AttrPriority;  return true;
             case "attr_select":    action = VampireWizardAction.AttrSelect;    return true;
             case "attr_group_select": action = VampireWizardAction.AttrGroupSelect; return true;
@@ -2330,6 +2413,7 @@ public static class VampireWizardComponents
             case "ability_select":        action = VampireWizardAction.AbilitySelect;        return true;
             case "ability_inc":           action = VampireWizardAction.AbilityInc;           return true;
             case "ability_dec":           action = VampireWizardAction.AbilityDec;           return true;
+            case "ability_max":           action = VampireWizardAction.AbilityMax;           return true;
             case "spec_choice":           action = VampireWizardAction.SpecChoice;           return true;
             case "spec_set":              action = VampireWizardAction.SpecSet;              return true;
             case "reset_ability_progress": action = VampireWizardAction.ResetAbilityProgress; return true;
@@ -2340,6 +2424,7 @@ public static class VampireWizardComponents
             case "discipline_select":     action = VampireWizardAction.DisciplineSelect;     return true;
             case "discipline_inc":        action = VampireWizardAction.DisciplineInc;        return true;
             case "discipline_dec":        action = VampireWizardAction.DisciplineDec;        return true;
+            case "discipline_max":        action = VampireWizardAction.DisciplineMax;        return true;
             case "discipline_rename":     action = VampireWizardAction.DisciplineRename;     return true;
             case "background_add":        action = VampireWizardAction.BackgroundAdd;        return true;
             case "background_select":     action = VampireWizardAction.BackgroundSelect;     return true;
@@ -2347,8 +2432,10 @@ public static class VampireWizardComponents
             case "background_rename":     action = VampireWizardAction.BackgroundRename;     return true;
             case "background_inc":        action = VampireWizardAction.BackgroundInc;        return true;
             case "background_dec":        action = VampireWizardAction.BackgroundDec;        return true;
+            case "background_max":        action = VampireWizardAction.BackgroundMax;        return true;
             case "virtue_inc":            action = VampireWizardAction.VirtueInc;            return true;
             case "virtue_dec":            action = VampireWizardAction.VirtueDec;            return true;
+            case "virtue_max":            action = VampireWizardAction.VirtueMax;            return true;
             case "virtue_select":         action = VampireWizardAction.VirtueSelect;         return true;
             case "reset_adv_disciplines": action = VampireWizardAction.ResetAdvDisciplines; return true;
             case "reset_adv_backgrounds": action = VampireWizardAction.ResetAdvBackgrounds; return true;

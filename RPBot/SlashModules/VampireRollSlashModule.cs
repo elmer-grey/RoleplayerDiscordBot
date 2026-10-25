@@ -190,7 +190,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var discipline = TryGetString(command, "дисциплина")?.Trim();
         var combatModifier = TryGetString(command, "модификатор")?.Trim();
         var armor = TryGetString(command, "броня")?.Trim();
-        var adHocSpecialization = ResolveSpecialization(
+        var (adHocSpecialization, specSheetKey) = ResolveSpecializationWithKey(
             TryGetString(command, "специализация")?.Trim());
         TryGetInt(command, "бонус", out var bonus);
         TryGetInt(command, "сложность", out var difficulty);
@@ -221,6 +221,16 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             await command.RespondAsync(
                 "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
                 ephemeral: true);
+            return true;
+        }
+
+        // П.8 фидбека: специализация должна соотноситься с выбранными в команде
+        // характеристикой/навыком. Несоответствие — отказ с причиной ДО BuildPool.
+        var specError = ValidateSpecialization(
+            adHocSpecialization, specSheetKey, ability, characteristic, active.Character);
+        if (specError != null)
+        {
+            await command.RespondAsync(specError, ephemeral: true);
             return true;
         }
 
@@ -504,13 +514,13 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var poolLines = new List<string>
         {
             $"**{build.PoolSize}** кубов " +
-            $"(regular {result.RegularDice?.Length ?? 0}, " +
-            $"hunger {result.HungerDice?.Length ?? 0})",
+            $"(обычные {result.RegularDice?.Length ?? 0}, " +
+            $"голодные {result.HungerDice?.Length ?? 0})",
         };
         if (build.BonusDice != 0)
         {
             var sign = build.BonusDice > 0 ? "+" : "";
-            poolLines.Add($"Бонус/штраф (явный): {sign}{build.BonusDice}");
+            poolLines.Add($"Бонус/штраф (вручную): {sign}{build.BonusDice}");
         }
         if (build.HealthPenalty != 0)
         {
@@ -519,7 +529,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         eb.AddField("Пул", string.Join("\n", poolLines), inline: false);
 
         // ── 4a. Применённые модификаторы (ДиН, броня, боевые преимущества).
-        // Ручной «бонус» не дублируем — он уже показан выше как «Бонус/штраф (явный)».
+        // Ручной «бонус» не дублируем — он уже показан выше как «Бонус/штраф (вручную)».
         if (build.Modifiers.Count > 0)
         {
             var modLines = new List<string>();
@@ -547,30 +557,13 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
 
         // ── 5. Специализация — отдельное поле, чтобы сразу было видно в итоге.
-        if (!string.IsNullOrEmpty(build.Specialization))
+        // Формат общий с перебросом за волю / повторной попыткой
+        // (VampireRollOutcomeFormatter) — иначе тексты расходятся.
+        var specLine = VampireRollOutcomeFormatter.SpecializationLine(
+            build.Specialization, result.RegularDice ?? Array.Empty<int>());
+        if (specLine != null)
         {
-            // Подсчёт десяток, которые удваиваются (V20 стр. 101: «10» при специализации
-            // считается за два успеха).
-            int tens = 0;
-            int doubles = 0;
-            if (result.RegularDice != null)
-            {
-                foreach (var d in result.RegularDice)
-                {
-                    if (d == 10)
-                    {
-                        tens++;
-                        doubles++;
-                    }
-                }
-            }
-            var specSuffix = doubles > 0
-                ? $" — удвоено {doubles} (десяток в regular: {tens})"
-                : " — десяток в regular не выпало, специализация не дала бонуса";
-            eb.AddField(
-                "Специализация",
-                $"«{build.Specialization}»{specSuffix}",
-                inline: false);
+            eb.AddField("Специализация", specLine, inline: false);
         }
 
         // ── 6. Итог: гибрид V20+V5 (v2) — 9 ветвей.
@@ -579,48 +572,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // НЕ зависят от сложности: кровавая проверка и ступени определены
         // только содержимым пула. V5-сравнение с difficulty остаётся как
         // комментарий для ведущего.
-        var outcome = new List<string>
-        {
-            $"Сложность: **{build.Difficulty}**",
-            $"Успехи: **{hybrid.Total}**",
-        };
-        if (hybrid.SpecBonus > 0)
-        {
-            outcome.Add($"Специализация: +{hybrid.SpecBonus} (за {hybrid.SpecBonus} «10»)");
-        }
-
-        // Кровавый триумф/провал v2 — по HybridOutcome, который учёт все
-        // правила (приоритет «свой→чужой» для отмен, специализация после).
-        switch (hybrid.Outcome)
-        {
-            case HybridOutcome.MessyTriumph:
-                outcome.Add("🩸 **Кровавый триумф** — успехи в regular + «10» на голоде: Зверь внутри получил своё");
-                break;
-            case HybridOutcome.MessyFailure:
-                outcome.Add("🩸 **Кровавый провал** — успехов в regular нет + «1» на голоде: Зверь помешал или навлёк гнев");
-                break;
-            case HybridOutcome.Botch:
-                outcome.Add($"⚫ **Провал** — 0 успехов, «{hybrid.RegOnes + hybrid.HunOnes}» единиц перевесили {hybrid.RegRaw + hybrid.HunRaw} успехов");
-                break;
-            case HybridOutcome.Failure:
-                outcome.Add("❌ **Неудача** — успехов не набрано, но единиц хватило ровно на отмену");
-                break;
-            case HybridOutcome.Conditional:
-                outcome.Add("✅ **Условный успех** (1 успех) — минимум для прохождения проверки");
-                break;
-            case HybridOutcome.Moderate:
-                outcome.Add("✅ **Умеренный успех** (2 успеха) — заметный результат");
-                break;
-            case HybridOutcome.Unconditional:
-                outcome.Add("✅ **Безусловный успех** (3 успеха) — превосходный результат");
-                break;
-            case HybridOutcome.Exceptional:
-                outcome.Add("✅ **Исключительный успех** (4 успеха) — выдающееся достижение");
-                break;
-            case HybridOutcome.Phenomenal:
-                outcome.Add($"✅ **Феноменальный успех** ({hybrid.Total} успехов) — легендарный результат");
-                break;
-        }
+        var outcome = VampireRollOutcomeFormatter.OutcomeLines(hybrid, build.Difficulty);
 
         eb.AddField("Итог", string.Join("\n", outcome), inline: false);
 
@@ -666,18 +618,18 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     /// Раскодировать значение поля «специализация» из <c>/vampire_roll</c>.
     /// <para>Поддерживаемые маркеры:</para>
     /// <list type="bullet">
-    ///   <item><c>null</c> / пусто / «(без специализации)» → <c>null</c> (без специализации).</item>
-    ///   <item><c>*</c> / «Из листа (auto)» → <c>null</c>; <see cref="RollContext.BuildPool"/> сам возьмёт
+    ///   <item><c>null</c> / пусто / «(без специализации)» → <c>(null, null)</c> (без специализации).</item>
+    ///   <item><c>*</c> / «Из листа (auto)» → <c>(null, null)</c>; <see cref="RollContext.BuildPool"/> сам возьмёт
     ///         специализацию из активного листа по выбранному навыку/характеристике.</item>
-    ///   <item><c>auto:KEY:VALUE</c> → <c>VALUE</c> (специализация по ключу из автокомплита).</item>
-    ///   <item>Любая другая строка → используется как ad-hoc (свободный текст).</item>
+    ///   <item><c>auto:KEY:VALUE</c> → <c>(VALUE, KEY)</c> (специализация и её ключ листа из автокомплита).</item>
+    ///   <item>Любая другая строка → <c>(строка, null)</c> (ad-hoc, свободный текст).</item>
     /// </list>
     /// </summary>
-    private static string? ResolveSpecialization(string? raw)
+    private static (string? Value, string? SheetKey) ResolveSpecializationWithKey(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (string.IsNullOrWhiteSpace(raw)) return (null, null);
         var s = raw.Trim();
-        if (s == "*") return null; // auto: взять из листа
+        if (s == "*") return (null, null); // auto: взять из листа
         if (s.StartsWith("auto:", StringComparison.Ordinal))
         {
             // Формат: auto:KEY:VALUE — VALUE может содержать ':', поэтому
@@ -685,11 +637,75 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             var firstColon = s.IndexOf(':');
             var secondColon = s.IndexOf(':', firstColon + 1);
             if (secondColon > 0 && secondColon < s.Length - 1)
-                return s.Substring(secondColon + 1).Trim();
+            {
+                var sheetKey = s.Substring(firstColon + 1, secondColon - firstColon - 1).Trim();
+                var value = s.Substring(secondColon + 1).Trim();
+                return (value, sheetKey);
+            }
             // Битый маркер — fallback на null (без специализации).
-            return null;
+            return (null, null);
         }
-        return s;
+        return (s, null);
+    }
+
+    /// <summary>
+    /// Валидация специализации против листа активного персонажа (п.8 фидбека 2026-10-24):
+    /// специализация должна соотноситься с выбранными в команде характеристикой/навыком.
+    /// <para>Returns сообщение об ошибке (для ephemeral-ответа) или <c>null</c>, если всё ок.</para>
+    /// </summary>
+    private static string? ValidateSpecialization(
+        string? specValue,
+        string? sheetKey,
+        string? ability,
+        string? characteristic,
+        VampireCharacter character)
+    {
+        if (string.IsNullOrWhiteSpace(specValue))
+            return null;
+
+        // Якорь проверки: навык, если задан, иначе характеристика.
+        var anchor = !string.IsNullOrWhiteSpace(ability)
+            ? ability!.Trim()
+            : !string.IsNullOrWhiteSpace(characteristic) ? characteristic!.Trim() : null;
+        if (anchor == null)
+            return "Специализация указана без навыка/характеристики — укажи параметр броска.";
+
+        var specs = character?.Specializations;
+        if (specs == null || specs.Count == 0)
+            return $"На листе нет специализаций, а поле «специализация» заполнено «{specValue}». " +
+                   "Убери специализацию.";
+
+        if (sheetKey != null)
+        {
+            // Значение из автокомплита: ключ листа известен, сверяем с якорем.
+            if (string.Equals(sheetKey, anchor, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return $"Специализация «{specValue}» относится к «{sheetKey}», а бросок идёт по «{anchor}». " +
+                   "Выбери подходящую специализацию из автокомплита или убери её.";
+        }
+
+        // Ad-hoc (свободный текст): должен совпасть со специализацией якоря на листе.
+        if (specs.TryGetValue(anchor, out var sheetSpec))
+        {
+            if (string.Equals((sheetSpec ?? string.Empty).Trim(), specValue.Trim(),
+                    StringComparison.OrdinalIgnoreCase))
+                return null;
+            return $"На листе специализация «{anchor}» — «{sheetSpec}», а указано «{specValue}». " +
+                   "Выбери специализацию из автокомплита или укажи ту, что на листе.";
+        }
+
+        // У якоря на листе специализации нет — но, возможно, введённый текст
+        // принадлежит другому параметру листа; подскажем это в причине.
+        var owner = specs.FirstOrDefault(kv =>
+                string.Equals((kv.Value ?? string.Empty).Trim(), specValue.Trim(),
+                    StringComparison.OrdinalIgnoreCase))
+            .Key;
+        if (owner != null)
+            return $"«{specValue}» — специализация «{owner}» на листе, а бросок идёт по «{anchor}». " +
+                   "Выбери подходящую специализацию из автокомплита или убери её.";
+
+        return $"На листе у «{anchor}» нет специализации «{specValue}». " +
+               "Выбери специализацию из автокомплита или убери её.";
     }
 }
 

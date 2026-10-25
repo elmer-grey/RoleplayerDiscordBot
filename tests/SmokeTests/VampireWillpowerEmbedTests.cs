@@ -19,6 +19,11 @@ public class VampireWillpowerEmbedTests
             CharacterId = Guid.NewGuid(),
             Willpower = willpower,
             WillpowerPoints = points,
+            // Рендер-тест задаёт запас руками: флаг инициализации должен
+            // стоять, иначе EnsureWillpowerPointsValid перезапишет points
+            // потолком до рендера (п.6 фидбека 2026-10-24 — автозаполнение
+            // для старых персонажей).
+            WillpowerPointsInitialized = true,
             WillpowerSpentThisTurn = spent,
             // Контракт источника истины для потолка воли — Смелость +
             // WillpowerBonus (см. ComputeWillpower). Выставляем Courage,

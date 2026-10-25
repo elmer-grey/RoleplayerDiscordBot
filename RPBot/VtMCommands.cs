@@ -309,7 +309,9 @@ public sealed class VampireCommands
 
                                                 case VampireWizardAction.SetGeneration:
                             await AskAndStoreAsync(component, session, "generation",
-                                "Введите **поколение** персонажа (число от 3 до 15). По умолчанию 13 — к нему принадлежит большинство современных Сородичей.");
+                                "Введите **поколение** персонажа (число от 8 до 15). По умолчанию 13 — к нему принадлежит большинство современных Сородичей. " +
+                                "Авт-факт «Поколение» займёт ранг = 13 − поколение и съест столько же очков пула фактов Шага 4.2: 8-е → 5 (весь пул), 12-е → 1, при 13-м и выше факт не создаётся. " +
+                                "При поколении 14–15 (слабокровные) автоматически назначается недостаток «Слабая кровь» [4 пт Физ]: +4 к пулу Шага 5.2 (книжно — удвоенная трата крови, нельзя связывать узами крови, Становление удаётся 1 из 5).");
                             return;
 
                         case VampireWizardAction.ResetGeneration:
@@ -492,6 +494,55 @@ public sealed class VampireCommands
                                                             $"Не удалось удалить диалог CancelResetAbilityAll: {delEx.Message}");
                                                     }
                                                     return;
+
+                                                case VampireWizardAction.AbilityMax:
+                                                    {
+                                                        // П.11 фидбека 2026-10-25: «⏫ Макс.» — повторяем
+                                                        // Increment до первого отказа резолвера (потолок
+                                                        // шага + остаток бюджета группы); неудачный
+                                                        // Increment НЕ меняет draft, поэтому накопленное
+                                                        // до отказа и есть максимум.
+                                                        if (string.IsNullOrEmpty(session.AbilitySelected))
+                                                        {
+                                                            await component.FollowupEphemeralAsync("⚠️ Сначала выберите способность в выпадающем меню выше.");
+                                                            return;
+                                                        }
+                                                        if (!VampireAbilitiesCatalog.FindGroup(session.AbilitySelected).HasValue)
+                                                        {
+                                                            // Способность больше не в каталоге (крайний
+                                                            // случай) — сбрасываем выбор и перерисовываем.
+                                                            lock (session.Gate) { session.AbilitySelected = null; }
+                                                            await component.FollowupEphemeralAsync("⚠️ Выбранная способность больше не доступна. Выберите другую в меню.");
+                                                            await ModifyCurrentWizardStepAsync(component, session);
+                                                            return;
+                                                        }
+                                                        var maxGroup = VampireAbilitiesCatalog.FindGroup(session.AbilitySelected)!.Value;
+                                                        int abilityApplied = 0;
+                                                        string? abilityFail = null;
+                                                        lock (session.Gate)
+                                                        {
+                                                            session.AbilityGroupIndex = (int)maxGroup;
+                                                            for (int i = 0; i < 13; i++)
+                                                            {
+                                                                var mdec = VampireAbilitiesResolver.Increment(session.Draft!, maxGroup, session.AbilitySelected);
+                                                                if (!mdec.IsSuccess)
+                                                                {
+                                                                    abilityFail = mdec.Message;
+                                                                    break;
+                                                                }
+                                                                abilityApplied++;
+                                                            }
+                                                        }
+                                                        if (abilityApplied == 0)
+                                                        {
+                                                            await component.FollowupEphemeralAsync("⏫ Максимум уже достигнут: " + abilityFail, delaySeconds: 4);
+                                                            return;
+                                                        }
+                                                        await ModifyCurrentWizardStepAsync(component, session);
+                                                        await component.FollowupEphemeralAsync(
+                                                            $"⏫ Максимум: {session.AbilitySelected} +{abilityApplied}.", delaySeconds: 4);
+                                                        return;
+                                                    }
 
                                                 case VampireWizardAction.AbilityInc:
                                                 case VampireWizardAction.AbilityDec:
@@ -1093,6 +1144,9 @@ public sealed class VampireCommands
                                                             // дезинформация.
                                                             VampireMeritsFlawsResolver.RemoveAllMerits(session.Draft);
                                                             VampireMeritsFlawsResolver.RemoveAllFlaws(session.Draft);
+                                                            // Авто-недостаток «Слабая кровь» восстанавливается:
+                                                            // он определяется поколением (Шаг 1), а не игроком.
+                                                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(session.Draft);
                                                             session.MfSelectedKind = null;
                                                             session.MfSelectedForRemoval = null;
                                                             session.MfPage = 0;
@@ -1280,9 +1334,14 @@ public sealed class VampireCommands
                                                                                                         lock (session.Gate)
                                                                                                         {
                                                                                                             // Полная очистка Шага 5.1. После этого
-                                                                                                            // EffectiveFreebiePool снова станет 15.
+                                                                                                            // EffectiveFreebiePool снова станет 15
+                                                                                                            // (19 при поколении 14–15 — авто-флаа
+                                                                                                            // «Слабая кровь» восстанавливается).
                                                                                                             VampireMeritsFlawsResolver.RemoveAllMerits(session.Draft);
                                                                                                             VampireMeritsFlawsResolver.RemoveAllFlaws(session.Draft);
+                                                                                                            // Авто-недостаток «Слабая кровь» восстанавливается:
+                                                                                                            // он определяется поколением (Шаг 1), а не игроком.
+                                                                                                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(session.Draft);
                                                                                                             session.MfSelectedKind = null;
                                                                                                             session.MfSelectedForRemoval = null;
                                                                                                         }
@@ -1981,6 +2040,37 @@ public sealed class VampireCommands
                                     }
                                     return;
                                 }
+                            case VampireWizardAction.AttrMax:
+                                {
+                                    // П.11 фидбека 2026-10-25: «⏫ Макс.» — повторяем
+                                    // Increment до первого отказа резолвера. Он же кодирует
+                                    // и потолок атрибута, и остаток бюджета группы, а
+                                    // неудачный Increment НЕ меняет draft — поэтому всё
+                                    // накопленное до отказа и есть искомый максимум.
+                                    int attrApplied = 0;
+                                    string? attrFail = null;
+                                    lock (session.Gate)
+                                    {
+                                        for (int i = 0; i < 13; i++)
+                                        {
+                                            var mdec = VampireAttributesResolver.Increment(session.Draft, arg);
+                                            if (!mdec.IsSuccess)
+                                            {
+                                                attrFail = mdec.Message;
+                                                break;
+                                            }
+                                            attrApplied++;
+                                        }
+                                    }
+                                    if (attrApplied == 0)
+                                    {
+                                        await component.FollowupEphemeralAsync("⏫ Максимум уже достигнут: " + attrFail, delaySeconds: 4);
+                                        return;
+                                    }
+                                    await ModifyCurrentWizardStepAsync(component, session);
+                                    await component.FollowupEphemeralAsync($"⏫ Максимум: {arg} +{attrApplied}.", delaySeconds: 4);
+                                    return;
+                                }
                             case VampireWizardAction.AttrGroupSelect:
                                 {
                                     // arg = текущая группа (контроль), выбор = новая группа.
@@ -2018,12 +2108,15 @@ public sealed class VampireCommands
                             // arg = имя параметра. Раньше падали в default с
                             // "Неизвестное действие с аргументом" (баг 11).
                             case VampireWizardAction.DisciplineInc:
+                            case VampireWizardAction.DisciplineMax:
                             case VampireWizardAction.DisciplineDec:
                             case VampireWizardAction.BackgroundInc:
+                            case VampireWizardAction.BackgroundMax:
                             case VampireWizardAction.BackgroundDec:
                             case VampireWizardAction.BackgroundRemove:
                             case VampireWizardAction.BackgroundRename:
                             case VampireWizardAction.VirtueInc:
+                            case VampireWizardAction.VirtueMax:
                             case VampireWizardAction.VirtueDec:
                                 {
                                     if (session.Step != VampireWizardStep.Advantages
@@ -2231,6 +2324,52 @@ public sealed class VampireCommands
                     dec = VampireAdvantagesResolver.DecrementVirtue(session.Draft, arg);
                 }
                 return dec;
+
+            case VampireWizardAction.DisciplineMax:
+            case VampireWizardAction.BackgroundMax:
+            case VampireWizardAction.VirtueMax:
+                {
+                    // П.11 фидбека 2026-10-25: «⏫ Макс.» — повторяем Increment
+                    // до первого отказа резолвера (весь бюджет и потолки
+                    // кодированы в нём); неудачный Increment НЕ меняет draft —
+                    // накопленное до отказа и есть максимум.
+                    string advLabel = action == VampireWizardAction.DisciplineMax ? "Дисциплина"
+                        : action == VampireWizardAction.BackgroundMax ? "Факт"
+                        : "Добродетель";
+                    int advApplied = 0;
+                    string? advFail = null;
+                    lock (session.Gate)
+                    {
+                        for (int i = 0; i < 13; i++)
+                        {
+                            var mdec = action switch
+                            {
+                                VampireWizardAction.DisciplineMax
+                                    => VampireAdvantagesResolver.IncrementDiscipline(session.Draft, arg),
+                                VampireWizardAction.BackgroundMax
+                                    => VampireAdvantagesResolver.IncrementBackground(session.Draft, arg),
+                                _ => VampireAdvantagesResolver.IncrementVirtue(session.Draft, arg),
+                            };
+                            if (!mdec.IsSuccess)
+                            {
+                                advFail = mdec.Message;
+                                break;
+                            }
+                            advApplied++;
+                        }
+                    }
+                    if (advApplied == 0)
+                    {
+                        await component.FollowupEphemeralAsync("⏫ Максимум уже достигнут: " + advFail, delaySeconds: 4);
+                        return null;
+                    }
+                    if (action == VampireWizardAction.DisciplineMax)
+                        session.DisciplineSelected = arg;
+                    await ModifyCurrentWizardStepAsync(component, session);
+                    await component.FollowupEphemeralAsync(
+                        $"⏫ Максимум: {advLabel} «{arg}» +{advApplied}.", delaySeconds: 4);
+                    return null;
+                }
 
                         case VampireWizardAction.FinishingAddMerit:
                         case VampireWizardAction.FinishingAddFlaw:
@@ -2774,6 +2913,295 @@ public sealed class VampireCommands
         return VampireWizardRegistry.Instance.GetByUser(userId);
     }
 
+    // ── Поиск по каталогу ДиН, Шаг 5.1 (п.7 фидбека 2026-10-24) ────────
+
+    /// <summary>
+    /// Кнопка «🔍 Поиск» на Шаге 5.1: открывает модалку с запросом.
+    /// Модалку нельзя открыть после DeferAsync, поэтому метод вызывается
+    /// из <c>Program.ProcessButtonAsync</c> ДО визард-диспатча и отвечает
+    /// <c>RespondWithModalAsync</c> без defer (по образцу блока «Опыт»).
+    /// </summary>
+    public async Task HandleMeritFlawsSearchButtonAsync(SocketMessageComponent component)
+    {
+        await Task.Yield();
+        if (!VampireMfSearchComponents.TryParseGuid(component.Data.CustomId, out var charId))
+        {
+            await component.RespondAsync("⚠️ Не удалось разобрать кнопку поиска ДиН.", ephemeral: true);
+            return;
+        }
+
+        var session = FindActiveSessionForUser(component.User.Id, charId);
+        if (session == null)
+        {
+            await component.RespondAsync(
+                "❌ Сессия создания персонажа не найдена. " +
+                "Запустите `/vampire_create` в канале заново.",
+                ephemeral: true);
+            return;
+        }
+        if (session.PendingField != null)
+        {
+            await component.RespondAsync(
+                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
+                ephemeral: true);
+            return;
+        }
+        if (session.Step != VampireWizardStep.MeritsFlaws)
+        {
+            await component.RespondAsync("⚠️ Поиск ДиН доступен только на Шаге 5.1.", ephemeral: true);
+            return;
+        }
+        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+        {
+            await component.RespondAsync(
+                "🔒 Шаг 5 заморожен. Сначала вернись в редактирование листа («✏ Изменить» в черновике).",
+                ephemeral: true);
+            return;
+        }
+
+        // Модальное окно само подтверждает interaction — defer не нужен.
+        await component.RespondWithModalAsync(
+            VampireMfSearchComponents.BuildSearchModal(session.Draft.CharacterId));
+    }
+
+    /// <summary>
+    /// Сабмит модалки поиска ДиН: ищем по каталогу Достоинств и Недостатков
+    /// (вхождения в имя и описание, без учёта регистра), результат — ephemeral
+    /// SelectMenu (до 25 опций). Выбор пункта добавляет его в draft тем же
+    /// резолвером, что и каталог Шага 5.1.
+    /// </summary>
+    public async Task HandleMeritFlawsSearchModalAsync(SocketModal modal)
+    {
+        if (!VampireMfSearchComponents.TryParseSegment(
+                modal.Data.CustomId, VampireMfSearchComponents.ModalSegment, out var charId))
+        {
+            await modal.RespondAsync("⚠️ Не удалось разобрать модалку поиска ДиН.", ephemeral: true);
+            return;
+        }
+
+        var session = FindActiveSessionForUser(modal.User.Id, charId);
+        if (session == null)
+        {
+            await modal.RespondAsync(
+                "❌ Сессия создания персонажа не найдена. " +
+                "Запустите `/vampire_create` в канале заново.",
+                ephemeral: true);
+            return;
+        }
+        if (session.PendingField != null)
+        {
+            await modal.RespondAsync(
+                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
+                ephemeral: true);
+            return;
+        }
+        if (session.Step != VampireWizardStep.MeritsFlaws)
+        {
+            await modal.RespondAsync("⚠️ Поиск ДиН доступен только на Шаге 5.1.", ephemeral: true);
+            return;
+        }
+        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+        {
+            await modal.RespondAsync(
+                "🔒 Шаг 5 заморожен. Сначала вернись в редактирование листа («✏ Изменить» в черновике).",
+                ephemeral: true);
+            return;
+        }
+
+        var query = VampireMfSearchComponents.ReadQuery(modal);
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            await modal.RespondAsync(
+                "🔍 Пустой запрос — введи слово (например: «хакер», «Здоровье», «Обаяние»).",
+                ephemeral: true);
+            return;
+        }
+
+        // Совпадения по имени приоритетнее совпадений по описанию;
+        // внутри групп — короче имя выше (ближе к запросу).
+        List<(string Kind, string Name, int Cost, string Category, string Description, bool NameHit)> matches = new();
+        if (query.Length <= 2)
+        {
+            // Слишком короткий запрос: ищем только по началу имени — иначе
+            // 1–2 буквы дают «все подряд» и пользы от поиска нет.
+            matches.AddRange(CollectMfMatches(merits: true, query, byPrefixOnly: true));
+            matches.AddRange(CollectMfMatches(merits: false, query, byPrefixOnly: true));
+        }
+        else
+        {
+            matches.AddRange(CollectMfMatches(merits: true, query, byPrefixOnly: false));
+            matches.AddRange(CollectMfMatches(merits: false, query, byPrefixOnly: false));
+        }
+
+        if (matches.Count == 0)
+        {
+            await modal.RespondAsync(
+                $"🔍 По запросу «{query}» ничего не найдено в каталоге ДиН. Попробуй другое слово.",
+                ephemeral: true);
+            return;
+        }
+
+        var ordered = matches
+            .OrderBy(m => m.NameHit ? 0 : 1)
+            .ThenBy(m => m.Name.Length)
+            .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(VampireMfSearchComponents.MaxOptions)
+            .ToList();
+
+        var menu = new SelectMenuBuilder()
+            .WithCustomId(VampireMfSearchComponents.BuildPickCustomId(session.Draft.CharacterId))
+            .WithPlaceholder("Выбери ДиН из найденных");
+        foreach (var m in ordered)
+        {
+            var kindLabel = m.Kind == "merit" ? "Достоинство" : "Недостаток";
+            var costLabel = m.Kind == "merit" ? $"цена {m.Cost} б.п." : $"возврат {m.Cost} б.п.";
+            var label = $"{m.Name} — {kindLabel}, {costLabel}";
+            if (label.Length > 100) label = label[..99] + "…";
+            var desc = $"{m.Category}: {m.Description}".Trim();
+            if (string.IsNullOrWhiteSpace(desc)) desc = kindLabel;
+            if (desc.Length > 100) desc = desc[..99] + "…";
+            menu.AddOption(label, $"{m.Kind}:{m.Name}", desc);
+        }
+
+        var components = new ComponentBuilder().WithSelectMenu(menu).Build();
+        await modal.RespondAsync(
+            $"🔍 «{query}» — найдено {ordered.Count}. Выбери пункт — добавлю в ДиН:",
+            components: components,
+            ephemeral: true);
+    }
+
+    /// <summary>
+    /// Выбор пункта из результатов поиска ДиН: добавляет Достоинство/Недостаток
+    /// в draft тем же резолвером, что <c>FinishingAddMerit/FinishingAddFlaw</c>,
+    /// и перерисовывает Шаг 5.1.
+    /// </summary>
+    public async Task HandleMeritFlawsSearchPickAsync(SocketMessageComponent component)
+    {
+        await Task.Yield();
+        if (!VampireMfSearchComponents.TryParseSegment(
+                component.Data.CustomId, VampireMfSearchComponents.PickSegment, out var charId))
+        {
+            await component.RespondAsync("⚠️ Не удалось разобрать меню результата поиска ДиН.", ephemeral: true);
+            return;
+        }
+
+        var session = FindActiveSessionForUser(component.User.Id, charId);
+        if (session == null)
+        {
+            await component.RespondAsync(
+                "❌ Сессия создания персонажа не найдена. " +
+                "Запустите `/vampire_create` в канале заново.",
+                ephemeral: true);
+            return;
+        }
+        if (session.PendingField != null)
+        {
+            await component.RespondAsync(
+                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
+                ephemeral: true);
+            return;
+        }
+        if (session.Step != VampireWizardStep.MeritsFlaws)
+        {
+            await component.RespondAsync("⚠️ Добавление ДиН доступно только на Шаге 5.1.", ephemeral: true);
+            return;
+        }
+        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+        {
+            await component.RespondAsync(
+                "🔒 Шаг 5 уже заморожен. Сначала вернитесь в редактирование листа (через «✏ Изменить» в черновике).",
+                ephemeral: true);
+            return;
+        }
+
+        // Тихий ack: дальше всё через FollowupEphemeralAsync (по образцу
+        // HandleVampireWizardFinishingAddMfAsync — двойной defer запрещён Discord).
+        bool interactionAlive = component.HasResponded;
+        if (!interactionAlive)
+        {
+            try
+            {
+                await component.DeferAsync(ephemeral: true);
+            }
+            catch (Discord.Net.HttpException dex)
+                when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
+                      || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
+            {
+                BotLogger.Warn(LogCategory.Discord,
+                    $"[MfSearchPick] DeferAsync упал ({dex.HttpCode} {dex.Message}) — продолжаем без ack.");
+            }
+            catch (System.TimeoutException)
+            {
+                BotLogger.Warn(LogCategory.Discord,
+                    "[MfSearchPick] DeferAsync тайм-аут (>3s) — продолжаем без ack.");
+            }
+        }
+
+        var picked = component.Data.Values?.FirstOrDefault();
+        if (string.IsNullOrEmpty(picked))
+        {
+            await component.FollowupEphemeralAsync("⚠️ Пункт не выбран.", delaySeconds: 3);
+            return;
+        }
+        var sep = picked.IndexOf(':');
+        if (sep <= 0)
+        {
+            await component.FollowupEphemeralAsync(
+                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.",
+                delaySeconds: 4);
+            return;
+        }
+        var kind = picked[..sep];
+        var name = picked[(sep + 1)..];
+        if (kind != "merit" && kind != "flaw")
+        {
+            await component.FollowupEphemeralAsync(
+                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.",
+                delaySeconds: 4);
+            return;
+        }
+
+        VampireMeritsFlawsResolver.Decision mfDec;
+        lock (session.Gate)
+        {
+            mfDec = kind == "merit"
+                ? VampireMeritsFlawsResolver.AddMeritFromCatalog(session.Draft, name)
+                : VampireMeritsFlawsResolver.AddFlawFromCatalog(session.Draft, name);
+        }
+        if (!mfDec.IsSuccess)
+        {
+            await component.FollowupEphemeralAsync("❌ " + mfDec.Message, delaySeconds: 4);
+            return;
+        }
+
+        await ModifyCurrentWizardStepAsync(component, session);
+    }
+
+    /// <summary>
+    /// Собрать совпадения по одному разделу каталога (merits/flaws):
+    /// приоритет у вхождений в имя, затем — в описание.
+    /// </summary>
+    private static List<(string Kind, string Name, int Cost, string Category, string Description, bool NameHit)>
+        CollectMfMatches(bool merits, string query, bool byPrefixOnly)
+    {
+        var result = new List<(string, string, int, string, string, bool)>();
+        var entries = merits
+            ? VampireMeritsFlawsCatalog.Merits.Select(e => (e.Name, e.Cost, e.Category, e.Description))
+            : VampireMeritsFlawsCatalog.Flaws.Select(e => (e.Name, e.Cost, e.Category, e.Description));
+        foreach (var (name, cost, category, description) in entries)
+        {
+            bool nameHit = byPrefixOnly
+                ? name.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+                : name.Contains(query, StringComparison.OrdinalIgnoreCase);
+            bool descHit = !byPrefixOnly &&
+                !string.IsNullOrWhiteSpace(description) &&
+                description.Contains(query, StringComparison.OrdinalIgnoreCase);
+            if (!nameHit && !descHit) continue;
+            result.Add((merits ? "merit" : "flaw", name, cost, category, description, nameHit));
+        }
+        return result;
+    }
+
     /// <summary>
     /// Обработка нажатия на кнопки Grant/Spend опыта (Roadmap #34).
     /// Открывает модалку с полем «Количество».
@@ -2990,6 +3418,24 @@ public sealed class VampireCommands
                 var wakeStatus = h.IsTorpor ? "🛏 Торпор." : "✅ Состояние обновлено.";
                 await SafeFollowup(component, deferred,
                     $"{wakeReport}\n{wakeStatus}\nГолод: {VampireHealthEmbed.BuildHungerLine(character)}");
+
+                // П.13 фидбека 2026-10-25: пробуждение — полноценное игровое
+                // событие (испытание Крови + возможный голод/торпор), мастер и
+                // остальные игроки должны видеть результат. Публикуем отчёт в
+                // канал VtM-бросков гильды. Кнопки здоровья приходят из ЛС
+                // (component.GuildId == null), поэтому гильду задаём явно через
+                // SetPendingGuildId. Если канал не привязан (VtMRollChannelID = 0)
+                // — PublishAsync тихо вернёт false и останется только DM-ответ.
+                if (resolvedGuildId > 0)
+                {
+                    var wakeEmbed = new EmbedBuilder()
+                        .WithTitle("☀️ Пробуждение от дневного сна")
+                        .WithDescription($"**{character.CharacterName}**\n{wakeReport}")
+                        .WithColor(VampireSheetEmbed.DefaultColor)
+                        .WithFooter("V20/V5 · испытание Крови");
+                    VampireRollChannelPublisher.SetPendingGuildId(resolvedGuildId);
+                    await VampireRollChannelPublisher.PublishAsync(component, wakeEmbed.Build());
+                }
                 return;
             }
             case HealthAction.HuntFeed:
@@ -3252,12 +3698,16 @@ public static class VampireWizardCommands
             try
             {
                 // Служебная фраза имеет смысл только если у игрока уже есть
-                // ДРУГИЕ сохранённые персонажи. В этой точке драфт ещё не
-                // сохранён (UpsertDraftAsync ниже), поэтому CountByPlayerId
-                // возвращает число ПРЕЖНИХ персонажей. Первый персонаж кнопки
-                // «Активный персонаж» не получает (bug 34: показывается при
-                // числе персонажей > 1) — и «переключаться» не на что.
-                var priorCharacters = storage.CountByPlayerId(session.PlayerId);
+                // ДРУГИЕ сохранённые персонажи. Считаем с исключением текущего
+                // CharacterId: драфт мог быть УЖЕ сохранён в storage (п.27 —
+                // сохранение сразу после ввода имени, а также загрузка аватарки),
+                // и тогда наивный CountByPlayerId насчитывал бы и сам новый
+                // драфт — на ПЕРВОМ персонаже фраза про «Активный персонаж»
+                // появлялась зря (п.12 фидбека 2026-10-25). Первый персонаж
+                // кнопки не получает (bug 34: показывается при числе ПРЕЖНИХ
+                // персонажей > 1) — и «переключаться» не на что.
+                var priorCharacters = storage.CountByPlayerIdExcluding(
+                    session.PlayerId, session.Draft.CharacterId);
                 VampireActiveRegistry.Instance.SetActiveCharacterId(
                     session.GuildId, session.PlayerId, session.Draft.CharacterId);
                 if (priorCharacters > 0)
@@ -3307,6 +3757,10 @@ public static class VampireWizardCommands
 
                                 // Собрать HelpBundle и положить в HelpNotes draft'а
                                 // (это сработает для кнопки ℹ️ Справка и для /vampire_help).
+                                // П.6 фидбека: перед сборкой HelpNotes и Upsert подтягиваем
+                                // запас воли к потолку (однократная инициализация через
+                                // Ensure) — иначе в справку пишется легаси-дефолт 5/7.
+                                session.Draft.EnsureWillpowerPointsValid();
                                 session.Draft.HelpNotes = VampireHelpBundleBuilder.Build(session.Draft);
                                 var helpStorage = await VampireStorageCache.GetAsync(session.GuildId);
                                 if (helpStorage != null)

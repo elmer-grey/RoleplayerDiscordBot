@@ -175,6 +175,10 @@ namespace RPBot
             ulong guildId,
             bool deferred)
         {
+            // П.6 фидбека: перед тратой подтягиваем запас WP к потолку
+            // (Смелость + bonus) — иначе старый персонаж с легаси-дефолтом 5
+            // получит отказ «воли не осталось» при честном потолке 6+.
+            character.EnsureWillpowerPointsValid();
             if (character.WillpowerPoints <= 0)
             {
                 await ReplySafeAsync(component, deferred,

@@ -417,7 +417,9 @@ public class VtMFullCreationTests
         VampireCreateResolver.ApplyConceptField(draft, "demeanor", "Девиант");
         draft.PlayerName = "Михаил";
         draft.CharacterName = "Сильвестр Гроза";
-        draft.Generation = 11;
+        // Шаг 1: поколение 12 через ApplyConceptField — это же создаёт авт-факт
+        // «Поколение» рангом 1 (13 − 12), который расходует пул фактов Шага 4.2.
+        Assert.True(VampireCreateResolver.ApplyConceptField(draft, "generation", "12").IsSuccess);
         draft.Sire = "Анна-Лена Вииг";
         Step("Шаг 1",
              $"Concept='{draft.Concept}', Clan='{draft.Clan}', Generation={draft.Generation}, Weakness='{draft.Weakness}'");
@@ -466,9 +468,9 @@ public class VtMFullCreationTests
         VampireAdvantagesResolver.IncrementDiscipline(draft, "Сокрытие");
         Assert.True(VampireAdvantagesResolver.IsDisciplinesComplete(draft));
 
-        // 4.2 — BG (пул 5): Ментор 2, Поколение 1, Богатство 1, Информаторы 1.
+        // 4.2 — BG (пул 5): Поколение 1 (авт: 13 − 12), Ментор 2, Богатство 1, Информаторы 1.
+        // Факт «Поколение» добавлен автоматически на Шаге 1 (SyncGenerationBackground) — вручную запрещён.
         VampireAdvantagesResolver.AddBackground(draft, "Ментор");
-        VampireAdvantagesResolver.AddBackground(draft, "Поколение");
         VampireAdvantagesResolver.AddBackground(draft, "Богатство");
         VampireAdvantagesResolver.AddBackground(draft, "Информаторы");
         VampireAdvantagesResolver.IncrementBackground(draft, "Ментор"); // 1→2
@@ -508,7 +510,7 @@ public class VtMFullCreationTests
         Assert.Equal(14, VampireFinishingResolver.EffectiveFreebiePool(draft));
 
         // 5.3 — Добиваем 14 пунктов:
-        //   Ментор 2→3 (1) + Богатство 1→2 (1) + Информаторы 1→2 (1) + Поколение 1→2 (1) = 4 BG.
+        //   Ментор 2→3 (1) + Ментор 3→4 (1) + Богатство 1→2 (1) + Информаторы 1→2 (1) = 4 BG.
         //   Оккультизм 3→4 (2, для специализации «ритуалы»).
         //   Эмпатия 3→4 (2, для специализации «безумие»).
         //   Расследование 3→4 (2, для специализации «улики»).
@@ -522,7 +524,7 @@ public class VtMFullCreationTests
         VampireFinishingResolver.AllocateFreebie(draft,
             VampireFinishingResolver.FreebieTarget.Background, "Информаторы", out _);       // 1→2
         VampireFinishingResolver.AllocateFreebie(draft,
-            VampireFinishingResolver.FreebieTarget.Background, "Поколение", out _);    // 1→2
+            VampireFinishingResolver.FreebieTarget.Background, "Ментор", out _);  // 3→4
         VampireFinishingResolver.AllocateFreebie(draft,
             VampireFinishingResolver.FreebieTarget.Ability, "Оккультизм", out _);     // 3→4
         VampireFinishingResolver.AllocateFreebie(draft,

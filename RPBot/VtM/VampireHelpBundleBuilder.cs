@@ -359,7 +359,12 @@ public static class VampireHelpBundleBuilder
         foreach (var kv in c.Merits ?? new Dictionary<string, int>())
             if (kv.Value > 0) lines.Add($"+ {kv.Key} ({kv.Value})");
         foreach (var kv in c.Flaws ?? new Dictionary<string, int>())
-            if (kv.Value > 0) lines.Add($"− {kv.Key} ({kv.Value})");
+        {
+            if (kv.Value <= 0) continue;
+            var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
+                && VampireMeritsFlawsResolver.AutoWeakBloodActive(c);
+            lines.Add($"− {kv.Key} ({kv.Value})" + (isAutoWeakBlood ? " [авто]" : ""));
+        }
         return lines;
     }
 

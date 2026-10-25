@@ -253,6 +253,16 @@ public sealed class VampireCharacter
         public bool WillpowerSpentThisTurn { get; set; }
 
         /// <summary>
+        /// Флаг «запас пунктов воли уже инициализирован потолком (Смелость + bonus)».
+        /// Ставится однократно в <see cref="EnsureWillpowerPointsValid"/>: старые персонажи
+        /// (созданные до Шага 6) хранят легаси-дефолт 5 в willpowerPoints, из-за чего блок
+        /// «Воля» показывал «5/7» при потолке 7. Однократная инициализация тянет запас
+        /// к реальному потолку, дальше работает обычный кламп при изменениях.
+        /// </summary>
+        [JsonPropertyName("willpowerPointsInitialized")]
+        public bool WillpowerPointsInitialized { get; set; }
+
+        /// <summary>
         /// Свободное описание персонажа (биография, концепт, клан, поколение и т. п.).
         /// Показывается в embed'е листа персонажа и в личных сообщениях игрока.
         /// </summary>
@@ -532,6 +542,18 @@ public sealed class VampireCharacter
             // устаревшему полю Willpower (по умолчанию 5), и персонаж с
             // «Смелость 5 + свободные пункты → Воля 8» видел запас 5/5.
             var ceiling = VampireFinishingResolver.ComputeWillpower(this);
+
+            // Однократная инициализация: старые персонажи несут легаси-дефолт
+            // 5 (поле устарело и никем не выставляется при создании), поэтому
+            // при первом Ensure запас честно тянется к потолку. Дальше —
+            // обычный кламп, траты/восстановления сохраняются.
+            if (!WillpowerPointsInitialized)
+            {
+                WillpowerPoints = ceiling;
+                WillpowerPointsInitialized = true;
+                return;
+            }
+
             if (WillpowerPoints < 0) WillpowerPoints = 0;
             if (WillpowerPoints > ceiling) WillpowerPoints = ceiling;
         }

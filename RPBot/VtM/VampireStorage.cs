@@ -313,6 +313,34 @@ namespace RPBot.VtM
         }
 
         /// <summary>
+        /// Сколько сохранённых чарников принадлежит игроку, ЗА исключением
+        /// конкретного CharacterId. Нужен PublishFinalSheetAsync: к моменту
+        /// публикации листа драфт мог быть уже сохранён (п.27 — сохранение
+        /// сразу после ввода имени, а также при загрузке аватарки), и наивный
+        /// счёт считал бы сам новый персонаж «прежним» — на ПЕРВОМ персонаже
+        /// показывалась бы лишняя фраза про «Активный персонаж»
+        /// (п.12 фидбека 2026-10-25).
+        /// </summary>
+        public int CountByPlayerIdExcluding(ulong playerId, Guid excludeCharacterId)
+        {
+            if (playerId == 0) return 0;
+            _gate.Wait();
+            try
+            {
+                int n = 0;
+                foreach (var c in _characters.Values)
+                {
+                    if (c != null && c.PlayerId == playerId && c.CharacterId != excludeCharacterId) n++;
+                }
+                return n;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        /// <summary>
         /// Найти персонажа по его стабильному UUID (CharacterId). Возвращает null,
         /// если такого Id нет в индексе.
         /// </summary>

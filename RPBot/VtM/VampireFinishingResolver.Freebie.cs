@@ -256,6 +256,10 @@ public static partial class VampireFinishingResolver
             return Decision.Fail(Failure.InvalidName, "Имя поля не указано.");
 
         var cost = CostOf(target);
+        // Гвард: авт-факт «Поколение» управляется Шагом 1 и не тратит свободные пункты.
+        if (target == FreebieTarget.Background && VampireAdvantagesResolver.IsGenerationBackground(field))
+            return Decision.Fail(Failure.AboveCap,
+                $"Ранг факта «{VampireAdvantagesCatalog.GenerationBackgroundName}» определяется поколением (Шаг 1) и не корректируется свободными пунктами.");
         // Лимит на количество разных дисциплин / фактов: при попытке добавить +1 к новому
         // полю (которого ещё нет ни в основном, ни в freebie-словаре) — проверяем суммарный
         // размер обоих словарей.

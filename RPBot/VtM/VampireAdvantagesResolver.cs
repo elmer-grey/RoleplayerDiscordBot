@@ -30,6 +30,7 @@ public static class VampireAdvantagesResolver
         BackgroundNotFound,
         InvalidName,
         CannotRename,
+        GenerationBackgroundLocked,
     }
 
     public readonly struct Decision
@@ -420,6 +421,58 @@ public static class VampireAdvantagesResolver
     public static bool IsBackgroundsComplete(VampireCharacter draft)
         => TotalBackgroundSpent(draft) == VampireAdvantagesCatalog.BackgroundPool;
 
+    // ═══ Автоматический факт «Поколение» ═══════════════════════════════
+
+    /// <summary>Является ли имя автоматическим фактом «Поколение» (без учёта регистра).</summary>
+    public static bool IsGenerationBackground(string? name)
+        => string.Equals(name?.Trim(), VampireAdvantagesCatalog.GenerationBackgroundName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Книжный ранг авт-факта «Поколение» для поколения (V20, фоновый раздел):
+    /// 12-е → 1, 11-е → 2, 10-е → 3, 9-е → 4, 8-е → 5; при поколении ≥ 13 факта нет.
+    /// </summary>
+    public static int GenerationBackgroundRankFor(int generation)
+        => generation > 0 && generation < 13 ? 13 - generation : 0;
+
+    /// <summary>
+    /// Проверить, что смена поколения не потребует больше очков фактов,
+    /// чем осталось в пуле (важно при возврате на Шаг 1 после распределения фактов).
+    /// null — менять можно; иначе готовый текст ошибки для UI.
+    /// </summary>
+    public static string? ValidateGenerationBackgroundChange(VampireCharacter draft, int newGeneration)
+    {
+        if (draft == null) return null;
+        var target = GenerationBackgroundRankFor(newGeneration);
+        var current = draft.Backgrounds != null
+            && draft.Backgrounds.TryGetValue(VampireAdvantagesCatalog.GenerationBackgroundName, out var r)
+            ? Math.Max(0, r) : 0;
+        if (target <= current) return null; // убавка/удаление/без изменений — пул не нужен
+        int spentWithoutAuto = TotalBackgroundSpent(draft) - current;
+        if (spentWithoutAuto + target > VampireAdvantagesCatalog.BackgroundPool)
+            return "Поколение " + newGeneration + " требует факт «" + VampireAdvantagesCatalog.GenerationBackgroundName +
+                   "» ранг " + target + ", но пул фактов (" + VampireAdvantagesCatalog.BackgroundPool +
+                   ") уже занят на " + spentWithoutAuto + " другими фактами. Снизьте или удалите лишние факты на Шаге 4.2.";
+        return null;
+    }
+
+    /// <summary>
+    /// Пересчитать авт-факт «Поколение» под draft.Generation: добавить ранг 13−gen
+    /// (поколение 12–8), обновить при смене или удалить (поколение 13+).
+    /// </summary>
+    public static void SyncGenerationBackground(VampireCharacter draft)
+    {
+        if (draft == null) return;
+        var target = GenerationBackgroundRankFor(draft.Generation);
+        if (target <= 0)
+        {
+            draft.Backgrounds?.Remove(VampireAdvantagesCatalog.GenerationBackgroundName);
+            return;
+        }
+        if (draft.Backgrounds == null)
+            draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
+        draft.Backgrounds[VampireAdvantagesCatalog.GenerationBackgroundName] = target;
+    }
+
     /// <summary>Добавить факт с рангом 1.</summary>
     public static Decision AddBackground(VampireCharacter draft, string name)
     {
@@ -430,6 +483,9 @@ public static class VampireAdvantagesResolver
         // Свободные имена (Каитиф) — Capitalize первой буквы.
         var normalized = VampireParameterCatalog.NormalizeBackground(name)
             ?? CapitalizeFirst(name.Trim());
+        if (IsGenerationBackground(normalized))
+            return Decision.Fail(Failure.GenerationBackgroundLocked,
+                $"Факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» управляется полем «Поколение» на Шаге 1 и не добавляется вручную.");
         if (draft.Backgrounds == null) draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
         if (draft.Backgrounds.ContainsKey(normalized))
             return Decision.Fail(Failure.BackgroundAlreadyExists,
@@ -451,6 +507,9 @@ public static class VampireAdvantagesResolver
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя факта не указано.");
         var trimmed = name.Trim();
+        if (IsGenerationBackground(trimmed))
+            return Decision.Fail(Failure.GenerationBackgroundLocked,
+                $"Факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» управляется полем «Поколение» — смените поколение на Шаге 1.");
         if (draft.Backgrounds == null || !draft.Backgrounds.Remove(trimmed))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{trimmed}» не найден.");
         BotLogger.Info(LogCategory.VtM,
@@ -466,6 +525,9 @@ public static class VampireAdvantagesResolver
             return Decision.Fail(Failure.InvalidName, "Имя факта не указано.");
         if (draft.Backgrounds == null || !draft.Backgrounds.TryGetValue(oldName.Trim(), out var rank))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{oldName}» не найден.");
+        if (IsGenerationBackground(oldName) || IsGenerationBackground(newName))
+            return Decision.Fail(Failure.GenerationBackgroundLocked,
+                $"Факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» управляется полем «Поколение» и не переименовывается.");
         var newTrim = newName.Trim();
         // Если пользователь ввёл стандартный фон с другим регистром
         // («союзники» / «Союзники»), подставляем каноническое написание из каталога.
@@ -489,6 +551,9 @@ public static class VampireAdvantagesResolver
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя факта не указано.");
         var trimmed = name.Trim();
+        if (IsGenerationBackground(trimmed))
+            return Decision.Fail(Failure.GenerationBackgroundLocked,
+                $"Ранг факта «{VampireAdvantagesCatalog.GenerationBackgroundName}» определяется поколением.");
         if (draft.Backgrounds == null || !draft.Backgrounds.TryGetValue(trimmed, out var rank))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{trimmed}» не найден.");
         if (rank + 1 > VampireAdvantagesCatalog.PerFieldCap)
@@ -511,6 +576,9 @@ public static class VampireAdvantagesResolver
         if (string.IsNullOrWhiteSpace(name))
             return Decision.Fail(Failure.InvalidName, "Имя факта не указано.");
         var trimmed = name.Trim();
+        if (IsGenerationBackground(trimmed))
+            return Decision.Fail(Failure.GenerationBackgroundLocked,
+                $"Ранг факта «{VampireAdvantagesCatalog.GenerationBackgroundName}» определяется поколением.");
         if (draft.Backgrounds == null || !draft.Backgrounds.TryGetValue(trimmed, out var rank))
             return Decision.Fail(Failure.BackgroundNotFound, $"Факт «{trimmed}» не найден.");
         if (rank <= 1)
@@ -612,6 +680,8 @@ public static class VampireAdvantagesResolver
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         draft.Disciplines = new Dictionary<string, int>(StringComparer.Ordinal);
         draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Авт-факт «Поколение» восстанавливается: он определяется геном, а не игроком.
+        SyncGenerationBackground(draft);
         // Каитиф: полный сброс — очищаем также скрытые слоты и маппинг
         // переименований, чтобы можно было начать распределение заново.
         if (VampireAdvantagesCatalog.IsCaitiff(draft.Clan))
@@ -661,6 +731,8 @@ public static class VampireAdvantagesResolver
     {
         if (draft == null) throw new ArgumentNullException(nameof(draft));
         draft.Backgrounds = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Авт-факт «Поколение» восстанавливается: он определяется геном, а не игроком.
+        SyncGenerationBackground(draft);
         return Decision.Ok("Факты биографии сброшены.");
     }
 
@@ -773,7 +845,9 @@ public static class VampireAdvantagesResolver
             foreach (var kv in bg)
             {
                 int rank = Math.Max(1, kv.Value);
-                sb.Append("• ").Append(kv.Key).Append(' ').Append(Dots(rank, VampireAdvantagesCatalog.PerFieldCap)).AppendLine();
+                // Авт-факт «Поколение» помечаем: он задаётся поколением (Шаг 1), пул расходует.
+                var mark = VampireAdvantagesResolver.IsGenerationBackground(kv.Key) ? " *(авто — Шаг 1)*" : "";
+                sb.Append("• ").Append(kv.Key).Append(' ').Append(Dots(rank, VampireAdvantagesCatalog.PerFieldCap)).Append(mark).AppendLine();
             }
         }
         else

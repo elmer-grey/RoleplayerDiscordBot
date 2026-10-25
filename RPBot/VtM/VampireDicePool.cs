@@ -592,8 +592,8 @@ namespace RPBot.VtM
                 sb.Append($" | Доп. куб: {BonusDie}");
             sb.Append('\n');
             sb.Append($"Итог: **{OutcomeLabel()}**");
-            if (IsMessyCritical) sb.Append($" (10 на голоде, regular без +, но с критом)");
-            else if (IsBestialFailure) sb.Append($" (1 на голоде, regular без +, но с критом)");
+            if (IsMessyCritical) sb.Append($" (10 на голоде, обычные без +, но с критом)");
+            else if (IsBestialFailure) sb.Append($" (1 на голоде, обычные без +, но с критом)");
             return sb.ToString();
         }
     }

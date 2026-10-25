@@ -125,12 +125,13 @@ public static class VampireRollAutocompleteHandler
     /// <summary>
     /// Подсказки для поля «специализация» в <c>/vampire_roll</c>. Логика:
     /// <list type="number">
-    ///   <item>Если игрок уже выбрал «навык» или «характеристику» — вернуть
-    ///         только те специализации активного листа, которые относятся
-    ///         к этому параметру (фильтр по ключу <c>Specializations</c>).</item>
-    ///   <item>Если параметр ещё не выбран — вернуть все специализации персонажа,
-    ///         сгруппированные по названию параметра.</item>
-    ///   <item>Если активного чарника нет — пустой список (нечего подсказывать).</item>
+    ///   <item>Если игрок уже выбрал «навык» — вернуть только его специализации
+    ///         активного листа (фильтр по ключу <c>Specializations</c>).</item>
+    ///   <item>Иначе, если выбрана «характеристика» — специализации этой характеристики.</item>
+    ///   <item>Если параметр ещё не выбран — ПУСТОЙ список (п.8 фидбека 2026-10-24:
+    ///         автокомплит предлагает только соотносящиеся значения, а не весь лист).</item>
+    ///   <item>Если под выбранный параметр специализаций на листе нет — тоже пусто
+    ///         (раньше这里 подставлялись все специализации листа — это путало).</item>
     /// </list>
     /// <para>Поле опциональное: без выбора лист сам подставит специализацию
     /// навыка/характеристики броска, поэтому заглушек «(без специализации)»
@@ -148,6 +149,12 @@ public static class VampireRollAutocompleteHandler
         var filterByAbility = _currentFocusedAbility;
         var filterByCharacteristic = _currentFocusedCharacteristic;
 
+        // П.8 фидбека: без выбранных характеристики/навыка ничего не подсказываем,
+        // чтобы автокомплит предлагал только соотносящиеся значения.
+        if (string.IsNullOrWhiteSpace(filterByAbility) &&
+            string.IsNullOrWhiteSpace(filterByCharacteristic))
+            return results;
+
         IEnumerable<KeyValuePair<string, string>> filtered = specs;
         if (!string.IsNullOrWhiteSpace(filterByAbility))
             filtered = specs.Where(kv =>
@@ -156,15 +163,10 @@ public static class VampireRollAutocompleteHandler
             filtered = specs.Where(kv =>
                 string.Equals(kv.Key, filterByCharacteristic, StringComparison.OrdinalIgnoreCase));
 
-        var matched = filtered.ToList();
-        if (matched.Count == 0)
-        {
-            // Ничего не подошло под фильтр — покажем все специализации листа
-            // как запасной вариант (например, игрок ещё не выбрал навык).
-            matched = specs.ToList();
-        }
-
-        foreach (var kv in matched.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        // П.8 фидбека: если под фильтр ничего не подошло — НЕ показываем остальные
+        // специализации листа (старый запасной вариант «показать все» удалён):
+        // несоотносящееся значение при выборе всё равно будет отклонёно валидацией.
+        foreach (var kv in filtered.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
         {
             var label = $"{kv.Key}: {kv.Value}";
             var value = $"auto:{kv.Key}:{kv.Value}";

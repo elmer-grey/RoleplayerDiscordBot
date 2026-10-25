@@ -7,8 +7,10 @@ namespace RPBot.VtM
     /// Embed атрибута «Воля», отображаемый в DM под листом по кнопке «Воля».
     /// </summary>
     /// <remarks>
-    /// <para>Показывает потолок (атрибут Воля) и текущий запас пунктов
-    /// визуально закрашенными/пустыми точками.</para>
+    /// <para>Показывает текущий запас пунктов воли и потолок (в «Запасе»),
+    /// визуально закрашенными/пустыми точками. Отдельного поля «Потолок»
+    /// больше нет (п.6 фидбека 2026-10-24): потолок и так виден в «Запасе»
+    /// как «текущий / потолок».</para>
     /// <para>Если на этом ходу игрок уже тратил пункт воли через «Сопротивление»,
     /// бот показывает флаг <see cref="VampireCharacter.WillpowerSpentThisTurn"/>.</para>
     /// </remarks>
@@ -43,13 +45,6 @@ namespace RPBot.VtM
             int current = Math.Clamp(c.WillpowerPoints, 0, ceiling);
 #pragma warning restore CS0618
             int spent = ceiling - current;
-
-            eb.AddField(new EmbedFieldBuilder
-            {
-                Name = "Потолок",
-                Value = $"`{ceiling}`",
-                IsInline = true,
-            });
 
             eb.AddField(new EmbedFieldBuilder
             {

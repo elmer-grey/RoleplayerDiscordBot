@@ -27,6 +27,14 @@ public static class VampireAdvantagesCatalog
     /// <summary>Факты биографии: количество пунктов преимуществ.</summary>
     public const int BackgroundPool = 5;
 
+    /// <summary>
+    /// Имя автоматического факта биографии «Поколение» (V20, фоновый раздел).
+    /// Появляется только когда Generation &lt; 13; ранг = 13 − Generation
+    /// (12-е → 1, 11-е → 2, … 8-е → 5) и расходует общий пул фактов (BackgroundPool).
+    /// Ручное добавление/правка запрещены — факт управляется полем «Поколение».
+    /// </summary>
+    public const string GenerationBackgroundName = "Поколение";
+
     /// <summary>Добродетели: количество пунктов преимуществ (сверх базы).</summary>
     public const int VirtuePool = 7;
 

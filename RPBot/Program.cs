@@ -4541,6 +4541,15 @@ await Task.CompletedTask;
                     return;
                 }
 
+                // VtM: модалка поиска по каталогу ДиН (Шаг 5.1, prefix vtm_mfsearch)
+                // — результат уходит ephemeral SelectMenu.
+                if (parts[0] == VampireMfSearchComponents.Prefix)
+                {
+                    var vampireCmds = _vampireCommands ??= new VampireCommands();
+                    await vampireCmds.HandleMeritFlawsSearchModalAsync(modal);
+                    return;
+                }
+
                 // VtM: начисление/трата опыта (vtm_xp_modal:grant|spend:<characterId>)
                 if (parts[0] == VampireExperienceModal.Prefix)
                 {
@@ -5040,6 +5049,11 @@ await Task.CompletedTask;
                 var cid = component.Data.CustomId;
                 if (_musicCommands is not null && cid.StartsWith("music_search_select:"))
                     await _musicCommands.HandleButtonAsync(component);
+                                        else if (VampireMfSearchComponents.IsOurPick(cid))
+                                        {
+                                            var vampire = _vampireCommands ??= new VampireCommands();
+                                            await vampire.HandleMeritFlawsSearchPickAsync(component);
+                                        }
                         else if (cid.StartsWith("vtm_wiz:attr_priority:"))
                             await HandleVampireWizardPriorityAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:attr_select:"))
@@ -7576,6 +7590,15 @@ await Task.CompletedTask;
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
+                    // Кнопка «🔍 Поиск» на Шаге 5.1 — открывает модалку, а модалку
+                    // нельзя открыть после DeferAsync, поэтому перехватываем ДО
+                    // визард-диспатча (который деферит все vtm_wiz-кнопки).
+                    if (VampireMfSearchComponents.IsOurButton(cid))
+                    {
+                        await Task.Yield();
+                        await vampire.HandleMeritFlawsSearchButtonAsync(component);
+                        return;
+                    }
                     // Кнопки выбора, которые /vampire_create показывает, когда у игрока
                     // уже есть драфт или готовые персонажи (см. SendCreateChoiceMenuAsync).
                     if (cid.StartsWith(VampireCharacterCommands.CreateChoice.Prefix + ":", StringComparison.Ordinal))
@@ -8581,7 +8604,26 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
             }
 
             // Очистка специализации — пустой ввод. Новая непустая строка просто заменяет старую.
+            // П.5 фидбека (2026-10-24): специализация — одна узкая сфера, перечисления
+            // («Хакинг, пентест», «а; b», «a / b») не принимаем — просим ввести одно значение.
             var newSpec = text;
+            var trimmedSpec = newSpec.Trim();
+            var enumeration = !string.IsNullOrWhiteSpace(trimmedSpec) &&
+                (trimmedSpec.Contains(',') ||
+                 trimmedSpec.Contains(';') ||
+                 trimmedSpec.Contains(" / ") ||
+                 System.Text.RegularExpressions.Regex.IsMatch(trimmedSpec, @"\bи\b",
+                     System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+            if (enumeration)
+            {
+                var err = await message.Channel.SendMessageAsync(
+                    "❌ Специализация — одна узкая сфера применения. Перечисления не принимаются.\n" +
+                    "Введите ОДНО значение заново (например: «Хакинг»).");
+                WizardMessageCleaner.ScheduleAsync(err, 8);
+                await message.AddReactionAsync(new Emoji("❌"));
+                lock (session.Gate) { session.PendingField = field; } // повторить попытку
+                return true;
+            }
             VampireAbilitiesResolver.VampireAbilitiesDecision dec;
             lock (session.Gate)
             {
