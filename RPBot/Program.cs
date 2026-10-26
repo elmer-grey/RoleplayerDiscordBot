@@ -1320,6 +1320,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireCombatSlashModule());
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
                     SlashModuleRegistry.Register(new VampireStEditSlashModule());
+                    SlashModuleRegistry.Register(new VampireTableSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
                     SlashModuleRegistry.Register(new VampireHelpSlashModule());
                     // DI-точка для handler'а бросков и slash-команды /vampire_roll.
@@ -7519,7 +7520,37 @@ await Task.CompletedTask;
                                                         }
                                                     }
 
-                                                    private async Task ProcessButtonAsync(SocketMessageComponent component)
+                                                /// <summary>
+                                                /// Кнопка «🔄 Обновить» панели «Стол партии»
+                                                /// (customId <see cref="VampireTableComponents.Prefix"/>).
+                                                /// Пересобирает embed на актуальном состоянии storage и
+                                                /// редактирует сообщение на месте (UpdateAsync).
+                                                /// </summary>
+                                                private async Task HandleVampireTableRefreshButtonAsync(SocketMessageComponent component)
+                                                {
+                                                    if (!VampireTableComponents.TryParseRefresh(component.Data.CustomId, out var guildId))
+                                                    {
+                                                        await component.RespondAsync(
+                                                            "⚠️ Не удалось разобрать кнопку обновления стола.", ephemeral: true);
+                                                        return;
+                                                    }
+                                                    if (component.GuildId != guildId)
+                                                    {
+                                                        await component.RespondAsync(
+                                                            "⚠️ Эта кнопка принадлежит другому серверу.", ephemeral: true);
+                                                        return;
+                                                    }
+
+                                                    var bound = await VampireTableSlashModule.LoadBoundAsync(guildId);
+                                                    var embed = VampireTableEmbed.Build(bound);
+                                                    await component.UpdateAsync(m =>
+                                                    {
+                                                        m.Embed = embed;
+                                                        m.Components = VampireTableComponents.Refresh(guildId);
+                                                    });
+                                                }
+
+                                                private async Task ProcessButtonAsync(SocketMessageComponent component)
         {
             var parts = component.Data.CustomId.Split(':');
             var buttonType = parts.Length > 0 ? parts[0] : component.Data.CustomId;
@@ -7750,6 +7781,13 @@ await Task.CompletedTask;
                     {
                         await vampire.HandleDescriptionButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
+                        return;
+                    }
+                    if (VampireTableComponents.IsOurButton(cid))
+                    {
+                        // Обновление панели «Стол партии» — edit-in place,
+                        // как страницы боевой справки (vcombat_help).
+                        await HandleVampireTableRefreshButtonAsync(component);
                         return;
                     }
                     if (cid.StartsWith("vcombat_help:", StringComparison.Ordinal))
