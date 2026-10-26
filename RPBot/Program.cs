@@ -1319,6 +1319,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireTopLevelSlashModule(_vampireCommands));
                     SlashModuleRegistry.Register(new VampireCombatSlashModule());
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
+                    SlashModuleRegistry.Register(new VampireStEditSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
                     SlashModuleRegistry.Register(new VampireHelpSlashModule());
                     // DI-точка для handler'а бросков и slash-команды /vampire_roll.
@@ -7712,6 +7713,13 @@ await Task.CompletedTask;
                         }
                         await vampire.HandleHealthButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
+                        return;
+                    }
+                    if (cid.StartsWith(VampireStEditComponents.Prefix, StringComparison.Ordinal))
+                    {
+                        // ST-правка листа: подтверждение/отмена заявки.
+                        // Debounce не нужен: ApplyAsync сам гонит немедленный sync.
+                        await vampire.HandleStEditButtonAsync(component);
                         return;
                     }
                     if (cid.StartsWith(VampireFrenzyComponents.Prefix, StringComparison.Ordinal))

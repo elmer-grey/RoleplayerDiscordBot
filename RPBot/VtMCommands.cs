@@ -3644,6 +3644,72 @@ public sealed class VampireCommands
         try { await component.FollowupAsync(text, ephemeral: true); }
         catch { /* token expired / unknown interaction */ }
     }
+
+    /// <summary>
+    /// Кнопки подтверждения заявки /vampire_stedit (блок D ST-инструментария).
+    /// Подтверждение ПЕРЕСТРАИВАЕТ план на актуальном состоянии листа
+    /// (состояние могло измениться с момента превью) и только потом применяет.
+    /// </summary>
+    public async Task HandleStEditButtonAsync(SocketMessageComponent component)
+    {
+        if (!VampireStEditComponents.TryParse(
+            component.Data.CustomId, out var action, out var userId, out var charId))
+        {
+            await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку ST-правки.");
+            return;
+        }
+
+        // Заявки лежат по ключу userId автора команды; ephemeral-сообщение
+        // видно только ему, но проверкой закрываем и пересылку кнопок.
+        if (component.User.Id != userId)
+        {
+            await component.RespondEphemeralAsync(
+                "⚠️ Это подтверждение чужой заявки — своя появится после /vampire_stedit.");
+            return;
+        }
+
+        // DeferAsync первым делом (см. HandleHealthButtonAsync):
+        // иначе сетевые паузы дают «Приложение не отвечает».
+        bool deferred = false;
+        try { await component.DeferAsync(ephemeral: true); deferred = true; }
+        catch { deferred = false; }
+
+        if (action == "cancel")
+        {
+            VampireStEditPendingStore.Clear(component.User.Id);
+            await SafeFollowup(component, deferred, "Отменено — заявка снята.");
+            return;
+        }
+
+        // Подтверждение: забрать заявку (TTL 15 минут, тот же персонаж).
+        var request = VampireStEditPendingStore.Take(component.User.Id, charId);
+        if (request == null)
+        {
+            await SafeFollowup(component, deferred,
+                "⌛ Заявка не найдена — истекли 15 минут или уже подтверждена. Наберите /vampire_stedit заново.");
+            return;
+        }
+
+        var storage = await VampireStorageCache.GetAsync(request.GuildId);
+        var character = storage?.GetByCharacterId(request.CharacterId);
+        if (storage == null || character == null)
+        {
+            await SafeFollowup(component, deferred, "❌ Чарник не найден (удалён?).");
+            return;
+        }
+
+        var error = VampireStEditService.Plan(request, character, out var plan);
+        if (error != null || plan == null)
+        {
+            await SafeFollowup(component, deferred,
+                "⚠️ Состояние листа изменилось, правка больше не проходит:\n" + error);
+            return;
+        }
+
+        var result = await VampireStEditService.ApplyAsync(
+            request, component.User.Id, plan);
+        await SafeFollowup(component, deferred, result ?? "❌ Чарник не найден при применении.");
+    }
 }
 
 /// <summary>

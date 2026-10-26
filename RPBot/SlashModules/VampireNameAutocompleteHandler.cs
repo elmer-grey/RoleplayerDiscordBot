@@ -42,8 +42,9 @@ public static class VampireNameAutocompleteHandler
     /// <summary>
     /// Поля имён, для которых мы предоставляем автодополнение именами
     /// персонажей текущей гильдии.
+    /// <para><c>персонаж</c> — опция <c>/vampire_stedit</c> (блок D).</para>
     /// </summary>
-    private static readonly string[] NameFields = { "name" };
+    private static readonly string[] NameFields = { "name", "персонаж" };
 
     // Кеш уже собранного списка имён на гильдию. Пересобирается при Bind/Unbind
     // и UpsertAsync через InvalidateGuildCache; между этими событиями — O(1) lookup.
@@ -74,6 +75,7 @@ public static class VampireNameAutocompleteHandler
         "vampire_bind",
         "vampire_unbind",
         "vampire_send",
+        "vampire_stedit",
     };
 
     /// <summary>
@@ -162,6 +164,44 @@ public static class VampireNameAutocompleteHandler
         => SuggestAsync(guildId, userInput).GetAwaiter().GetResult();
 
     /// <summary>
+    /// Подсказки «имя» для /vampire_stedit: список каталога согласно опции
+    /// «поле». Фильтр по вводу с приоритетом префикса, лимит 25.
+    /// </summary>
+    public static IReadOnlyList<AutocompleteResult> SuggestCatalog(
+        string? fieldToken, string? userInput)
+    {
+        var catalog = (fieldToken ?? "").Trim().ToLowerInvariant() switch
+        {
+            "атрибут" => VampireParameterCatalog.Physical
+                .Concat(VampireParameterCatalog.Social)
+                .Concat(VampireParameterCatalog.Mental),
+            "навык" => VampireParameterCatalog.Talents
+                .Concat(VampireParameterCatalog.Skills)
+                .Concat(VampireParameterCatalog.Knowledges),
+            "дисциплина" => VampireParameterCatalog.AllDisciplines,
+            "достоинство" => VampireMeritsFlawsCatalog.Merits.Select(m => m.Name),
+            "изъян" => VampireMeritsFlawsCatalog.Flaws.Select(f => f.Name),
+            "совесть" or "самоконтроль" or "смелость" =>
+                new[] { VampireParameterCatalog.VirtueConscience,
+                        VampireParameterCatalog.VirtueSelfControl,
+                        VampireParameterCatalog.VirtueCourage },
+            _ => Enumerable.Empty<string>(),
+        };
+
+        var input = (userInput ?? "").Trim();
+        var ordered = input.Length == 0
+            ? catalog.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            : catalog
+                .OrderBy(n => n.StartsWith(input, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase);
+
+        return ordered
+            .Take(DiscordAutocompleteLimit)
+            .Select(n => new AutocompleteResult(n, n))
+            .ToList();
+    }
+
+    /// <summary>
     /// Полный обработчик события <see cref="DiscordSocketClient.AutocompleteExecuted"/>.
     /// Привязывается из <c>Program.cs</c> в дополнение к
     /// <see cref="VampireRollAutocompleteHandler.HandleAsync"/>.
@@ -177,6 +217,25 @@ public static class VampireNameAutocompleteHandler
 
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
+
+            // Ветвь /vampire_stedit «имя»: подсказки из каталогов согласно опции
+            // «поле» (атрибут/навык/дисциплина/достоинство/изъян/добродетели).
+            if (commandName.Equals("vampire_stedit", StringComparison.OrdinalIgnoreCase)
+                && focused.Name == "имя")
+            {
+                var fieldToken = interaction.Data.Options
+                    .FirstOrDefault(o => o.Name == "поле")?.Value?.ToString() ?? "";
+                var catResults = SuggestCatalog(fieldToken, focused.Value?.ToString());
+                await interaction.RespondAsync(catResults);
+
+                var catElapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
+                BotLogger.Info(LogCategory.Cmd,
+                    $"[Autocomplete:vampire_stedit_name] OK поле='{fieldToken}' " +
+                    $"input='{focused.Value}' suggested={catResults.Count} " +
+                    $"elapsed={catElapsed:F0}ms");
+                return;
+            }
+
             if (!NameFields.Contains(focused.Name)) return;
 
             // guildId может быть null в DM, но наши команды серверные —
