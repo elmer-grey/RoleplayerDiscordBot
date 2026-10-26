@@ -30,7 +30,6 @@ public class VampireRollRegistryTests
         Assert.Equal(100UL, snap!.MessageId);
         Assert.Equal(new[] { 1, 2, 3 }, snap.RegularDice);
         Assert.Equal(new[] { 7, 8 }, snap.HungerDice);
-        Assert.Null(snap.BonusDie);
         Assert.Equal("тени", snap.Specialization);
         Assert.Equal(5, snap.PoolSize);
         Assert.Equal(6, snap.Difficulty);
@@ -61,14 +60,13 @@ public class VampireRollRegistryTests
     {
         var reg = new VampireRollRegistry();
         reg.Record(1, 10, new[] { 5 }, Array.Empty<int>(), null, 1, 6);
-        reg.Record(1, 20, new[] { 1, 2, 3 }, new[] { 4 }, "тени", 4, 7, 7);
+        reg.Record(1, 20, new[] { 1, 2, 3 }, new[] { 4 }, "тени", 4, 7);
 
         Assert.True(reg.TryGet(1, out var snap));
         Assert.Equal(20UL, snap!.MessageId);
         Assert.Equal(new[] { 1, 2, 3 }, snap.RegularDice);
         Assert.Equal(new[] { 4 }, snap.HungerDice);
         Assert.Equal("тени", snap.Specialization);
-        Assert.Equal(7, snap.BonusDie);
         Assert.Equal(4, snap.PoolSize);
         Assert.Equal(7, snap.Difficulty);
     }

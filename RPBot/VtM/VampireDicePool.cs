@@ -77,16 +77,7 @@ namespace RPBot.VtM
             var regularDice = allDice.Take(regularCount).ToArray();
             var hungerDice = allDice.Skip(regularCount).Take(hungerCount).ToArray();
 
-            // Доп. кубик: кидается, если и в hunger, и в regular есть и X, и !
-            int? bonusDie = null;
-            bool regularHasBothCrits = regularDice.Any(d => d == 1) && regularDice.Any(d => d == 10);
-            bool hungerHasBothCrits = hungerDice.Any(d => d == 1) && hungerDice.Any(d => d == 10);
-            if (regularHasBothCrits && hungerHasBothCrits)
-            {
-                bonusDie = rng.Next(1, 10);
-            }
-
-            return EvaluateV5(regularDice, hungerDice, bonusDie);
+            return EvaluateV5(regularDice, hungerDice);
         }
 
         // ---------- helpers ----------
@@ -337,12 +328,10 @@ namespace RPBot.VtM
         ///   • голодный X/! = Messy/Bestial, только если regularPlusAfterEat == 0 и в regular есть крит.
         ///     Сам Messy/Bestial кубик считается как +1 / −1, плюс флаг.
         ///   • на бросок — не более одного Messy/Bestial.
-        ///   • доп. куб при взаимном X↔! в обоих пулах.
         /// </remarks>
         public static V5RollResult EvaluateV5(
             IReadOnlyList<int> regularDice,
-            IReadOnlyList<int> hungerDice,
-            int? bonusDie = null)
+            IReadOnlyList<int> hungerDice)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
             if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
@@ -359,88 +348,51 @@ namespace RPBot.VtM
             // «+» после поедания = plusAfterEat. Поддержка = есть X или 10 (исходный набор).
             bool regularHasCrit = regularOnes > 0 || regularTens > 0;
             // Нет «+» после поедания X — обычные успехи 6–9 съедены, десятки тоже дают +1,
-            // но +1+1-1-1=0 — значит голодные X/! взаимно компенсируются.
-            // В этом случае доп. куб имеет власть над результатом, флаги Messy/Bestial не взводятся.
-            bool regularNoSuccesses = plusAfterEat == 0;
-            bool hungerHasBothCrits = hungerDice.Any(d => d == 1) && hungerDice.Any(d => d == 10);
-            bool bonusDieActive = bonusDie.HasValue && hungerHasBothCrits && regularNoSuccesses;
+            // но +1+1-1-1=0 — значит голодные X/! взаимно компенсируются:
+            // флаги Messy/Bestial не взводятся.
 
             // 2) Hunger — каждый куб индивидуально по правилам «голод».
             int hungerSum = 0;
             bool isMessy = false;
             bool isBestial = false;
 
-            if (bonusDieActive)
+            // Некритические успехи 6–9 и единицы — отдельный проход.
+            foreach (var d in hungerDice)
             {
-                // Доп. куб имеет власть — флаги Messy/Bestial не взводятся.
-                // X → −1, ! → +1, 6–9 → +1.
-                foreach (var d in hungerDice)
+                if (d >= SuccessThreshold && d < 10)
                 {
-                    if (d == 1) hungerSum -= 1;
-                    else if (d >= SuccessThreshold) hungerSum += 1;
+                    hungerSum += 1; // 6–9 всегда +1
                 }
-            }
-            else
-            {
-                // Некритические успехи 6–9 и единицы — отдельный проход.
-                foreach (var d in hungerDice)
+                else if (d == 1)
                 {
-                    if (d >= SuccessThreshold && d < 10)
+                    if (!isBestial && plusAfterEat == 0 && regularHasCrit)
                     {
-                        hungerSum += 1; // 6–9 всегда +1
+                        isBestial = true;
+                        hungerSum -= 1;
                     }
-                    else if (d == 1)
+                    else
                     {
-                        if (!isBestial && plusAfterEat == 0 && regularHasCrit)
-                        {
-                            isBestial = true;
-                            hungerSum -= 1;
-                        }
-                        else
-                        {
-                            hungerSum -= 1;
-                        }
-                    }
-                    // 10 обработаем ниже; 2–5 — ноль
-                }
-
-                // Десятки — отдельный проход.
-                foreach (var d in hungerDice)
-                {
-                    if (d == 10)
-                    {
-                        if (!isMessy && plusAfterEat == 0 && regularHasCrit)
-                        {
-                            isMessy = true;
-                            hungerSum += 1;
-                        }
-                        else
-                        {
-                            hungerSum += 1;
-                        }
+                        hungerSum -= 1;
                     }
                 }
+                // 10 обработаем ниже; 2–5 — ноль
             }
 
-            // 3) Доп. кубик.
-            int? bonusValue = null;
-            if (bonusDie.HasValue && bonusDieActive)
+            // Десятки — отдельный проход.
+            foreach (var d in hungerDice)
             {
-                var b = bonusDie.Value;
-                bonusValue = b;
-                if (b == 10)
+                if (d == 10)
                 {
-                                if (!isMessy) isMessy = true;
+                    if (!isMessy && plusAfterEat == 0 && regularHasCrit)
+                    {
+                        isMessy = true;
+                        hungerSum += 1;
+                    }
+                    else
+                    {
+                        hungerSum += 1;
+                    }
                 }
-                else if (b == 1)
-                {
-                                if (!isBestial) isBestial = true;
-                }
-                else if (b >= SuccessThreshold)
-                {
-                    hungerSum += 1;
-                }
-                // 2–5 — ничего
             }
 
             int totalSuccesses = regularSum + hungerSum;
@@ -456,8 +408,7 @@ namespace RPBot.VtM
                 totalSuccesses,
                 isMessy,
                 isBestial,
-                isBotch,
-                bonusValue);
+                isBotch);
         }
 
         /// <summary>
@@ -566,8 +517,7 @@ namespace RPBot.VtM
         int TotalSuccesses,
         bool IsMessyCritical,
         bool IsBestialFailure,
-        bool IsBotch,
-        int? BonusDie = null)
+        bool IsBotch)
     {
         public int HungerTens => HungerDice.Count(d => d == 10);
         public int HungerOnes => HungerDice.Count(d => d == 1);
@@ -588,8 +538,6 @@ namespace RPBot.VtM
         {
             var sb = new StringBuilder();
             sb.Append($"🎲 Обычные: {RegularDice.Length} | Голодные: {HungerDice.Length} | Всего: **{TotalSuccesses}**");
-            if (BonusDie.HasValue)
-                sb.Append($" | Доп. куб: {BonusDie}");
             sb.Append('\n');
             sb.Append($"Итог: **{OutcomeLabel()}**");
             if (IsMessyCritical) sb.Append($" (10 на голоде, обычные без +, но с критом)");

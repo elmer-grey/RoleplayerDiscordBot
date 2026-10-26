@@ -16,16 +16,6 @@ namespace RPBot;
 internal static class VampireCommandHelpers
 {
     /// <summary>
-    /// Проверить, что вызывающий — рассказчик (Administrator или ManageRoles).
-    /// </summary>
-    public static async Task<bool> IsStorytellerAsync(SocketSlashCommand command)
-    {
-        if (command.User is not SocketGuildUser g) return false;
-        if (g.GuildPermissions.Administrator) return true;
-        return await Task.FromResult(g.GuildPermissions.ManageRoles);
-    }
-
-    /// <summary>
     /// Извлечь аргумент (часть после третьего «:») из CustomId формата
     /// <c>vtm_wiz:{action}:{guid}:{arg}</c>. Используется для кнопок
     /// с аргументом, обрабатываемых в общем case (например, DisciplineRename).

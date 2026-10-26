@@ -177,18 +177,14 @@ public class VampireDiceImageProviderTests : IDisposable
     }
 
     [Fact]
-    public void BuildStrip_RegularPlusHungerPlusBonus_Combined()
+    public void BuildStrip_RegularPlusHunger_Combined()
     {
         MakeFakePng(VampireDiceImageProvider.RegularFolder, 10);
         MakeFakePng(VampireDiceImageProvider.HungerFolder, 5);
-        var bonusDir = Path.Combine(_tempDir, VampireDiceImageProvider.BonusFolder);
-        Directory.CreateDirectory(bonusDir);
-        MakeFakePng(VampireDiceImageProvider.BonusFolder, 10);
 
         var missing = new List<int>();
         var strip = VampireDiceImageProvider.BuildStrip(
             new[] { 10 }, new[] { 5 },
-            bonusDie: 10,
             numbersDir: _tempDir,
             missing: missing);
         Assert.NotNull(strip);

@@ -42,9 +42,6 @@ public static class VampireDiceImageProvider
     /// <summary>Имя подпапки для hunger d10.</summary>
     public const string HungerFolder = "d10_hunger";
 
-    /// <summary>Имя подпапки для bonus-куба (mutual crit).</summary>
-    public const string BonusFolder = "d10_bonus";
-
     /// <summary>Размер одного куба в склеенном strip'е (px). Discord ограничивает inline-картинку ~300px по ширине, но 5 кубов по 56px = 280, плюс разделитель — влезает.</summary>
     public const int StripDieSize = 56;
 
@@ -119,21 +116,19 @@ public static class VampireDiceImageProvider
     }
 
     /// <summary>
-    /// Склеить все кубы (regular + hunger + опциональный bonus) в один
+    /// Склеить все кубы (regular + hunger) в один
     /// горизонтальный PNG-strip. Используется в <c>/vampire_start</c>:
     /// в embed прикладываем ОДИН файл — Discord встраивает его inline
     /// справа от текста, и кубы всегда идут «в одну строку».
     /// </summary>
     /// <param name="regularDice">Regular-кубы (1..10).</param>
     /// <param name="hungerDice">Hunger-кубы (1..10).</param>
-    /// <param name="bonusDie">Bonus-куб mutual crit. <c>null</c> — не показывать.</param>
-    /// <param name="numbersDir">Корень с подпапками d10_regular/d10_hunger/d10_bonus.</param>
+    /// <param name="numbersDir">Корень с подпапками d10_regular/d10_hunger.</param>
     /// <param name="missing">Сюда добавляются значения, для которых PNG не найден.</param>
     /// <returns>PNG-стрип или <c>null</c>, если ни один куб не удалось собрать.</returns>
     public static FileAttachment? BuildStrip(
         IReadOnlyList<int> regularDice,
         IReadOnlyList<int> hungerDice,
-        int? bonusDie = null,
         string? numbersDir = null,
         List<int>? missing = null)
     {
@@ -147,8 +142,6 @@ public static class VampireDiceImageProvider
         var items = new List<(int Value, string Folder)>();
         CollectItems(regularDice, Path.Combine(root, RegularFolder), items, missing);
         CollectItems(hungerDice, Path.Combine(root, HungerFolder), items, missing);
-        if (bonusDie.HasValue)
-            CollectItems(new[] { bonusDie.Value }, Path.Combine(root, BonusFolder), items, missing);
 
         if (items.Count == 0) return null;
 

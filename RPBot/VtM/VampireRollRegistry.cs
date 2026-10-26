@@ -53,7 +53,6 @@ namespace RPBot.VtM
             string? specialization,
             int poolSize,
             int difficulty,
-            int? bonusDie = null,
             bool isMessy = false)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
@@ -68,7 +67,6 @@ namespace RPBot.VtM
                 messageId,
                 regularDice,
                 hungerDice,
-                bonusDie,
                 specialization,
                 poolSize,
                 difficulty,
@@ -94,7 +92,6 @@ namespace RPBot.VtM
                 raw.MessageId,
                 raw.RegularDice,
                 raw.HungerDice,
-                raw.BonusDie,
                 raw.Specialization,
                 raw.PoolSize,
                 raw.Difficulty,
@@ -124,7 +121,6 @@ namespace RPBot.VtM
             public ulong MessageId { get; }
             public int[] RegularDice { get; }
             public int[] HungerDice { get; }
-            public int? BonusDie { get; }
             public string? Specialization { get; }
             public int PoolSize { get; }
             public int Difficulty { get; }
@@ -132,13 +128,12 @@ namespace RPBot.VtM
             public bool IsMessy { get; }
 
             public Entry(ulong messageId, int[] regularDice, int[] hungerDice,
-                int? bonusDie, string? specialization, int poolSize, int difficulty,
+                string? specialization, int poolSize, int difficulty,
                 DateTime recordedAt, bool isMessy)
             {
                 MessageId = messageId;
                 RegularDice = regularDice;
                 HungerDice = hungerDice;
-                BonusDie = bonusDie;
                 Specialization = specialization;
                 PoolSize = poolSize;
                 Difficulty = difficulty;
@@ -161,7 +156,6 @@ namespace RPBot.VtM
         ulong MessageId,
         int[] RegularDice,
         int[] HungerDice,
-        int? BonusDie,
         string? Specialization,
         int PoolSize,
         int Difficulty,

@@ -304,8 +304,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             $"[vampire_roll][ROLLED] user={command.User.Id} pool={build.PoolSize} " +
             $"hunger={build.Hunger} сложность={build.Difficulty} спец='{build.Specialization}' " +
             $"regular=[{string.Join(",", result.RegularDice ?? Array.Empty<int>())}] " +
-            $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}] " +
-            $"bonus={result.BonusDie?.ToString() ?? "-"}");
+            $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}]");
 
         // V20+V5 гибрид (v2): полная разбивка + правильный итог из 5 ветвей
         // (см. files/hybrid-roll-v20v5-v2.md).
@@ -314,15 +313,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             result.HungerDice ?? Array.Empty<int>(),
             build.Specialization);
 
-        // PNG-кубики d10 (regular + hunger + bonus). Склеиваем всё в одну
+        // PNG-кубики d10 (regular + hunger). Склеиваем всё в одну
         // полосу через BuildStrip — далее она пойдёт КАК ATTACHMENT внутрь embed
         // (WithImageUrl("attachment://...")), а НЕ отдельным сообщением. Так
         // получается один визуальный блок «картинка кубов сверху → разъяснение
         // снизу», как за столом.
         var strip = VampireDiceImageProvider.BuildStrip(
             result.RegularDice ?? Array.Empty<int>(),
-            result.HungerDice ?? Array.Empty<int>(),
-            bonusDie: result.BonusDie);
+            result.HungerDice ?? Array.Empty<int>());
 
         var eb = BuildRollEmbed(result, build, label, hybrid, strip);
         // При кровавом исходе (🩸 Messy Triumph / Messy Failure) переброс за
@@ -388,7 +386,6 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             specialization: build.Specialization,
             poolSize: build.PoolSize,
             difficulty: build.Difficulty,
-            bonusDie: result.BonusDie,
             isMessy: hybrid.IsMessy);
 
         // Через 60 секунд убираем кнопки переброса — снимок броска остаётся

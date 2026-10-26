@@ -609,24 +609,6 @@ public class VampireDicePoolTests
     }
 
     /// <summary>
-    /// regular `++XX` + hunger `X!` → доп. куб имеет власть.
-    /// regular нет успехов 6–9, hunger содержит оба крита X и !.
-    /// Hunger вклад: −1 + 1 = 0. Доп. куб 6 → +1. Итог 0 + 0 + 1 = 1. Без флагов.
-    /// </summary>
-    [Fact]
-    public void V5_R36_BonusDie_WhenMutualCrits()
-    {
-        var r = VampireDicePool.EvaluateV5(
-            regularDice: new[] { 6, 7, 1, 1 },
-            hungerDice: new[] { 1, 10 },
-            bonusDie: 6);
-        Assert.Equal(1, r.TotalSuccesses);
-        Assert.False(r.IsBestialFailure);
-        Assert.False(r.IsMessyCritical);
-        Assert.Equal(6, r.BonusDie);
-    }
-
-    /// <summary>
     /// regular `+!!!` (4) + hunger `!!` → regular имеет «+», обе ! — обычные +1.
     /// Итого 4 + 2 = 6.
     /// </summary>
@@ -760,13 +742,11 @@ public class VampireDicePoolTests
         Assert.Equal(0, r.TotalSuccesses);
     }
 
-    // ----- Бросок с доп. кубом (через RollV5) -----
-
     [Fact]
-    public void RollV5_GeneratesBonusDie_WhenMutualCrits()
+    public void RollV5_MutualCrits_NoException()
     {
-        // Проверяем, что метод RollV5 не падает, когда в обоих пулах есть X↔! —
-        // доп. куб должен быть сгенерирован.
+        // После удаления бонус-кубика взаимные криты (X↔! в обоих пулах)
+        // просто оцениваются по обычным правилам V5.
         var r = VampireDicePool.RollV5(poolSize: 6, hunger: 2, rng: new SeededRandom(42));
         Assert.NotNull(r);
     }
@@ -785,21 +765,20 @@ public class VampireDicePoolTests
     [Fact]
     public void OutcomeLabel_ChoosesMostSevere()
     {
-        // Обновлено под новую сигнатуру V5RollResult:
         // (regularDice, hungerDice, regularSuccesses, regularOnes, hungerSum,
-        //  totalSuccesses, isMessy, isBestial, isBotch, bonusDie)
+        //  totalSuccesses, isMessy, isBestial, isBotch)
         var messy = new V5RollResult(
             new[] { 6 }, new[] { 10 },
             1, 0, 1, 2,
-            true, false, false, null);
+            true, false, false);
         var bestial = new V5RollResult(
             new[] { 3 }, new[] { 1 },
             0, 0, -1, -1,
-            false, true, false, null);
+            false, true, false);
         var success = new V5RollResult(
             new[] { 7 }, new int[0],
             1, 0, 0, 1,
-            false, false, false, null);
+            false, false, false);
 
         Assert.Contains("Голодный успех", messy.OutcomeLabel());
         Assert.Contains("Голодный провал", bestial.OutcomeLabel());
