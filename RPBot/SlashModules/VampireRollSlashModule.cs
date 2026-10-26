@@ -31,6 +31,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
         "vampire_roll",
+        "vampire_stroll",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -125,6 +126,57 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithName("ярлык")
                     .WithDescription("Свободная подпись (например, «Подкрасться»).")
                     .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)),
+
+            // /vampire_stroll — быстрый бросок рассказчика (блок A ST-инструментария):
+            // пул N d10 безо всякой привязки к персонажу. Подсчёт — тот же гибрид
+            // v2 (эталон files/hybrid-roll-v20v5-v2.md); голод по умолчанию
+            // выключен — у NPC и «служебных» проверок его нет.
+            new SlashCommandBuilder()
+                .WithName("vampire_stroll")
+                .WithDescription(
+                    "Быстрый бросок рассказчика: N d10 без персонажа (гибрид V20+V5).")
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("пул")
+                    .WithDescription("Сколько d10 кинуть (1..30).")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(true))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("голод")
+                    .WithDescription(
+                        "Кубы голода V5 из пула (0..5). 0 — без голода и кровавых пометок.")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("сложность")
+                    .WithDescription(
+                        "Сложность проверки (2..10), по умолчанию 6 — для контекста.")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false)
+                    .AddChoice("2", 2L)
+                    .AddChoice("3", 3L)
+                    .AddChoice("4", 4L)
+                    .AddChoice("5", 5L)
+                    .AddChoice("6", 6L)
+                    .AddChoice("7", 7L)
+                    .AddChoice("8", 8L)
+                    .AddChoice("9", 9L)
+                    .AddChoice("10", 10L))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("специализация")
+                    .WithDescription("Специализация V20: каждая «10» даёт +1 успех.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("количество")
+                    .WithDescription(
+                        "Масс-бросок для толпы NPC: сколько раз кинуть (1..20).")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("ярлык")
+                    .WithDescription("Свободная подпись (например, «Толпа разбегается»).")
+                    .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false))
         };
     }
@@ -136,6 +188,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             return command.Data.Name switch
             {
                 "vampire_roll" => await HandleRollAsync(command),
+                "vampire_stroll" => await HandleStrollAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -146,6 +199,237 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             // Токен/форма уже истёк — Discord не примет ответ. Не роняем цепочку.
             return true;
         }
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    //  /vampire_stroll — быстрый бросок рассказчика (блок A ST-инструментария)
+    // ──────────────────────────────────────────────────────────────────
+
+    /// <summary>Верхняя граница масс-броска (сколько проверок за один вызов).</summary>
+    private const int StrollMaxRolls = 20;
+
+    private async Task<bool> HandleStrollAsync(SocketSlashCommand command)
+    {
+        // Канал бросков / админ — как у /vampire_roll.
+        if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
+            return true;
+
+        TryGetInt(command, "пул", out var pool);
+        TryGetInt(command, "голод", out var hunger);
+        TryGetInt(command, "сложность", out var difficulty);
+        if (difficulty == 0) difficulty = 6;
+        TryGetInt(command, "количество", out var count);
+        if (count == 0) count = 1;
+        var spec = TryGetString(command, "специализация")?.Trim();
+        var label = TryGetString(command, "ярлык")?.Trim();
+
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_stroll][INPUT] user={command.User.Id} guild={command.GuildId} " +
+            $"пул={pool} голод={hunger} сложность={difficulty} количество={count} " +
+            $"спец='{spec}' ярлык='{label}'");
+
+        if (pool < 1 || pool > VampireDicePool.MaxTotalDice)
+        {
+            await command.RespondAsync(
+                $"Пул должен быть в диапазоне 1..{VampireDicePool.MaxTotalDice}.",
+                ephemeral: true);
+            return true;
+        }
+        if (hunger < 0 || hunger > VampireDicePool.MaxHunger)
+        {
+            await command.RespondAsync(
+                $"Голод должен быть в диапазоне 0..{VampireDicePool.MaxHunger}.",
+                ephemeral: true);
+            return true;
+        }
+        if (hunger > pool)
+        {
+            await command.RespondAsync(
+                $"Голод ({hunger}) не может превышать размер пула ({pool}).",
+                ephemeral: true);
+            return true;
+        }
+        if (count < 1 || count > StrollMaxRolls)
+        {
+            await command.RespondAsync(
+                $"Количество бросков должно быть в диапазоне 1..{StrollMaxRolls}.",
+                ephemeral: true);
+            return true;
+        }
+
+        // Каждая проверка считается независимо по эталону v2 (сверялись с
+        // files/hybrid-roll-v20v5-v2.md): V5-разбиение пула (RollV5) +
+        // гибридный подсчёт с отменой «1», специализацией и V20-ступенями.
+        // При количестве > 1 (толпа) каждая строка — отдельная проверка.
+        var rolls = new List<(V5RollResult Result, HybridRollResult Hybrid)>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var result = VampireDicePool.RollV5(
+                pool, hunger, new SystemRandomAdapter());
+            var hybrid = VampireDicePool.EvaluateHybrid(
+                result.RegularDice ?? Array.Empty<int>(),
+                result.HungerDice ?? Array.Empty<int>(),
+                spec);
+            rolls.Add((result, hybrid));
+        }
+
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_stroll][ROLLED] user={command.User.Id} бросков={count} " +
+            $"пул={pool} голод={hunger} " +
+            $"итоги=[{string.Join(",", rolls.Select(r => r.Hybrid.Total))}] " +
+            $"исходы=[{string.Join(",", rolls.Select(r => r.Hybrid.Outcome))}]");
+
+        // PNG-полоса имеет смысл только для одиночного броска: для толпы
+        // ограничиваемся текстовым перечнем.
+        var strip = count == 1
+            ? VampireDiceImageProvider.BuildStrip(
+                rolls[0].Result.RegularDice ?? Array.Empty<int>(),
+                rolls[0].Result.HungerDice ?? Array.Empty<int>())
+            : null;
+
+        var eb = BuildStrollEmbed(rolls, pool, hunger, difficulty, spec, label, strip != null);
+
+        // Публичный defer строго перед публикацией (как в /vampire_roll):
+        // REST multipart — самая долгая часть пути, её защищает 3-секундное окно.
+        try
+        {
+            await command.DeferAsync();
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Токен истёк — PublishAsync вернёт null и залогирует.
+        }
+
+        var images = new List<FileAttachment>();
+        if (strip is FileAttachment stripFile) images.Add(stripFile);
+
+        var botMessage = await VampireRollChannelPublisher.PublishAsync(
+            command, eb, null, images);
+        if (botMessage == null)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[vampire_stroll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
+            return true;
+        }
+
+        BotLogger.Info(LogCategory.System,
+            $"[vampire_stroll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
+            $"channel={botMessage.Channel.Id} бросков={count} " +
+            $"итоги=[{string.Join(",", rolls.Select(r => r.Hybrid.Total))}]");
+
+        return true;
+    }
+
+    /// <summary>
+    /// Embed быстрого (или массового) броска рассказчика. Формат общий с
+    /// /vampire_roll: картинка кубов сверху (одиночный бросок), разъяснение
+    /// снизу через <see cref="VampireRollOutcomeFormatter.OutcomeLines"/>.
+    /// </summary>
+    private static Embed BuildStrollEmbed(
+        List<(V5RollResult Result, HybridRollResult Hybrid)> rolls,
+        int pool, int hunger, int difficulty, string? spec, string? label,
+        bool hasStrip)
+    {
+        var eb = new EmbedBuilder { Color = new Color(0xC41E3A) };
+
+        if (hasStrip)
+            eb.WithImageUrl("attachment://vampire_roll_strip.png");
+
+        if (!string.IsNullOrWhiteSpace(label))
+            eb.AddField("\u200bПодпись", label, inline: false);
+
+        var poolLines = new List<string>
+        {
+            $"**{pool}** d10" +
+            (hunger > 0
+                ? $" (обычных {pool - hunger}, голода {hunger})"
+                : " (без голода)"),
+        };
+        if (hunger > 0)
+            poolLines.Add("Голод: V5-разбиение пула, возможны кровавые пометки");
+        if (!string.IsNullOrWhiteSpace(spec))
+            poolLines.Add($"Специализация: «{spec}» — каждая «10» даёт +1 успех");
+        eb.AddField("Пул", string.Join("\n", poolLines), inline: false);
+
+        if (rolls.Count == 1)
+        {
+            var outcome = VampireRollOutcomeFormatter.OutcomeLines(rolls[0].Hybrid, difficulty);
+            eb.AddField("Итог", string.Join("\n", outcome), inline: false);
+            eb.Footer = new EmbedFooterBuilder
+            {
+                Text = "Быстрый бросок рассказчика (/vampire_stroll) — без переброса.",
+            };
+        }
+        else
+        {
+            var listText = $"Сложность: **{difficulty}**\n" + BuildStrollRollList(rolls);
+            eb.AddField("Итог по броскам", listText, inline: false);
+
+            var wins = rolls.Count(r => IsStrollSuccess(r.Hybrid.Outcome));
+            var messy = rolls.Count(r => r.Hybrid.Outcome == HybridOutcome.MessyTriumph);
+            var fails = rolls.Count(r => r.Hybrid.Outcome == HybridOutcome.Failure);
+            var botches = rolls.Count(r => r.Hybrid.Outcome == HybridOutcome.Botch);
+            var summary =
+                $"Бросков: **{rolls.Count}** | ✅ успешных: **{wins}** | " +
+                $"❌ неудач: **{fails}** | ⚫ провалов: **{botches}**";
+            if (messy > 0)
+                summary += $"\n🩸 Кровавых триумфов: {messy}";
+            eb.AddField("Сводка", summary, inline: false);
+            eb.Footer = new EmbedFooterBuilder
+            {
+                Text = $"Масс-бросок рассказчика (/vampire_stroll): {rolls.Count} проверок по одному пулу.",
+            };
+        }
+
+        return eb.Build();
+    }
+
+    private static string ShortStrollOutcome(HybridOutcome outcome) => outcome switch
+    {
+        HybridOutcome.MessyTriumph => "🩸 Кровавый триумф",
+        HybridOutcome.MessyFailure => "🩸 Кровавый провал",
+        HybridOutcome.Botch => "⚫ Провал",
+        HybridOutcome.Failure => "❌ Неудача",
+        HybridOutcome.Conditional => "✅ Условный",
+        HybridOutcome.Moderate => "✅ Умеренный",
+        HybridOutcome.Unconditional => "✅ Безусловный",
+        HybridOutcome.Exceptional => "✅ Исключительный",
+        HybridOutcome.Phenomenal => "✅ Феноменальный",
+        _ => outcome.ToString(),
+    };
+
+    private static bool IsStrollSuccess(HybridOutcome outcome) =>
+        outcome is HybridOutcome.Conditional or HybridOutcome.Moderate
+            or HybridOutcome.Unconditional or HybridOutcome.Exceptional
+            or HybridOutcome.Phenomenal or HybridOutcome.MessyTriumph;
+
+    private static string FormatStrollDice(IReadOnlyList<int> dice) =>
+        string.Join("·", dice);
+
+    private static string BuildStrollRollList(
+        List<(V5RollResult Result, HybridRollResult Hybrid)> rolls)
+    {
+        var detailed = new List<string>(rolls.Count);
+        for (var i = 0; i < rolls.Count; i++)
+        {
+            var (result, hybrid) = rolls[i];
+            var line = $"#{i + 1} [{FormatStrollDice(result.RegularDice ?? Array.Empty<int>())}]";
+            if ((result.HungerDice?.Length ?? 0) > 0)
+                line += $", гол [{FormatStrollDice(result.HungerDice ?? Array.Empty<int>())}]";
+            line += $" → {hybrid.Total}: {ShortStrollOutcome(hybrid.Outcome)}";
+            detailed.Add(line);
+        }
+        var text = string.Join("\n", detailed);
+        if (text.Length <= 1000) return text;
+
+        // Встраиваемое поле ограничено 1024 символами — при переполнении
+        // переходим на компактный формат без значений кубов.
+        var compact = new List<string>(rolls.Count);
+        for (var i = 0; i < rolls.Count; i++)
+            compact.Add(
+                $"#{i + 1} → {rolls[i].Hybrid.Total}: {ShortStrollOutcome(rolls[i].Hybrid.Outcome)}");
+        return string.Join("\n", compact);
     }
 
     // ──────────────────────────────────────────────────────────────────
