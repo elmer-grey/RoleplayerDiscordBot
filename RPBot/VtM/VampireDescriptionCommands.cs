@@ -10,9 +10,11 @@ namespace RPBot.VtM;
 /// CustomId: <c>vtm_desc:&lt;action&gt;:&lt;characterId&gt;</c>.
 /// </summary>
 /// <remarks>
-/// <item><b>Изменить</b> — текстовый ввод Bio в DM (не модалка).
-/// Сейчас также есть ветка для смены аватарки отдельным сообщением —
-/// план Батча Б, шаг 2.</item>
+/// <item><b>Изменить</b> — текстовый ввод Bio в DM (не модалка).</item>
+/// <item><b>Изменить инвентарь</b> / <b>Изменить факты</b> — текстовый ввод
+/// приватных блоков «Инвентарь» / «Известные факты» в DM (блок H). Эти блоки
+/// видны только в DM-«Описание», на сервере не публикуются.</item>
+/// <item>Также есть ветка смены аватарки отдельным сообщением.</item>
 /// </remarks>
 public sealed class VampireDescriptionCommands
 {
@@ -49,7 +51,18 @@ public sealed class VampireDescriptionCommands
         switch (action)
         {
             case VampireDescriptionComponents.DescriptionAction.Edit:
-                await BeginBioEditAsync(component, character);
+                await BeginFieldEditAsync(
+                    component, character, BioEditTarget.Bio);
+                return;
+
+            case VampireDescriptionComponents.DescriptionAction.EditInventory:
+                await BeginFieldEditAsync(
+                    component, character, BioEditTarget.Inventory);
+                return;
+
+            case VampireDescriptionComponents.DescriptionAction.EditFacts:
+                await BeginFieldEditAsync(
+                    component, character, BioEditTarget.KnownFacts);
                 return;
 
             case VampireDescriptionComponents.DescriptionAction.ChangeAvatar:
@@ -117,19 +130,28 @@ public sealed class VampireDescriptionCommands
     }
 
     /// <summary>
-    /// Начать процесс редактирования Bio (и опционально — аватарки) в DM:
-    /// прислать подсказку с текущим значением, зарегистрировать ожидание.
+    /// Начать процесс редактирования текстового поля (описание / инвентарь /
+    /// известные факты) в DM: прислать подсказку с текущим значением,
+    /// зарегистрировать ожидание.
     /// </summary>
-    private static async Task BeginBioEditAsync(
-        SocketMessageComponent component, VampireCharacter character)
+    private static async Task BeginFieldEditAsync(
+        SocketMessageComponent component, VampireCharacter character, BioEditTarget target)
     {
         var guildId = component.GuildId!.Value;
         var userId = component.User.Id;
         var user = component.User;
 
+        var current = target switch
+        {
+            BioEditTarget.Inventory => character.Inventory ?? "",
+            BioEditTarget.KnownFacts => character.KnownFacts ?? "",
+            _ => character.Bio ?? "",
+        };
+        var (fieldTitle, fieldName, limit) = FieldInfo(target);
+
         // Зарегистрировать ожидание ДО отправки подсказки, чтобы игрок не
         // успел отправить текст раньше, чем мы зашли в TryHandleBioEditMessageAsync.
-        VampireBioEditRegistry.Instance.Begin(userId, guildId, character.CharacterId, character.Bio ?? "");
+        VampireBioEditRegistry.Instance.Begin(userId, guildId, character.CharacterId, current, target);
 
         IDMChannel? dm = null;
         try { dm = await user.CreateDMChannelAsync(); }
@@ -143,15 +165,15 @@ public sealed class VampireDescriptionCommands
             return;
         }
 
-        var preview = (character.Bio ?? "").Trim();
+        var preview = current.Trim();
         var previewBlock = string.IsNullOrEmpty(preview)
-            ? "_(сейчас описание пустое)_"
+            ? "_(сейчас поле пустое)_"
             : (preview.Length <= 1800
                 ? preview
                 : preview.Substring(0, 1799) + "…");
         var prompt =
-            "✏️ **Изменение описания**\n\n" +
-            "Отправьте в это ЛС новый текст для поля «Описание» (до 4000 символов).\n" +
+            $"✏️ **{fieldTitle}**\n\n" +
+            $"Отправьте в это ЛС новый текст для {fieldName} (до {limit} символов).\n" +
             "Текущее значение:\n" +
             "```\n" + previewBlock + "\n```\n" +
             "_(Если хотите отменить — пришлите `отмена` или подождите 5 минут.)_";
@@ -170,8 +192,19 @@ public sealed class VampireDescriptionCommands
         }
 
         await component.RespondAsync(
-            "📨 Открыл ЛС. Пришлите туда новый текст для описания.",
+            "📨 Открыл ЛС. Пришлите туда новый текст.",
             ephemeral: true);
     }
+
+    /// <summary>
+    /// Человекочитаемые названия и лимит длины текстового поля:
+    /// Bio — 4000, инвентарь/факты — 1000 (лимит поля embed 1024).
+    /// </summary>
+    internal static (string Title, string Name, int Limit) FieldInfo(BioEditTarget target) => target switch
+    {
+        BioEditTarget.Inventory => ("Изменение инвентаря", "поля «Инвентарь»", VampireDescriptionEmbed.MaxInventoryLength),
+        BioEditTarget.KnownFacts => ("Изменение известных фактов", "блока «Известные факты»", VampireDescriptionEmbed.MaxKnownFactsLength),
+        _ => ("Изменение описания", "поля «Описание»", VampireDescriptionEmbed.MaxBioLength),
+    };
 }
 

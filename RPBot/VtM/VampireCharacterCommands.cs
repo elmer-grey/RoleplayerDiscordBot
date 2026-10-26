@@ -1033,7 +1033,9 @@ internal sealed class VampireCharacterCommands
         // (embed «Описание» = Bio + ThumbnailUrl-аватар; null, если пусты).
         // По содержимому это дубликат DM-блока «Описание», чтобы на сервере
         // не приходилось отдельно звать бота в личку.
-        var desc = VampireDescriptionEmbed.Build(character);
+        // Приватные блоки «Инвентарь»/«Известные факты» на сервер не выводятся —
+        // они видны только в личном блоке «Описание».
+        var desc = VampireDescriptionEmbed.Build(character, includePrivate: false);
         if (desc != null)
             await command.Channel.SendMessageAsync(embed: desc);
 

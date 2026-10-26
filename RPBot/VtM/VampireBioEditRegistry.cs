@@ -22,13 +22,23 @@ public sealed class VampireBioEditRegistry
 
     /// <summary>Начать Bio-edit для пользователя. Перезаписывает предыдущее.</summary>
     public void Begin(ulong userId, ulong guildId, Guid characterId, string currentBio)
+        => Begin(userId, guildId, characterId, currentBio, BioEditTarget.Bio);
+
+    /// <summary>
+    /// Начать edit-ожидание текста для поля <paramref name="target"/>
+    /// (Био, инвентарь или известные факты). Перезаписывает предыдущее.
+    /// </summary>
+    public void Begin(
+        ulong userId, ulong guildId, Guid characterId,
+        string currentText, BioEditTarget target)
     {
         _byUser[userId] = new BioEditState
         {
             UserId = userId,
             GuildId = guildId,
             CharacterId = characterId,
-            CurrentBio = currentBio,
+            CurrentBio = currentText,
+            Target = target,
             StartedAtUtc = DateTimeOffset.UtcNow,
             Stage = BioEditStage.AwaitingText,
         };
@@ -78,6 +88,19 @@ public enum BioEditStage
 }
 
 /// <summary>
+/// Какое текстовое поле персонажа ждём в режиме AwaitingText.
+/// </summary>
+public enum BioEditTarget
+{
+    /// <summary>Описание (Bio) — после ввода дополнительно предлагают аватарку.</summary>
+    Bio,
+    /// <summary>Инвентарь (приватный блок DM-«Описание»).</summary>
+    Inventory,
+    /// <summary>Известные факты (приватный блок DM-«Описание»).</summary>
+    KnownFacts,
+}
+
+/// <summary>
 /// Состояние одного Bio-edit.
 /// </summary>
 public sealed class BioEditState
@@ -86,6 +109,8 @@ public sealed class BioEditState
     public ulong GuildId { get; set; }
     public Guid CharacterId { get; set; }
     public string CurrentBio { get; set; } = "";
+    /// <summary>Какое поле ждём (<see cref="BioEditStage.AwaitingText"/>).</summary>
+    public BioEditTarget Target { get; set; } = BioEditTarget.Bio;
     public DateTimeOffset StartedAtUtc { get; set; }
     public BioEditStage Stage { get; set; }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using RPBot.VtM;
 using Xunit;
 
@@ -135,5 +136,77 @@ public class VampireDescriptionEmbedTests
         var embed = VampireDescriptionEmbed.Build(NewCharacter());
         Assert.NotNull(embed!.Footer);
         Assert.Contains("Описание", embed.Footer!.ToString());
+    }
+
+    // ===== Блок H: приватные «Инвентарь» / «Известные факты» =====
+
+    [Fact]
+    public void Build_Default_IncludesPrivateBlocks()
+    {
+        var c = NewCharacter();
+        c.Inventory = "Кинжал, аптечка";
+        c.KnownFacts = "Знает логово сирены";
+        var embed = VampireDescriptionEmbed.Build(c); // includePrivate default true
+        Assert.NotNull(embed);
+        var inv = embed!.Fields.First(f => f.Name.Contains("Инвентарь"));
+        var facts = embed.Fields.First(f => f.Name.Contains("Известные факты"));
+        Assert.Contains("Кинжал, аптечка", inv.Value.ToString());
+        Assert.Contains("Знает логово сирены", facts.Value.ToString());
+    }
+
+    [Fact]
+    public void Build_Default_EmptyPrivateBlocksShowPlaceholder()
+    {
+        var embed = VampireDescriptionEmbed.Build(NewCharacter());
+        Assert.NotNull(embed);
+        var inv = embed!.Fields.First(f => f.Name.Contains("Инвентарь"));
+        var facts = embed.Fields.First(f => f.Name.Contains("Известные факты"));
+        Assert.Contains("пусто", inv.Value.ToString()!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("пусто", facts.Value.ToString()!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Build_PublicExcludesPrivateBlocks()
+    {
+        var c = NewCharacter();
+        c.Inventory = "Кинжал, аптечка";
+        c.KnownFacts = "Знает логово сирены";
+        var embed = VampireDescriptionEmbed.Build(c, includePrivate: false);
+        Assert.NotNull(embed);
+        Assert.DoesNotContain(embed!.Fields, f => f.Name.Contains("Инвентарь"));
+        Assert.DoesNotContain(embed.Fields, f => f.Name.Contains("Известные факты"));
+    }
+
+    [Fact]
+    public void Build_InventoryOnly_Private_ReturnsEmbed_PublicNull()
+    {
+        var c = NewCharacter();
+        c.Bio = "";
+        c.AvatarUrl = "";
+        c.Inventory = "Кинжал";
+        // В DM-виде блок есть за счёт инвентаря.
+        Assert.NotNull(VampireDescriptionEmbed.Build(c));
+        // Публично — ничего (нет Bio/аватара/приватных).
+        Assert.Null(VampireDescriptionEmbed.Build(c, includePrivate: false));
+    }
+
+    [Fact]
+    public void Build_LongInventory_TruncatedToLimit()
+    {
+        var c = NewCharacter();
+        c.Inventory = new string('ы', 1200);
+        var embed = VampireDescriptionEmbed.Build(c);
+        var inv = embed!.Fields.First(f => f.Name.Contains("Инвентарь"));
+        Assert.True(inv.Value.ToString()!.Length <= VampireDescriptionEmbed.MaxInventoryLength);
+    }
+
+    [Fact]
+    public void Build_LongKnownFacts_TruncatedToLimit()
+    {
+        var c = NewCharacter();
+        c.KnownFacts = new string('ы', 1200);
+        var embed = VampireDescriptionEmbed.Build(c);
+        var facts = embed.Fields.First(f => f.Name.Contains("Известные факты"));
+        Assert.True(facts.Value.ToString()!.Length <= VampireDescriptionEmbed.MaxKnownFactsLength);
     }
 }

@@ -20,10 +20,14 @@ public static class VampireDescriptionComponents
     /// <summary>Действие под блоком «Описание».</summary>
     public enum DescriptionAction
     {
-        /// <summary>Открыть модальное окно редактирования Bio.</summary>
+        /// <summary>Текстовый ввод Bio в DM.</summary>
         Edit,
         /// <summary>Начать процесс смены аватарки (ожидание вложения в DM).</summary>
         ChangeAvatar,
+        /// <summary>Текстовый ввод инвентаря в DM (приватный блок).</summary>
+        EditInventory,
+        /// <summary>Текстовый ввод «Известные факты» в DM (приватный блок).</summary>
+        EditFacts,
     }
 
     public static MessageComponent Build(VampireCharacter c)
@@ -35,6 +39,8 @@ public static class VampireDescriptionComponents
         return new ComponentBuilder()
             .WithButton(            "Изменить биографию", BuildId(DescriptionAction.Edit, c.CharacterId), ButtonStyle.Primary)
             .WithButton("Изменить аватарку", BuildId(DescriptionAction.ChangeAvatar, c.CharacterId), ButtonStyle.Secondary)
+            .WithButton("🎒 Изменить инвентарь", BuildId(DescriptionAction.EditInventory, c.CharacterId), ButtonStyle.Secondary)
+            .WithButton("📜 Изменить факты", BuildId(DescriptionAction.EditFacts, c.CharacterId), ButtonStyle.Secondary)
             .Build();
     }
 
@@ -61,6 +67,8 @@ public static class VampireDescriptionComponents
     {
         DescriptionAction.Edit          => "edit",
         DescriptionAction.ChangeAvatar  => "avatar",
+        DescriptionAction.EditInventory => "inventory",
+        DescriptionAction.EditFacts     => "facts",
         _ => throw new ArgumentOutOfRangeException(nameof(a), a, null),
     };
 
@@ -68,9 +76,11 @@ public static class VampireDescriptionComponents
     {
         switch (s)
         {
-            case "edit":    action = DescriptionAction.Edit;         return true;
-            case "avatar":  action = DescriptionAction.ChangeAvatar; return true;
-            default:        action = default;                       return false;
+            case "edit":      action = DescriptionAction.Edit;         return true;
+            case "avatar":    action = DescriptionAction.ChangeAvatar; return true;
+            case "inventory": action = DescriptionAction.EditInventory; return true;
+            case "facts":     action = DescriptionAction.EditFacts;     return true;
+            default:          action = default;                        return false;
         }
     }
 }

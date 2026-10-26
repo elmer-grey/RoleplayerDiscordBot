@@ -22,13 +22,15 @@ public class VampireDescriptionComponentsTests
     }
 
     [Fact]
-    public void Build_HasTwoButtons_BioAndAvatar()
+    public void Build_HasFourButtons_BioAvatarInventoryFacts()
     {
         var c = NewCharacter();
         var (_, buttons) = Unwrap(VampireDescriptionComponents.Build(c));
-        Assert.Equal(2, buttons.Length);
+        Assert.Equal(4, buttons.Length);
         Assert.Equal("Изменить биографию", buttons[0].Label);
         Assert.Equal("Изменить аватарку", buttons[1].Label);
+        Assert.Equal("🎒 Изменить инвентарь", buttons[2].Label);
+        Assert.Equal("📜 Изменить факты", buttons[3].Label);
     }
 
     [Fact]
@@ -57,10 +59,13 @@ public class VampireDescriptionComponentsTests
     public void Parse_Roundtrip_PreservesActionAndId()
     {
         var id = Guid.NewGuid();
-        var cid = VampireDescriptionComponents.BuildId(VampireDescriptionComponents.DescriptionAction.Edit, id);
-        Assert.True(VampireDescriptionComponents.TryParse(cid, out var action, out var parsedId));
-        Assert.Equal(VampireDescriptionComponents.DescriptionAction.Edit, action);
-        Assert.Equal(id, parsedId);
+        foreach (var action in Enum.GetValues<VampireDescriptionComponents.DescriptionAction>())
+        {
+            var cid = VampireDescriptionComponents.BuildId(action, id);
+            Assert.True(VampireDescriptionComponents.TryParse(cid, out var parsedAction, out var parsedId));
+            Assert.Equal(action, parsedAction);
+            Assert.Equal(id, parsedId);
+        }
     }
 
     [Fact]

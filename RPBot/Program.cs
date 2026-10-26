@@ -8808,7 +8808,7 @@ private static async Task<bool> HandleBioEditTextAsync(
     if (string.Equals(raw, "отмена", StringComparison.OrdinalIgnoreCase))
     {
         VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("❌ Изменение описания отменено.");
+        var ack = await dm.SendMessageAsync("❌ Изменение отменено.");
         WizardMessageCleaner.ScheduleAsync(ack, 10);
         return true;
     }
@@ -8816,7 +8816,7 @@ private static async Task<bool> HandleBioEditTextAsync(
     {
         // Пустое сообщение (например, attach без текста) — попросим текст.
         var ask = await dm.SendMessageAsync(
-            "Пришлите текст описания одним сообщением, или `отмена`.");
+            "Пришлите текст одним сообщением, или `отмена`.");
         WizardMessageCleaner.ScheduleAsync(ask, 30);
         return true;
     }
@@ -8839,6 +8839,31 @@ private static async Task<bool> HandleBioEditTextAsync(
         return true;
     }
 
+    // === Приватные блоки: «Инвентарь» / «Известные факты» ===
+    if (state.Target == BioEditTarget.Inventory || state.Target == BioEditTarget.KnownFacts)
+    {
+        var limit = state.Target == BioEditTarget.Inventory
+            ? VampireDescriptionEmbed.MaxInventoryLength
+            : VampireDescriptionEmbed.MaxKnownFactsLength;
+        var value = raw.Length > limit ? raw.Substring(0, limit) : raw;
+        if (state.Target == BioEditTarget.Inventory)
+            character.Inventory = value;
+        else
+            character.KnownFacts = value;
+
+        await storage.UpsertAsync(character);
+        await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
+
+        VampireBioEditRegistry.Instance.Cancel(state.UserId);
+        var ack = await dm.SendMessageAsync(
+            state.Target == BioEditTarget.Inventory
+                ? "✅ Инвентарь сохранён."
+                : "✅ Известные факты сохранены.");
+        WizardMessageCleaner.ScheduleAsync(ack, 10);
+        return true;
+    }
+
+    // === Bio ===
     character.Bio = raw.Length > VampireDescriptionEmbed.MaxBioLength
         ? raw.Substring(0, VampireDescriptionEmbed.MaxBioLength)
         : raw;

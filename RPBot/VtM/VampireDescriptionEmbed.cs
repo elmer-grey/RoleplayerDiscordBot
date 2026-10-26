@@ -20,12 +20,22 @@ public static class VampireDescriptionEmbed
     /// <summary>Максимальная длина Bio (≤ Discord EmbedBuilder.MaxDescriptionLength).</summary>
     public const int MaxBioLength = 4000;
 
+    /// <summary>Максимальная длина инвентаря (лимит поля embed 1024).</summary>
+    public const int MaxInventoryLength = 1000;
+
+    /// <summary>Максимальная длина «Известных фактов» (лимит поля embed 1024).</summary>
+    public const int MaxKnownFactsLength = 1000;
+
     /// <summary>
     /// Собрать embed описания персонажа.
     /// </summary>
     /// <param name="c">Персонаж.</param>
+    /// <param name="includePrivate">
+    /// Включать приватные блоки «Инвентарь» и «Известные факты» (видны только
+    /// в DM-листе). В публичный embed на сервере блоки НЕ включаются.
+    /// </param>
     /// <returns>Готовый embed или <c>null</c>, если нет ни Bio, ни аватара.</returns>
-    public static Embed? Build(VampireCharacter c)
+    public static Embed? Build(VampireCharacter c, bool includePrivate = true)
     {
         if (c == null) throw new ArgumentNullException(nameof(c));
 
@@ -33,8 +43,11 @@ public static class VampireDescriptionEmbed
         bool hasAvatar = !string.IsNullOrWhiteSpace(c.AvatarUrl)
                          && Uri.TryCreate(c.AvatarUrl, UriKind.Absolute, out var uri)
                          && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+        var hasPrivate = includePrivate
+            && (!string.IsNullOrWhiteSpace(c.Inventory)
+                || !string.IsNullOrWhiteSpace(c.KnownFacts));
 
-        if (!hasBio && !hasAvatar) return null;
+        if (!hasBio && !hasAvatar && !hasPrivate) return null;
 
         var eb = new EmbedBuilder
         {
@@ -69,6 +82,27 @@ public static class VampireDescriptionEmbed
             {
                 Name = "════════ Идентификация ════════",
                 Value = headerParts.ToString().TrimEnd(),
+                IsInline = false,
+            });
+        }
+
+        // Приватные блоки (блок H): только в DM, на сервер не публикуются.
+        if (includePrivate)
+        {
+            eb.AddField(new EmbedFieldBuilder
+            {
+                Name = "════════ 🎒 Инвентарь ════════",
+                Value = string.IsNullOrWhiteSpace(c.Inventory)
+                    ? "_(пусто — нажми «🎒 Изменить инвентарь»)_"
+                    : Truncate(c.Inventory.Trim(), MaxInventoryLength),
+                IsInline = false,
+            });
+            eb.AddField(new EmbedFieldBuilder
+            {
+                Name = "════════ 📜 Известные факты ════════",
+                Value = string.IsNullOrWhiteSpace(c.KnownFacts)
+                    ? "_(пусто — нажми «📜 Изменить факты»)_"
+                    : Truncate(c.KnownFacts.Trim(), MaxKnownFactsLength),
                 IsInline = false,
             });
         }
