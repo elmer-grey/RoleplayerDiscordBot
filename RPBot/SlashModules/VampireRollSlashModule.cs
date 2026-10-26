@@ -32,6 +32,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     {
         "vampire_roll",
         "vampire_stroll",
+        "vampire_stpreset",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -131,16 +132,27 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             // /vampire_stroll — быстрый бросок рассказчика (блок A ST-инструментария):
             // пул N d10 безо всякой привязки к персонажу. Подсчёт — тот же гибрид
             // v2 (эталон files/hybrid-roll-v20v5-v2.md); голод по умолчанию
-            // выключен — у NPC и «служебных» проверок его нет.
+            // выключен — у NPC и «служебных» проверок его нет. Пресет (блок B)
+            // подставляет значения пул/голод/сложность/спец/ярлык; явные опции
+            // перекрывают пресет.
             new SlashCommandBuilder()
                 .WithName("vampire_stroll")
                 .WithDescription(
                     "Быстрый бросок рассказчика: N d10 без персонажа (гибрид V20+V5).")
                 .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("пресет")
+                    .WithDescription(
+                        "Пресет с заготовкой пул/голод/сложность/спец/ярлык. " +
+                        "Явные опции перекрывают его. /vampire_stpreset — управление.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)
+                    .WithAutocomplete(true))
+                .AddOption(new SlashCommandOptionBuilder()
                     .WithName("пул")
-                    .WithDescription("Сколько d10 кинуть (1..30).")
+                    .WithDescription(
+                        "Сколько d10 кинуть (1..30). Можно не указывать, если выбран пресет.")
                     .WithType(ApplicationCommandOptionType.Integer)
-                    .WithRequired(true))
+                    .WithRequired(false))
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("голод")
                     .WithDescription(
@@ -177,6 +189,56 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithName("ярлык")
                     .WithDescription("Свободная подпись (например, «Толпа разбегается»).")
                     .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false)),
+
+            // /vampire_stpreset — управление пресетами быстрого броска (блок B
+            // ST-инструментария): добавить/показать/удалить заготовки
+            // пул/голод/сложность/спец/ярлык для /vampire_stroll. Пресеты
+            // общие на сервере, без проверок прав (решение владельца).
+            new SlashCommandBuilder()
+                .WithName("vampire_stpreset")
+                .WithDescription(
+                    "Пресеты быстрого броска: заготовки пул/голод/сложность/спец/ярлык для /vampire_stroll.")
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("действие")
+                    .WithDescription("Что сделать с пресетами.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(true)
+                    .AddChoice("добавить/обновить", "add")
+                    .AddChoice("список", "list")
+                    .AddChoice("удалить", "del"))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("имя")
+                    .WithDescription(
+                        "Имя пресета (например, «Взлом двери»). Для списка — фильтр по подстроке.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("пул")
+                    .WithDescription("Сколько d10 (1..30). Обязательно для «добавить/обновить».")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("голод")
+                    .WithDescription(
+                        "Кубы голода V5 из пула (0..5). Если не указано — 0 (без голода).")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("сложность")
+                    .WithDescription(
+                        "Сложность проверки (2..10). Если не указана — 6 (стандартная).")
+                    .WithType(ApplicationCommandOptionType.Integer)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("специализация")
+                    .WithDescription("Специализация V20: каждая «10» даёт +1 успех.")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("ярлык")
+                    .WithDescription("Свободная подпись броска (например, «Погоня»).")
+                    .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false))
         };
     }
@@ -189,6 +251,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             {
                 "vampire_roll" => await HandleRollAsync(command),
                 "vampire_stroll" => await HandleStrollAsync(command),
+                "vampire_stpreset" => await HandleStPresetAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -214,19 +277,51 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
-        TryGetInt(command, "пул", out var pool);
-        TryGetInt(command, "голод", out var hunger);
-        TryGetInt(command, "сложность", out var difficulty);
-        if (difficulty == 0) difficulty = 6;
+        var poolGiven = TryGetInt(command, "пул", out var pool);
+        var hungerGiven = TryGetInt(command, "голод", out var hunger);
+        var difficultyGiven = TryGetInt(command, "сложность", out var difficulty);
         TryGetInt(command, "количество", out var count);
         if (count == 0) count = 1;
         var spec = TryGetString(command, "специализация")?.Trim();
         var label = TryGetString(command, "ярлык")?.Trim();
+        var presetName = TryGetString(command, "пресет")?.Trim();
+
+        // Пресет (блок B): не указанные явно опции берутся из заготовки.
+        // Явные опции пользователя всегда перекрывают пресет.
+        StPreset? preset = null;
+        if (!string.IsNullOrEmpty(presetName))
+        {
+            if (!command.GuildId.HasValue)
+            {
+                await command.RespondAsync(
+                    "Пресеты хранятся на сервере — в ЛС используйте опции напрямую.",
+                    ephemeral: true);
+                return true;
+            }
+            var presetStore = new VampireStPresetIndex(command.GuildId.Value);
+            await presetStore.LoadAsync();
+            preset = presetStore.Get(presetName);
+            if (preset == null)
+            {
+                await command.RespondAsync(
+                    $"Пресет «{presetName}» не найден. " +
+                    "Список: /vampire_stpreset, действие «список».",
+                    ephemeral: true);
+                return true;
+            }
+            if (!poolGiven) pool = preset.Pool;
+            if (!hungerGiven) hunger = preset.Hunger;
+            if (!difficultyGiven) difficulty = preset.Difficulty;
+            if (string.IsNullOrEmpty(spec)) spec = preset.Specialization;
+            if (string.IsNullOrEmpty(label)) label = preset.Label;
+        }
+
+        if (difficulty == 0) difficulty = 6;
 
         BotLogger.Info(LogCategory.System,
             $"[vampire_stroll][INPUT] user={command.User.Id} guild={command.GuildId} " +
             $"пул={pool} голод={hunger} сложность={difficulty} количество={count} " +
-            $"спец='{spec}' ярлык='{label}'");
+            $"спец='{spec}' ярлык='{label}' пресет='{preset?.Name ?? "-"}'");
 
         if (pool < 1 || pool > VampireDicePool.MaxTotalDice)
         {
@@ -430,6 +525,200 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             compact.Add(
                 $"#{i + 1} → {rolls[i].Hybrid.Total}: {ShortStrollOutcome(rolls[i].Hybrid.Outcome)}");
         return string.Join("\n", compact);
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    //  /vampire_stpreset — пресеты быстрого броска (блок B ST-инструментария)
+    // ──────────────────────────────────────────────────────────────────
+
+    /// <summary>Ограничение длины имени пресета (чтобы list читался).</summary>
+    private const int StPresetNameLimit = 64;
+
+    /// <summary>Сколько пресетов показывать в «список» без обреза.</summary>
+    private const int StPresetListLimit = 25;
+
+    private async Task<bool> HandleStPresetAsync(SocketSlashCommand command)
+    {
+        // Пресеты хранятся в файле гильдии — вне сервера им некуда записаться.
+        if (!command.GuildId.HasValue)
+        {
+            await command.RespondAsync(
+                "Пресеты быстрых бросков хранятся на сервере. Вызови команду в канале.",
+                ephemeral: true);
+            return true;
+        }
+
+        var action = TryGetString(command, "действие") ?? "list";
+        var name = TryGetString(command, "имя")?.Trim() ?? "";
+
+        var store = new VampireStPresetIndex(command.GuildId.Value);
+        await store.LoadAsync();
+
+        switch (action)
+        {
+            case "add":
+                {
+                    if (string.IsNullOrEmpty(name))
+                    {
+                        await command.RespondAsync(
+                            "Укажи имя пресета (опция «имя»).",
+                            ephemeral: true);
+                        return true;
+                    }
+                    if (name.Length > StPresetNameLimit)
+                    {
+                        await command.RespondAsync(
+                            $"Имя пресета не длиннее {StPresetNameLimit} символов.",
+                            ephemeral: true);
+                        return true;
+                    }
+
+                    var poolGiven = TryGetInt(command, "пул", out var pool);
+                    if (!poolGiven)
+                    {
+                        await command.RespondAsync(
+                            "Для добавления пресета укажи пул (опция «пул», 1..30).",
+                            ephemeral: true);
+                        return true;
+                    }
+                    TryGetInt(command, "голод", out var hunger);
+                    TryGetInt(command, "сложность", out var difficulty);
+                    if (difficulty == 0) difficulty = 6;
+                    var spec = TryGetString(command, "специализация")?.Trim() ?? "";
+                    var label = TryGetString(command, "ярлык")?.Trim() ?? "";
+
+                    if (pool < 1 || pool > VampireDicePool.MaxTotalDice)
+                    {
+                        await command.RespondAsync(
+                            $"Пул должен быть в диапазоне 1..{VampireDicePool.MaxTotalDice}.",
+                            ephemeral: true);
+                        return true;
+                    }
+                    if (hunger < 0 || hunger > VampireDicePool.MaxHunger)
+                    {
+                        await command.RespondAsync(
+                            $"Голод должен быть в диапазоне 0..{VampireDicePool.MaxHunger}.",
+                            ephemeral: true);
+                        return true;
+                    }
+                    if (hunger > pool)
+                    {
+                        await command.RespondAsync(
+                            $"Голод ({hunger}) не может превышать пул ({pool}).",
+                            ephemeral: true);
+                        return true;
+                    }
+                    if (difficulty < 2 || difficulty > 10)
+                    {
+                        await command.RespondAsync(
+                            "Сложность должна быть в диапазоне 2..10.",
+                            ephemeral: true);
+                        return true;
+                    }
+                    if (spec.Length > 100 || label.Length > 100)
+                    {
+                        await command.RespondAsync(
+                            "Специализация и ярлык — не длиннее 100 символов каждый.",
+                            ephemeral: true);
+                        return true;
+                    }
+
+                    await store.AddAsync(new StPreset
+                    {
+                        Name = name,
+                        Pool = pool,
+                        Hunger = hunger,
+                        Difficulty = difficulty,
+                        Specialization = spec,
+                        Label = label,
+                    });
+
+                    BotLogger.Info(LogCategory.System,
+                        $"[vampire_stpreset][SAVED] user={command.User.Id} " +
+                        $"guild={command.GuildId} имя='{name}' пул={pool} голод={hunger} " +
+                        $"сложность={difficulty} спец='{spec}' ярлык='{label}'");
+
+                    var parts = $"пул **{pool}**";
+                    parts += hunger > 0 ? $" (голод **{hunger}**)" : " (без голода)";
+                    parts += $", сложность **{difficulty}**";
+                    if (spec.Length > 0) parts += $", спец «{spec}»";
+                    if (label.Length > 0) parts += $", ярлык «{label}»";
+                    await command.RespondAsync(
+                        $"Пресет «{name}» сохранён: {parts}. " +
+                        $"Вызов: /vampire_stroll, пресет: \"{name}\".",
+                        ephemeral: true);
+                    return true;
+                }
+
+            case "del":
+                {
+                    if (string.IsNullOrEmpty(name))
+                    {
+                        await command.RespondAsync(
+                            "Укажи имя пресета для удаления (опция «имя»).",
+                            ephemeral: true);
+                        return true;
+                    }
+                    var removed = await store.DeleteAsync(name);
+                    if (!removed)
+                    {
+                        await command.RespondAsync(
+                            $"Пресет «{name}» не найден. Список: действие «список».",
+                            ephemeral: true);
+                        return true;
+                    }
+                    BotLogger.Info(LogCategory.System,
+                        $"[vampire_stpreset][DELETED] user={command.User.Id} " +
+                        $"guild={command.GuildId} имя='{name}'");
+                    await command.RespondAsync(
+                        $"Пресет «{name}» удалён.", ephemeral: true);
+                    return true;
+                }
+
+            default:
+                {
+                    var all = store.GetAll();
+                    var filtered = all.Values
+                        .Where(p => string.IsNullOrEmpty(name)
+                                    || p.Name.Contains(name, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    if (filtered.Count == 0)
+                    {
+                        await command.RespondAsync(
+                            string.IsNullOrEmpty(name)
+                                ? "Пресетов пока нет. Добавь: действие «добавить/обновить», " +
+                                  "имя и пул; остальные опции — по вкусу."
+                                : $"Ни один пресет не подходит под фильтр «{name}».",
+                            ephemeral: true);
+                        return true;
+                    }
+
+                    var lines = filtered
+                        .Take(StPresetListLimit)
+                        .Select(FormatStPresetLine)
+                        .ToList();
+                    if (filtered.Count > StPresetListLimit)
+                        lines.Add($"…и ещё {filtered.Count - StPresetListLimit} — уточни фильтром (опция «имя»).");
+
+                    await command.RespondAsync(
+                        $"Пресеты быстрого броска ({filtered.Count}):\n" + string.Join("\n", lines),
+                        ephemeral: true);
+                    return true;
+                }
+        }
+    }
+
+    /// <summary>Одна строка списка пресетов: имя — пул (голод), сложность, спец, ярлык.</summary>
+    private static string FormatStPresetLine(StPreset p)
+    {
+        var line = $"**{p.Name}** — пул {p.Pool}";
+        line += p.Hunger > 0 ? $" (голод {p.Hunger})" : " (без голода)";
+        line += $", сложность {p.Difficulty}";
+        if (!string.IsNullOrEmpty(p.Specialization)) line += $", спец «{p.Specialization}»";
+        if (!string.IsNullOrEmpty(p.Label)) line += $", ярлык «{p.Label}»";
+        return line;
     }
 
     // ──────────────────────────────────────────────────────────────────

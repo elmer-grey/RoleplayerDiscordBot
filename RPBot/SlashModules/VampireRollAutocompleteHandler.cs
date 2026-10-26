@@ -20,6 +20,7 @@ namespace RPBot.SlashModules;
 ///   <item><c>/vampire_maneuver</c> — поле <c>name</c>.</item>
 ///   <item><c>/vampire_weapon</c> — поле <c>name</c>.</item>
 ///   <item><c>/vampire_armor</c> — поле <c>name</c>.</item>
+///   <item><c>/vampire_stroll</c> — опция «пресет» (имена из файла гильдии).</item>
 /// </list>
 /// </para>
 /// <para>Подключение: <c>Program.cs</c> подписывается на
@@ -330,12 +331,37 @@ public static class VampireRollAutocompleteHandler
         try
         {
             if (interaction?.Data?.CommandName is not (
-                "vampire_roll" or "vampire_damage" or
+                "vampire_roll" or "vampire_damage" or "vampire_stroll" or
                 "vampire_maneuver" or "vampire_weapon" or "vampire_armor"))
                 return; // нас не звали
 
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
+
+            // Пресеты быстрого броска (/vampire_stroll, опция «пресет»): имена
+            // из файла гильдии. Отдельная ветка, потому что загрузка стор-а
+            // асинхронна, а общий конвейер Suggest синхронный.
+            if (interaction.Data.CommandName == "vampire_stroll"
+                && focused.Name == "пресет"
+                && interaction.GuildId.HasValue)
+            {
+                var presetStore = new VampireStPresetIndex(interaction.GuildId.Value);
+                await presetStore.LoadAsync();
+                var lowered = (focused.Value?.ToString() ?? "").Trim();
+                var presetResults = presetStore.GetAll().Values
+                    .Where(p => lowered.Length == 0
+                                || p.Name.StartsWith(lowered, StringComparison.OrdinalIgnoreCase)
+                                || p.Name.Contains(lowered, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                    .Take(DiscordAutocompleteLimit)
+                    .Select(p => new AutocompleteResult(p.Name, p.Name))
+                    .ToList();
+                await interaction.RespondAsync(presetResults);
+                return;
+            }
+
+            if (interaction.Data.CommandName == "vampire_stroll")
+                return; // другие поля stroll автокомплит не используют
 
             // Сбрасываем контекст специализаций и заполняем заново —
             // на случай если ранее поле специализации уже запрашивалось.
