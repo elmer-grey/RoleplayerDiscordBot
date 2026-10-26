@@ -1321,6 +1321,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
                     SlashModuleRegistry.Register(new VampireStEditSlashModule());
                     SlashModuleRegistry.Register(new VampireTableSlashModule());
+                    SlashModuleRegistry.Register(new VampireNpcWizardSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
                     SlashModuleRegistry.Register(new VampireHelpSlashModule());
                     // DI-точка для handler'а бросков и slash-команды /vampire_roll.
@@ -7790,6 +7791,13 @@ await Task.CompletedTask;
                         await HandleVampireTableRefreshButtonAsync(component);
                         return;
                     }
+                    if (VampireNpcWizardComponents.IsOurButton(cid))
+                    {
+                        // Меню NPC-визарда: шаги/сохранение/отмена — edit-in-place
+                        // в ЛС, обработка внутри статического хендлера.
+                        await VampireNpcWizardDmHandler.HandleButtonAsync(component);
+                        return;
+                    }
                     if (cid.StartsWith("vcombat_help:", StringComparison.Ordinal))
                     {
                         var pageStr = component.Data.CustomId.Substring("vcombat_help:".Length);
@@ -9178,6 +9186,8 @@ private static async Task TryDeleteAskMessageAsync(
     if (message.Channel is IDMChannel)
     {
     if (await TryHandleBioEditDirectMessageAsync(message))
+    return;
+    if (await VampireNpcWizardDmHandler.TryHandleTextAsync(message))
     return;
     if (await TryHandleWizardAvatarDirectMessageAsync(message))
     return;
