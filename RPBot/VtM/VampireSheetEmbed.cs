@@ -590,8 +590,14 @@ public static class VampireSheetEmbed
                 var pts = Math.Clamp(c.WillpowerPoints, 0, will);
                 willSpent = will - pts;
             }
-            sb.Append("`").Append(PadRight("", 13)).Append("` ");
-            sb.AppendLine(new string('✕', willSpent) + new string('□', 10 - willSpent));
+            // Трек одним инлайн-кодом: 15 моноширинных пробелов — офсет ровно до
+            // начала точек потолка (метка «`Воля         `» занимает 15 юнитов и
+            // пробел), затем квадраты. Пара бэктиков только с контентом — иначе
+            // Discord рисует пустую строку между точками и треком.
+            sb.Append("`").Append(new string(' ', 15))
+                .Append(new string('✕', willSpent))
+                .Append(new string('□', 10 - willSpent))
+                .AppendLine("`");
             // Статус персонажа: показываем только если отличается от нормального.
             var status = VampireFinishingResolver.ComputeStatus(c);
             if (status != VampireFinishingResolver.CharacterStatus.Normal)
