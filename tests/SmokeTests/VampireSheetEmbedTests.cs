@@ -112,39 +112,42 @@ public class VampireSheetEmbedTests
         Assert.Null(embed.Description);
     }
 
-    // ─── Остаток точек воли в колонке «Суть» ─────────────────────────────
-    // Смелость 4, бонус 0 → потолок Воли = 4 (репорт 2026-10-28: /v_stedit
-    // «точки воли» менял только файл — на листе визуально ничего не менялось,
-    // потому что точки воли вообще не отображались).
+    // ─── Трек потраченной воли в колонке «Суть» ──────────────────────────
+    // Смелость 4, бонус 0 → потолок Воли = 4. Вторая строка: 10 квадратов,
+    // крестики потраченной воли слева направо (решение владельца 2026-10-29).
 
     [Fact]
-    public void Essence_WillpowerInitializedPartialPoints_ShowsSpentSuffix()
+    public void Essence_WillpowerInitializedPartialPoints_MarksCrossesFromLeft()
     {
         var c = NewCharacter();
         c.WillpowerPointsInitialized = true;
         c.WillpowerPoints = 2; // потрачено 2 из 4
         var essence = VampireSheetEmbed.BuildEssenceBlock(c);
-        Assert.Contains("(точки: 2)", essence);
+        Assert.Contains("✕✕□□□□□□□□", essence);
     }
 
     [Fact]
-    public void Essence_WillpowerInitializedFullPoints_NoSuffix()
+    public void Essence_WillpowerFull_TrackWithoutCrosses()
     {
         var c = NewCharacter();
         c.WillpowerPointsInitialized = true;
         c.WillpowerPoints = 4; // полный запас
-        Assert.DoesNotContain("(точки:", VampireSheetEmbed.BuildEssenceBlock(c));
+        var essence = VampireSheetEmbed.BuildEssenceBlock(c);
+        Assert.DoesNotContain("✕", essence);
+        Assert.Contains("□□□□□□□□□□", essence);
     }
 
     [Fact]
-    public void Essence_WillpowerLegacyNotInitialized_NoSuffix()
+    public void Essence_WillpowerLegacyNotInitialized_EmptyTrack()
     {
-        // Легаси-чарник: points не приводились к потолку — показывать
-        // сырой остаток нельзя (потолок мог отличаться от легаси-возврата 5).
+        // Легаси-чарник: points не приводились к потолку — расход неизвестен,
+        // трек рисуется пустым.
         var c = NewCharacter();
         c.WillpowerPointsInitialized = false;
         c.WillpowerPoints = 1;
-        Assert.DoesNotContain("(точки:", VampireSheetEmbed.BuildEssenceBlock(c));
+        var essence = VampireSheetEmbed.BuildEssenceBlock(c);
+        Assert.DoesNotContain("✕", essence);
+        Assert.Contains("□□□□□□□□□□", essence);
     }
 
     [Fact]
@@ -153,7 +156,7 @@ public class VampireSheetEmbedTests
         var c = NewCharacter();
         c.WillpowerPointsInitialized = true;
         c.WillpowerPoints = -3; // кривые исторические данные → к потолку 0..4
-        Assert.Contains("(точки: 0)", VampireSheetEmbed.BuildEssenceBlock(c));
+        Assert.Contains("✕✕✕✕□□□□□□", VampireSheetEmbed.BuildEssenceBlock(c));
     }
 
     [Fact]

@@ -134,10 +134,11 @@ namespace RPBot.VtM
                     var charMigrated = EnsureCharacterIds(_characters);
                     var freebieMigrated = VampireFreebieSplitMigration.Migrate(_characters);
                     var healthMigrated = EnsureHealthOnLoad(_characters);
+                    var willpowerMigrated = EnsureWillpowerOnLoad(_characters);
 
                     RebuildPlayerIdIndex();
 
-                    var anyChange = migrated || charMigrated > 0 || freebieMigrated > 0 || healthMigrated > 0;
+                    var anyChange = migrated || charMigrated > 0 || freebieMigrated > 0 || healthMigrated > 0 || willpowerMigrated > 0;
                     if (anyChange)
                     {
                         // Сохраняем, чтобы новый формат/UUID/здоровье попали на диск, а жили только в RAM.
@@ -461,6 +462,32 @@ namespace RPBot.VtM
                 if (c.Health == null)
                 {
                     VampireFinishingResolver.EnsureHealth(c);
+                    migrated++;
+                }
+            }
+            return migrated;
+        }
+
+        /// <summary>
+        /// Миграция: однократно привести запас очков воли легаси-чарников к
+        /// потолку (Смелость + WillpowerBonus) — то же, что делает
+        /// <see cref="VampireCharacter.EnsureWillpowerPointsValid"/> при первом
+        /// обращении к кнопке «Воля»/стedit, но сразу при загрузке, чтобы лист
+        /// (трек ✕/□) и таблица показывали корректный остаток у всех давно
+        /// сформированных чарников, а не только у тех, кто трогал волю.
+        /// Уже инициализированные (Initialized=true) не трогаются.
+        /// Возвращает количество подтянутых персонажей.
+        /// </summary>
+        public int EnsureWillpowerOnLoad(Dictionary<Guid, VampireCharacter> characters)
+        {
+            if (characters == null) return 0;
+            int migrated = 0;
+            foreach (var c in characters.Values)
+            {
+                if (c == null) continue;
+                if (!c.WillpowerPointsInitialized)
+                {
+                    c.EnsureWillpowerPointsValid();
                     migrated++;
                 }
             }
