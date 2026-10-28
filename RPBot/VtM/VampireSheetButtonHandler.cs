@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -29,7 +29,7 @@ internal sealed class VampireSheetButtonHandler
         bool deferred = false;
         try
         {
-            await component.DeferAsync(ephemeral: true);
+            await component.DeferAsync(ephemeral: component.IsDmInteraction());
             deferred = true;
         }
         catch (Exception ex)
@@ -255,7 +255,7 @@ internal sealed class VampireSheetButtonHandler
     {
         if (!deferred)
         {
-            try { await component.RespondAsync(text, ephemeral: true); }
+            try { await component.RespondAsync(text, ephemeral: component.IsDmInteraction()); }
             catch (Exception ex)
             {
                 // token expired / unknown interaction — первичная ошибка уже залогирована выше.
@@ -263,7 +263,7 @@ internal sealed class VampireSheetButtonHandler
             }
             return;
         }
-        try { await component.FollowupAsync(text, ephemeral: true); }
+        try { await component.FollowupAsync(text, ephemeral: component.IsDmInteraction()); }
         catch (Exception ex)
         {
             try { BotLogger.Warn(LogCategory.Discord, $"[vtm-sheet/safe-followup] FollowupAsync failed: customId={component.Data.CustomId} user={component.User.Id} text='{Truncate(text)}' {ex}"); } catch { }

@@ -124,12 +124,17 @@ public static class WizardMessageCleaner
     {
         if (message == null) return;
         if (delaySeconds <= 0) return;
+        // DM: сообщение не-ephemeral и останется у игрока, если процесс
+        // умрёт до истечения задержки — регистрируем в персистентном журнале.
+        bool isDm = message.Channel is IDMChannel;
+        if (isDm) WizardDeleteLedger.Record(message.Channel.Id, message.Author?.Id ?? 0, message.Id);
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
                 await message.DeleteAsync().ConfigureAwait(false);
+                if (isDm) WizardDeleteLedger.Commit(message.Channel.Id, message.Id);
             }
             catch (Exception ex)
             {
@@ -160,12 +165,17 @@ public static class WizardMessageCleaner
                 $"[WizardCleaner] ScheduleFollowupCleanupAsync: missing appId/token for followup id={followupMessageId} — skip.");
             return;
         }
+        // DM: followup не-ephemeral — регистрируем в персистентном журнале,
+        // чтобы перезапуск в окне задержки не оставил сообщение в ЛС.
+        bool isDm = component.IsDmInteraction();
+        if (isDm) WizardDeleteLedger.Record(component.Channel.Id, component.User.Id, followupMessageId);
         Enqueue(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
                 await InteractionFollowupDeleter.DeleteAsync(appId, token, followupMessageId).ConfigureAwait(false);
+                if (isDm) WizardDeleteLedger.Commit(component.Channel.Id, followupMessageId);
             }
             catch (Exception ex)
             {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -617,7 +617,7 @@ public static class VampireNpcWizardDmHandler
     {
         try
         {
-            await component.RespondAsync(text, ephemeral: true);
+            await component.RespondAsync(text, ephemeral: component.IsDmInteraction());
         }
         catch (Exception ex)
         {

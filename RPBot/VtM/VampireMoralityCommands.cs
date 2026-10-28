@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -22,7 +22,7 @@ internal sealed class VampireMoralityCommands
         bool deferred = false;
         try
         {
-            await component.DeferAsync(ephemeral: true);
+            await component.DeferAsync(ephemeral: component.IsDmInteraction());
             deferred = true;
         }
         catch (Exception ex)
@@ -98,7 +98,7 @@ internal sealed class VampireMoralityCommands
     {
         if (!deferred)
         {
-            try { await component.RespondAsync(text, components: components, ephemeral: true); }
+            try { await component.RespondAsync(text, components: components, ephemeral: component.IsDmInteraction()); }
             catch (Exception ex)
             {
                 // token expired — ответить уже нельзя; фиксируем для диагностики.
@@ -106,7 +106,7 @@ internal sealed class VampireMoralityCommands
             }
             return;
         }
-        try { await component.FollowupAsync(text, components: components, ephemeral: true); }
+        try { await component.FollowupAsync(text, components: components, ephemeral: component.IsDmInteraction()); }
         catch (Exception ex)
         {
             try { BotLogger.Warn(LogCategory.Discord, $"[vtm-morality/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
@@ -167,9 +167,9 @@ internal sealed class VampireMoralityCommands
         try
         {
             if (deferred)
-                await component.FollowupAsync(embed: embed, ephemeral: true);
+                await component.FollowupAsync(embed: embed, ephemeral: component.IsDmInteraction());
             else
-                await component.RespondAsync(embed: embed, ephemeral: true);
+                await component.RespondAsync(embed: embed, ephemeral: component.IsDmInteraction());
         }
         catch { /* token expired */ }
 
@@ -191,7 +191,7 @@ internal sealed class VampireMoralityCommands
         bool deferred = false;
         try
         {
-            await component.DeferAsync(ephemeral: true);
+            await component.DeferAsync(ephemeral: component.IsDmInteraction());
             deferred = true;
         }
         catch (Exception ex)

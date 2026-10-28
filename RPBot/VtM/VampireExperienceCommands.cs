@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Discord;
@@ -29,7 +29,7 @@ internal sealed class VampireExperienceCommands
     {
         if (!VampireExperienceComponents.TryParse(component.Data.CustomId, out var action, out var charId))
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать кнопку опыта.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось разобрать кнопку опыта.", ephemeral: component.IsDmInteraction());
             return;
         }
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
@@ -37,20 +37,20 @@ internal sealed class VampireExperienceCommands
         {
             await component.RespondAsync(
                 "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.",
-                ephemeral: true);
+                ephemeral: component.IsDmInteraction());
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await component.RespondAsync("❌ Чарник не найден.", ephemeral: true);
+            await component.RespondAsync("❌ Чарник не найден.", ephemeral: component.IsDmInteraction());
             return;
         }
         if (character.PlayerId != component.User.Id)
         {
             await component.RespondAsync(
-                "⚠️ Только владелец чарника может изменять опыт.", ephemeral: true);
+                "⚠️ Только владелец чарника может изменять опыт.", ephemeral: component.IsDmInteraction());
             return;
         }
 
@@ -64,7 +64,7 @@ internal sealed class VampireExperienceCommands
     {
         if (!VampireExperienceModal.TryParse(modal.Data.CustomId, out var action, out var charId))
         {
-            await modal.RespondAsync("⚠️ Не удалось разобрать модалку опыта.", ephemeral: true);
+            await modal.RespondAsync("⚠️ Не удалось разобрать модалку опыта.", ephemeral: modal.IsDmInteraction());
             return;
         }
 
@@ -104,7 +104,7 @@ internal sealed class VampireExperienceCommands
             guildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(modal.User.Id, charId);
             if (guildId == 0)
             {
-                await modal.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: true);
+                await modal.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: modal.IsDmInteraction());
                 return;
             }
         }
@@ -112,12 +112,12 @@ internal sealed class VampireExperienceCommands
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await modal.RespondAsync("❌ Чарник не найден.", ephemeral: true);
+            await modal.RespondAsync("❌ Чарник не найден.", ephemeral: modal.IsDmInteraction());
             return;
         }
         if (character.PlayerId != modal.User.Id)
         {
-            await modal.RespondAsync("⚠️ Только владелец чарника может изменять опыт.", ephemeral: true);
+            await modal.RespondAsync("⚠️ Только владелец чарника может изменять опыт.", ephemeral: modal.IsDmInteraction());
             return;
         }
 
@@ -128,7 +128,7 @@ internal sealed class VampireExperienceCommands
             {
                 await modal.RespondAsync(
                     "⚠️ Количество опыта должно быть положительным целым.",
-                    ephemeral: true);
+                    ephemeral: modal.IsDmInteraction());
                 return;
             }
             character.ExperienceCurrent += amount;
@@ -146,14 +146,14 @@ internal sealed class VampireExperienceCommands
                                 "⚠️ Категория покупки не распознана. Допустимые: " +
                                 "new_ability, new_disc, new_thaum, attribute, ability, " +
                                 "discipline, secondary_thaum, virt, hum/humanity/path, wp/willpower.",
-                                ephemeral: true);
+                                ephemeral: modal.IsDmInteraction());
                             return;
                         }
                         if (!VampireExperienceSpendResolver.TryParseDisciplineOrigin(originRaw, out var origin))
                         {
                             await modal.RespondAsync(
                                 "⚠️ Происхождение дисциплины не распознано. Используй clan/outsider/caitiff или оставь пустым.",
-                                ephemeral: true);
+                                ephemeral: modal.IsDmInteraction());
                             return;
                         }
                         int currentForCost;
@@ -170,7 +170,7 @@ internal sealed class VampireExperienceCommands
                             {
                                 await modal.RespondAsync(
                                     "⚠️ Текущее значение должно быть неотрицательным целым (для новых покупок = 0).",
-                                    ephemeral: true);
+                                    ephemeral: modal.IsDmInteraction());
                                 return;
                             }
                         }
@@ -214,7 +214,7 @@ internal sealed class VampireExperienceCommands
                             // должны обновиться до ephemeral-ответа (баг 19).
                             await VampireSyncHelper.RequestImmediateSyncAsync(
                                 guildId, charId, modal.User.Id);
-                            await modal.RespondAsync(msg, ephemeral: true);
+                            await modal.RespondAsync(msg, ephemeral: modal.IsDmInteraction());
                         }
 
                         private static string FormatError(VampireExperienceSpendResolver.SpendOutcome o)

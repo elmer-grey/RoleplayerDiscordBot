@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -19,7 +19,7 @@ internal sealed class VampireDiablerieCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -29,14 +29,14 @@ internal sealed class VampireDiablerieCommands
         {
             await command.RespondAsync(
                 "Нужны оба участника: `@attacker` и `@victim`.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
         if (attackerOpt.Value.id == victimOpt.Value.id)
         {
             await command.RespondAsync(
                 "Атакующий и жертва — один и тот же пользователь.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -47,7 +47,7 @@ internal sealed class VampireDiablerieCommands
         {
             await command.RespondAsync(
                 "`gen` должен быть целым числом 3..15 (поколение атакующего).",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
         if (attackerGen < 3 || attackerGen > 15)
@@ -55,14 +55,14 @@ internal sealed class VampireDiablerieCommands
             await command.RespondAsync(
                 "`gen` должен быть в диапазоне 3..15 (поколение атакующего). " +
                 $"Получено: {attackerGen}.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
         if (!VampireCommandHelpers.TryGetInt(command, "hum", out var attackerHum))
         {
             await command.RespondAsync(
                 "`hum` должен быть целым числом 1..10 (Человечность или Path атакующего).",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
         if (attackerHum < 1 || attackerHum > 10)
@@ -70,7 +70,7 @@ internal sealed class VampireDiablerieCommands
             await command.RespondAsync(
                 "`hum` должен быть в диапазоне 1..10 (Человечность или Path атакующего). " +
                 $"Получено: {attackerHum}.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -108,7 +108,7 @@ internal sealed class VampireDiablerieCommands
         }
         catch (ArgumentOutOfRangeException ex)
         {
-            await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: true);
+            await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -177,6 +177,6 @@ internal sealed class VampireDiablerieCommands
             Text = "Vampire: the Masquerade V20, стр. 310-311. Применить изменения — в листах вручную.",
         };
 
-        await command.RespondAsync(embed: eb.Build(), ephemeral: true);
+        await command.RespondAsync(embed: eb.Build(), ephemeral: command.IsDmInteraction());
     }
 }

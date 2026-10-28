@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -52,7 +52,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
         // Пункт 11: права рассказчика больше не проверяются — пользователь сказал,
@@ -65,7 +65,7 @@ internal sealed class VampireCharacterCommands
 
         if (string.IsNullOrWhiteSpace(name))
         {
-            await command.RespondAsync("Укажите имя персонажа.", ephemeral: true);
+            await command.RespondAsync("Укажите имя персонажа.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -78,7 +78,7 @@ internal sealed class VampireCharacterCommands
 
         await command.RespondAsync(
             embed: VampireCommandHelpers.BindResultToEmbed(result, targetUserId),
-            ephemeral: true);
+            ephemeral: command.IsDmInteraction());
     }
 
     /// <summary><c>/v_unbind</c>.</summary>
@@ -87,7 +87,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
         // Пункт 11: права рассказчика больше не проверяются.
@@ -95,7 +95,7 @@ internal sealed class VampireCharacterCommands
         var name = VampireCommandHelpers.GetString(command, "name");
         if (string.IsNullOrWhiteSpace(name))
         {
-            await command.RespondAsync("Укажите имя персонажа.", ephemeral: true);
+            await command.RespondAsync("Укажите имя персонажа.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -121,7 +121,7 @@ internal sealed class VampireCharacterCommands
             VampireStorage.BindResultKind.AlreadyBoundToSame => $"ℹ️ {result.Message}",
             _ => $"❓ Неизвестный исход: {result.Message}",
         };
-        await command.RespondAsync(text, ephemeral: true);
+        await command.RespondAsync(text, ephemeral: command.IsDmInteraction());
     }
 
     /// <summary>
@@ -231,7 +231,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -260,7 +260,7 @@ internal sealed class VampireCharacterCommands
 
         if (decision.FailureCode != VampireShowResolver.Failure.None)
         {
-            await command.RespondAsync(decision.Message, ephemeral: true);
+            await command.RespondAsync(decision.Message, ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -284,7 +284,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
         // Пункт 11: права рассказчика больше не проверяются.
@@ -302,7 +302,7 @@ internal sealed class VampireCharacterCommands
 
         if (decision.FailureCode != VampireShowResolver.Failure.None)
         {
-            await command.RespondAsync(decision.Message, ephemeral: true);
+            await command.RespondAsync(decision.Message, ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -321,7 +321,7 @@ internal sealed class VampireCharacterCommands
                 var guildId = command.GuildId;
                 if (!guildId.HasValue)
                 {
-                    await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+                    await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
                     return;
                 }
 
@@ -358,7 +358,7 @@ internal sealed class VampireCharacterCommands
                             ? "На этом сервере пока нет персонажей."
                             : "Нет привязанных персонажей. Передай `all:true`, чтобы увидеть отвязанных.")
                         : $"По префиксу «{prefix}» персонажи не найдены.";
-                    await command.RespondAsync(msg, ephemeral: true);
+                    await command.RespondAsync(msg, ephemeral: command.IsDmInteraction());
                     return;
                 }
 
@@ -394,7 +394,7 @@ internal sealed class VampireCharacterCommands
                     Description = body,
                 };
 
-                await command.RespondAsync(embed: eb.Build(), ephemeral: true);
+                await command.RespondAsync(embed: eb.Build(), ephemeral: command.IsDmInteraction());
             }
 
             /// <summary><c>/v_show &lt;name&gt;</c>.</summary>
@@ -403,7 +403,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: true);
+            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -419,7 +419,7 @@ internal sealed class VampireCharacterCommands
 
         if (decision.FailureCode != VampireShowResolver.Failure.None)
         {
-            await command.RespondAsync(decision.Message, ephemeral: true);
+            await command.RespondAsync(decision.Message, ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -450,7 +450,7 @@ internal sealed class VampireCharacterCommands
         bool deferSucceeded;
         try
         {
-            await command.DeferAsync(ephemeral: true);
+            await command.DeferAsync(ephemeral: command.IsDmInteraction());
             deferSucceeded = true;
         }
         catch (Exception deferEx)
@@ -462,7 +462,7 @@ internal sealed class VampireCharacterCommands
         var guildId = command.GuildId;
         if (!guildId.HasValue)
         {
-            await RespondOrFollowupAsync(command, deferSucceeded, "Команда доступна только на сервере.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Команда доступна только на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -474,14 +474,14 @@ internal sealed class VampireCharacterCommands
         var guild = (command.Channel as SocketGuildChannel)?.Guild;
         if (guild == null)
         {
-            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось получить гильдию для запуска визарда.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось получить гильдию для запуска визарда.", ephemeral: command.IsDmInteraction());
             return;
         }
 
         var user = guild.GetUser(command.User.Id);
         if (user == null)
         {
-            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось определить пользователя на сервере.", ephemeral: true);
+            await RespondOrFollowupAsync(command, deferSucceeded, "Не удалось определить пользователя на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -527,6 +527,9 @@ internal sealed class VampireCharacterCommands
 
         if (hasDraft || readyCharacters.Count > 0)
         {
+            BotLogger.Info(LogCategory.VtM,
+                $"[VCreate] → отправляю choice-меню (hasDraft={hasDraft} ready={readyCharacters.Count} " +
+                $"user={command.User.Id} guild={guildId.Value})");
             await SendCreateChoiceMenuAsync(
                 command, deferSucceeded, guildId.Value, user,
                 hasDraft, readyCharacters);
@@ -550,7 +553,7 @@ internal sealed class VampireCharacterCommands
                     $"У тебя уже есть готовый персонаж «{active.Character.CharacterName}». " +
                     "Используй `/v_show`, чтобы посмотреть лист, или `/v_unbind`, " +
                     "чтобы отвязать и создать нового.",
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
                 return;
             }
         }
@@ -571,7 +574,7 @@ internal sealed class VampireCharacterCommands
                     $"У тебя уже есть готовый персонаж «{existingChar.CharacterName}». " +
                     "Используй `/v_show`, чтобы посмотреть лист, или `/v_unbind`, " +
                     "чтобы отвязать и создать нового.",
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
                 return;
             }
         }
@@ -598,6 +601,11 @@ internal sealed class VampireCharacterCommands
                 "сброшена — пользователь снова зашёл в визард без активного листа.");
             existing = null;
         }
+        BotLogger.Info(LogCategory.VtM,
+            $"[VCreate] старт визарда: {(isFreshStart ? "fresh" : "resume")} " +
+            $"user={command.User.Id} guild={guildId.Value} " +
+            $"existingChar={(existing?.Draft != null ? existing.Draft.CharacterId.ToString() : "-")} " +
+            $"existingStep={(existing != null ? existing.Step.ToString() : "-")}");
         if (isFreshStart)
         {
             existing = new VampireWizardSession
@@ -633,7 +641,7 @@ internal sealed class VampireCharacterCommands
                 await RespondOrFollowupAsync(command, deferSucceeded,
                     "Не удалось открыть личные сообщения: Discord вернул пустой канал. " +
                     "Разблокируйте ЛС в настройках Discord и повторите.",
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
                 return;
             }
             // После if-return компилятор всё ещё не считает dm non-null
@@ -647,7 +655,7 @@ internal sealed class VampireCharacterCommands
             await RespondOrFollowupAsync(command, deferSucceeded,
                 $"Не удалось открыть личные сообщения: {ex.Message}. " +
                 "Разблокируйте ЛС в настройках Discord и повторите.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
         // Flow-анализ компилятора не сшивает состояние через return внутри try —
@@ -699,13 +707,13 @@ internal sealed class VampireCharacterCommands
         {
             await RespondOrFollowupAsync(command, deferSucceeded,
                 $"Ошибка при отправке экрана визарда в ЛС: {ex.Message}",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
 
         await RespondOrFollowupAsync(command, deferSucceeded,
             "📨 Продолжение создания персонажа — в личных сообщениях с ботом.",
-            ephemeral: true);
+            ephemeral: command.IsDmInteraction());
     }
 
     /// <summary>
@@ -819,21 +827,42 @@ internal sealed class VampireCharacterCommands
             Description = description,
         };
 
+        // Старое choice-меню игрока (если ещё живо) — снимаем кнопки до
+        // отправки нового: иначе после повторного /v_create висят два меню,
+        // и клик по устаревшему сбрасывает сессию нового визарда.
+        try { await VampireCreateChoiceMenuLedger.TryDeactivateForUserAsync(user.Id); }
+        catch { /* best-effort */ }
+
         try
         {
             if (deferSucceeded)
             {
-                await command.FollowupAsync(
+                var sent = await command.FollowupAsync(
                     embed: eb.Build(),
                     components: cb.Build(),
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
+                // Фиксируем токен интеракции и msgId меню: это единственный
+                // способ потом снять кнопки с ephemeral-followup (PATCH через
+                // interaction token; после 15 минут токен мёртв — но и кнопки
+                // к тому времени уже не срабатывают).
+                VampireCreateChoiceMenuLedger.Register(
+                    command.ApplicationId,
+                    command.Token,
+                    sent?.Id ?? 0,
+                    user.Id, guildId);
+                BotLogger.Info(LogCategory.VtM,
+                    $"[VCreateChoice] меню отправлена msg={sent?.Id.ToString() ?? "-"} appId={command.ApplicationId} " +
+                    $"user={user.Id} guild={guildId} rows={row}");
             }
             else
             {
                 await command.RespondAsync(
                     embed: eb.Build(),
                     components: cb.Build(),
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
+                BotLogger.Info(LogCategory.VtM,
+                    $"[VCreateChoice] меню отправлена (respond, defer был неудачен) " +
+                    $"user={user.Id} guild={guildId} rows={row}");
             }
         }
         catch (Exception ex)
@@ -951,14 +980,14 @@ internal sealed class VampireCharacterCommands
         var guild = (command.Channel as SocketGuildChannel)?.Guild;
         if (guild == null)
         {
-            await command.RespondAsync("Не удалось получить гильдию для отправки в личку.", ephemeral: true);
+            await command.RespondAsync("Не удалось получить гильдию для отправки в личку.", ephemeral: command.IsDmInteraction());
             return;
         }
 
         var recipient = guild.GetUser(recipientId);
         if (recipient == null)
         {
-            await command.RespondAsync($"<@{recipientId}> не найден на сервере.", ephemeral: true);
+            await command.RespondAsync($"<@{recipientId}> не найден на сервере.", ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -1004,7 +1033,7 @@ internal sealed class VampireCharacterCommands
         {
             await command.RespondAsync(
                 $"Не удалось отправить личное сообщение <@{recipientId}>: {ex.Message}",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return;
         }
 
@@ -1018,7 +1047,7 @@ internal sealed class VampireCharacterCommands
         await command.RespondAsync(
             $"✉️ Лист «{character.CharacterName}» отправлен в личку <@{recipientId}>.\n" +
             "Под листом кнопки Описание / Воля / Здоровье — нажатие переключает блоки.",
-            ephemeral: true);
+            ephemeral: command.IsDmInteraction());
     }
 
     private static async Task SendSheetPublicAsync(
@@ -1046,6 +1075,6 @@ internal sealed class VampireCharacterCommands
             SheetMessageKind.PublicSheet);
         await displayIndex.SaveAsync();
 
-        await command.RespondAsync($"📜 Лист «{character.CharacterName}» опубликован.", ephemeral: true);
+        await command.RespondAsync($"📜 Лист «{character.CharacterName}» опубликован.", ephemeral: command.IsDmInteraction());
     }
 }

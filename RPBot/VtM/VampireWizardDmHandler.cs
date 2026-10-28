@@ -958,6 +958,9 @@ public static class VampireWizardDmHandler
             if (session == null) throw new ArgumentNullException(nameof(session));
 
             session.DmChannelId = dmChannel.Id;
+            LogWizard(session, "StepRender",
+                $"step={session.Step} sub={session.AdvantagesSubStep} " +
+                $"pendingField={session.PendingField ?? "-"}");
             switch (session.Step)
             {
                 case VampireWizardStep.Concept:

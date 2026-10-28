@@ -1,4 +1,4 @@
-using Discord;
+﻿using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
@@ -272,6 +272,9 @@ private Task? _dailyRestartTask;
                 // Фоновый воркер для автоудаления ephemeral-сообщений визарда.
                 // Идемпотентно — повторный Start() не создаёт второй поток.
                 RPBot.VtM.WizardMessageCleaner.Start();
+                // Довчистка не-ephemeral ack'ов ЛС, потерянных при прошлом
+                // перезапуске (журнал vtm_wizard/delete_ledger.json).
+                _ = RPBot.VtM.WizardDeleteLedger.SweepPendingOnBootAsync(_client);
             }
 
             return LogStartup("События Discord настроены");
@@ -4586,13 +4589,13 @@ await Task.CompletedTask;
                 {
                     if (parts.Length < 2)
                     {
-                        await modal.RespondAsync("Неверный модал.", ephemeral: true);
+                        await modal.RespondAsync("Неверный модал.", ephemeral: modal.IsDmInteraction());
                         return;
                     }
 
                     if (!ulong.TryParse(parts[1], out var guildId))
                     {
-                        await modal.RespondAsync("Неверный идентификатор сервера.", ephemeral: true);
+                        await modal.RespondAsync("Неверный идентификатор сервера.", ephemeral: modal.IsDmInteraction());
                         return;
                     }
 
@@ -4617,7 +4620,7 @@ await Task.CompletedTask;
 
                     if (!int.TryParse(outcomeStr, out var outcomeNum) || outcomeNum < 1)
                     {
-                        await modal.FollowupAsync("Неверный номер исхода.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный номер исхода.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4627,14 +4630,14 @@ await Task.CompletedTask;
                     if (activePrediction == null || activePrediction.GetOutcomeById(outcomeNum) == null)
                     {
                         var maxOutcome = activePrediction?.Outcomes.Count ?? 2;
-                        await modal.FollowupAsync($"Исход должен быть от 1 до {maxOutcome}.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync($"Исход должен быть от 1 до {maxOutcome}.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
                     if (!long.TryParse(amountStr, out var amount) || amount <= 0)
                     {
-                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4655,11 +4658,11 @@ await Task.CompletedTask;
                         await LogInfo($"PlaceBet result: ok={res.ok} error={res.error}");
                         if (res.ok)
                         {
-                            try { await modal.RespondAsync($"Ставка {amount} на исход {outcomeNum} принята.", ephemeral: true).ConfigureAwait(false); } catch { }
+                            try { await modal.RespondAsync($"Ставка {amount} на исход {outcomeNum} принята.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         }
                         else
                         {
-                            try { await modal.RespondAsync(res.error, ephemeral: true).ConfigureAwait(false); } catch { }
+                            try { await modal.RespondAsync(res.error, ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         }
 
                         ScheduleDeleteOriginalResponse(modal);
@@ -4673,14 +4676,14 @@ await Task.CompletedTask;
                 {
                     if (parts.Length < 2)
                     {
-                        await modal.FollowupAsync("Неверный модал.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный модал.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
                     if (!ulong.TryParse(parts[1], out var guildId))
                     {
-                        await modal.FollowupAsync("Неверный идентификатор сервера.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный идентификатор сервера.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4698,14 +4701,14 @@ await Task.CompletedTask;
                     var active = _predictionService?.GetActive(guildId);
                     if (active == null || active.IsResolved)
                     {
-                        await modal.FollowupAsync("Сейчас нет активного прогноза.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Сейчас нет активного прогноза.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
                     if (modal.User == null || !active.Bets.TryGetValue(modal.User.Id, out var existingBet) || existingBet == null)
                     {
-                        await modal.FollowupAsync("Вы ещё не делали ставку. Используйте обычную ставку.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Вы ещё не делали ставку. Используйте обычную ставку.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4719,7 +4722,7 @@ await Task.CompletedTask;
 
                     if (!long.TryParse(amountStr, out var amount) || amount <= 0)
                     {
-                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4740,11 +4743,11 @@ await Task.CompletedTask;
                         await LogInfo($"PlaceBet(add) result: ok={res.ok} error={res.error}");
                         if (res.ok)
                         {
-                            try { await modal.RespondAsync($"Ставка увеличена на {amount} (исход {outcomeNum}).", ephemeral: true).ConfigureAwait(false); } catch { }
+                            try { await modal.RespondAsync($"Ставка увеличена на {amount} (исход {outcomeNum}).", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         }
                         else
                         {
-                            try { await modal.RespondAsync(res.error, ephemeral: true).ConfigureAwait(false); } catch { }
+                            try { await modal.RespondAsync(res.error, ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         }
                     }
 
@@ -4757,19 +4760,19 @@ await Task.CompletedTask;
                 {
                     if (parts.Length < 3)
                     {
-                        await modal.FollowupAsync("Неверный модал.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный модал.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
                     if (!ulong.TryParse(parts[1], out var guildId))
                     {
-                        await modal.FollowupAsync("Неверный guildId.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный guildId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
                     if (!ulong.TryParse(parts[2], out var channelId))
                     {
-                        await modal.FollowupAsync("Неверный channelId.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Неверный channelId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4789,23 +4792,23 @@ await Task.CompletedTask;
 
                     if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(oc1) || string.IsNullOrWhiteSpace(oc2))
                     {
-                        await modal.FollowupAsync("Заполните заголовок и минимум 2 исхода.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Заполните заголовок и минимум 2 исхода.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
                     if (!int.TryParse(durationStr, out var minutes) || minutes < 1 || minutes > 60)
                     {
-                        await modal.FollowupAsync("Время должно быть от 1 до 60 минут. Попробуйте ещё раз.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Время должно быть от 1 до 60 минут. Попробуйте ещё раз.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
-                    await modal.DeferAsync(ephemeral: true).ConfigureAwait(false);
+                    await modal.DeferAsync(ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
 
                     if (modal.User == null)
                     {
-                        try { await modal.FollowupAsync("Не удалось определить пользователя.", ephemeral: true).ConfigureAwait(false); } catch { }
+                        try { await modal.FollowupAsync("Не удалось определить пользователя.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4821,7 +4824,7 @@ await Task.CompletedTask;
                     var channel = _client!.GetChannel(channelId) as ISocketMessageChannel;
                     if (channel == null)
                     {
-                        await modal.FollowupAsync("Не удалось найти канал для создания прогноза.", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync("Не удалось найти канал для создания прогноза.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
@@ -4830,12 +4833,12 @@ await Task.CompletedTask;
                     await LogInfo($"CreateAsync result: ok={createRes.ok} error={createRes.error}");
                     if (createRes.ok)
                     {
-                        await modal.FollowupAsync($"Прогноз создан: {title}", ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync($"Прогноз создан: {title}", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                     }
                     else
                     {
-                        await modal.FollowupAsync(createRes.error, ephemeral: true).ConfigureAwait(false);
+                        await modal.FollowupAsync(createRes.error, ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                     }
 
@@ -4849,19 +4852,19 @@ await Task.CompletedTask;
                     {
                         if (parts.Length < 3)
                         {
-                            await modal.FollowupAsync("Неверный модал.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный модал.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
                         if (!ulong.TryParse(parts[1], out var guildId))
                         {
-                            await modal.FollowupAsync("Неверный guildId.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный guildId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
                         if (!ulong.TryParse(parts[2], out var channelId))
                         {
-                            await modal.FollowupAsync("Неверный channelId.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный channelId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4875,14 +4878,14 @@ await Task.CompletedTask;
 
                         if (string.IsNullOrWhiteSpace(title))
                         {
-                            await modal.FollowupAsync("Заполните заголовок.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Заполните заголовок.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
 
                         if (!int.TryParse(durationStr, out var minutes) || minutes < 1 || minutes > 60)
                         {
-                            await modal.FollowupAsync("Время должно быть от 1 до 60 минут. Попробуйте ещё раз.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Время должно быть от 1 до 60 минут. Попробуйте ещё раз.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4896,14 +4899,14 @@ await Task.CompletedTask;
                             .WithButton("➡️ Продолжить (шаг 2/2)", customId: $"pred_continue_step2:{guildId}:{channelId}", style: ButtonStyle.Primary);
 
                         await modal.RespondAsync($"✅ Прогноз: **{title}** ({minutes} мин)\n\nНажмите кнопку для ввода исходов:",
-                            components: continueButton.Build(), ephemeral: true).ConfigureAwait(false);
+                            components: continueButton.Build(), ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
                     catch (Exception ex)
                     {
                         await PredictionErrorLogger.LogAsync("pred_create_step1", ex, $"customId={customId} user={modal.User?.Id}").ConfigureAwait(false);
-                        try { await modal.FollowupAsync("Произошла ошибка. Попробуйте начать сначала.", ephemeral: true).ConfigureAwait(false); } catch { }
+                        try { await modal.FollowupAsync("Произошла ошибка. Попробуйте начать сначала.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         try { ScheduleDeleteOriginalResponse(modal); } catch { }
                         return;
                     }
@@ -4916,19 +4919,19 @@ await Task.CompletedTask;
                     {
                         if (parts.Length < 3)
                         {
-                            await modal.FollowupAsync("Неверный модал.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный модал.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
                         if (!ulong.TryParse(parts[1], out var guildId))
                         {
-                            await modal.FollowupAsync("Неверный guildId.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный guildId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
                         if (!ulong.TryParse(parts[2], out var channelId))
                         {
-                            await modal.FollowupAsync("Неверный channelId.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Неверный channelId.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4937,7 +4940,7 @@ await Task.CompletedTask;
                         var key = $"{guildId}:{channelId}:{modal.User?.Id}";
                         if (!_pendingPredictionCreate.TryRemove(key, out var data))
                         {
-                            await modal.FollowupAsync("Данные первого шага не найдены. Начните сначала.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Данные первого шага не найдены. Начните сначала.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4957,16 +4960,16 @@ await Task.CompletedTask;
 
                         if (string.IsNullOrWhiteSpace(oc1) || string.IsNullOrWhiteSpace(oc2))
                         {
-                            await modal.FollowupAsync("Заполните минимум 2 исхода.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Заполните минимум 2 исхода.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
 
-                        await modal.DeferAsync(ephemeral: true).ConfigureAwait(false);
+                        await modal.DeferAsync(ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
 
                         if (modal.User == null)
                         {
-                            try { await modal.FollowupAsync("Не удалось определить пользователя.", ephemeral: true).ConfigureAwait(false); } catch { }
+                            try { await modal.FollowupAsync("Не удалось определить пользователя.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4981,7 +4984,7 @@ await Task.CompletedTask;
                         var channel = _client!.GetChannel(channelId) as ISocketMessageChannel;
                         if (channel == null)
                         {
-                            await modal.FollowupAsync("Не удалось найти канал для создания прогноза.", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync("Не удалось найти канал для создания прогноза.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                             return;
                         }
@@ -4990,12 +4993,12 @@ await Task.CompletedTask;
                         await LogInfo($"CreateAsync result: ok={createRes.ok} error={createRes.error}");
                         if (createRes.ok)
                         {
-                            await modal.FollowupAsync($"Прогноз создан: {title}", ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync($"Прогноз создан: {title}", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                         }
                         else
                         {
-                            await modal.FollowupAsync(createRes.error, ephemeral: true).ConfigureAwait(false);
+                            await modal.FollowupAsync(createRes.error, ephemeral: modal.IsDmInteraction()).ConfigureAwait(false);
                             ScheduleDeleteOriginalResponse(modal);
                         }
 
@@ -5004,7 +5007,7 @@ await Task.CompletedTask;
                     catch (Exception ex)
                     {
                         await PredictionErrorLogger.LogAsync("pred_create_step2", ex, $"customId={customId} user={modal.User?.Id}").ConfigureAwait(false);
-                        try { await modal.FollowupAsync("Произошла ошибка при создании прогноза. Попробуйте ещё раз.", ephemeral: true).ConfigureAwait(false); } catch { }
+                        try { await modal.FollowupAsync("Произошла ошибка при создании прогноза. Попробуйте ещё раз.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                         try { ScheduleDeleteOriginalResponse(modal); } catch { }
                         return;
                     }
@@ -5015,7 +5018,7 @@ await Task.CompletedTask;
                 try { await PredictionErrorLogger.LogAsync("HandleModalSubmitted", ex, $"customId={customId}").ConfigureAwait(false); } catch { }
                 BotLogger.Error(LogCategory.Discord, $"[ModalSubmitted:{customId}] {ex.GetType().Name}: {ex.Message}");
                 try { await LogError($"HandleModalSubmitted exception for CustomId={customId}: {ex}"); } catch { }
-                try { await modal.RespondAsync("Что-то пошло не так. Подробности в логах бота.", ephemeral: true).ConfigureAwait(false); } catch { }
+                try { await modal.RespondAsync("Что-то пошло не так. Подробности в логах бота.", ephemeral: modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
                 try { ScheduleDeleteOriginalResponse(modal); } catch { }
             }
         }
@@ -5036,9 +5039,9 @@ await Task.CompletedTask;
                 try
                 {
                     if (!component.HasResponded)
-                        await component.RespondAsync("Ошибка обработки кнопки. Подробности в логах.", ephemeral: true).ConfigureAwait(false);
+                        await component.RespondAsync("Ошибка обработки кнопки. Подробности в логах.", ephemeral: component.IsDmInteraction()).ConfigureAwait(false);
                     else
-                        await component.FollowupAsync("Ошибка обработки кнопки. Подробности в логах.", ephemeral: true).ConfigureAwait(false);
+                        await component.FollowupAsync("Ошибка обработки кнопки. Подробности в логах.", ephemeral: component.IsDmInteraction()).ConfigureAwait(false);
                 }
                 catch { }
             }
@@ -5050,6 +5053,17 @@ await Task.CompletedTask;
             try
             {
                 var cid = component.Data.CustomId;
+                // Wizard-визард: лог каждого выбора в селект-меню (требование
+                // владельца 2026-10-28 — логировать каждое действие модуля).
+                if (cid.StartsWith("vtm_wiz:"))
+                {
+                    var selValues = component.Data.Values is { Count: > 0 } v
+                        ? string.Join(",", v)
+                        : "-";
+                    BotLogger.Info(LogCategory.VtM,
+                        $"[WizardSelect] select={cid} values=[{selValues}] " +
+                        $"user={component.User.Id} guild={component.GuildId?.ToString() ?? "dm"}");
+                }
                 if (_musicCommands is not null && cid.StartsWith("music_search_select:"))
                     await _musicCommands.HandleButtonAsync(component);
                                         else if (VampireMfSearchComponents.IsOurPick(cid))
@@ -5147,7 +5161,7 @@ await Task.CompletedTask;
                                                                                     {
                                                                                         BotLogger.Warn(LogCategory.Discord,
                                                                                             "[SelectMenu] vam_frenzy_menu: не удалось определить гильдию");
-                                                                                        try { await component.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: true); }
+                                                                                        try { await component.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: component.IsDmInteraction()); }
                                                                                         catch { }
                                                                                     }
                                                                                     else
@@ -5163,7 +5177,7 @@ await Task.CompletedTask;
                                                                                         {
                                                                                             BotLogger.Error(LogCategory.Discord,
                                                                                                 $"[SelectMenu] vam_frenzy_menu: handler throw: {ex.GetType().Name}: {ex.Message}");
-                                                                                            try { await component.RespondAsync("⚠️ Ошибка обработки стимула.", ephemeral: true); }
+                                                                                            try { await component.RespondAsync("⚠️ Ошибка обработки стимула.", ephemeral: component.IsDmInteraction()); }
                                                                                             catch { }
                                                                                         }
                                                                                     }
@@ -5190,9 +5204,9 @@ await Task.CompletedTask;
                                                                                     try
                                                                                     {
                                                                                         if (!component.HasResponded)
-                                                                                            await component.RespondAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: true);
+                                                                                            await component.RespondAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: component.IsDmInteraction());
                                                                                         else
-                                                                                            await component.FollowupAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: true);
+                                                                                            await component.FollowupAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: component.IsDmInteraction());
                                                                                     }
                                                                                     catch { /* token expired */ }
                                                                                 }
@@ -5204,9 +5218,9 @@ await Task.CompletedTask;
                 try
                 {
                     if (!component.HasResponded)
-                        await component.RespondAsync("Ошибка взаимодействия. Подробности в логах.", ephemeral: true).ConfigureAwait(false);
+                        await component.RespondAsync("Ошибка взаимодействия. Подробности в логах.", ephemeral: component.IsDmInteraction()).ConfigureAwait(false);
                     else
-                        await component.FollowupAsync("Ошибка взаимодействия. Подробности в логах.", ephemeral: true).ConfigureAwait(false);
+                        await component.FollowupAsync("Ошибка взаимодействия. Подробности в логах.", ephemeral: component.IsDmInteraction()).ConfigureAwait(false);
                 }
                 catch { }
             }
@@ -5252,9 +5266,9 @@ await Task.CompletedTask;
             try
             {
                 if (!component.HasResponded)
-                    await component.RespondAsync(fallbackText, ephemeral: true);
+                    await component.RespondAsync(fallbackText, ephemeral: component.IsDmInteraction());
                 else
-                    await component.FollowupAsync(fallbackText, ephemeral: true);
+                    await component.FollowupAsync(fallbackText, ephemeral: component.IsDmInteraction());
             }
             catch { /* best-effort */ }
         }
@@ -5308,7 +5322,7 @@ await Task.CompletedTask;
                         // отвечает «Приложение не ответило вовремя» и блокирует gateway
                         // (видно в логе как «A SelectMenuExecuted handler is blocking the
                         // gateway task»). Все ответы игроку после defer идут через Followup.
-                        await component.DeferAsync(ephemeral: true);
+                        await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                         // customId для этого SelectMenu собирается через
                                         // BuildCustomId (3 части: vtm_wiz:attr_priority:<guid>),
                                         // а не BuildCustomIdWithArg — аргумента нет, значение
@@ -5320,24 +5334,24 @@ await Task.CompletedTask;
                                         if (!VampireWizardComponents.TryParse(
                                                 component.Data.CustomId, out var action, out var _))
                         {
-                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета.", ephemeral: component.IsDmInteraction());
                             return;
                         }
                                         if (action != VampireWizardAction.AttrPriority)
                         {
-                                            await component.FollowupAsync("⚠️ Неожиданное действие для приоритета.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Неожиданное действие для приоритета.", ephemeral: component.IsDmInteraction());
                             return;
                         }
                                         // Само значение приоритета берём из первого option.
                                         var selected = component.Data.Values;
                                         if (selected == null || selected.Count == 0)
                                         {
-                                            await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: component.IsDmInteraction());
                                             return;
                                         }
                                         if (!System.Enum.TryParse<VampireAttributePriority>(selected.First(), out var priority))
                                         {
-                                            await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: true);
+                                            await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: component.IsDmInteraction());
                                             return;
                                         }
 
@@ -5346,7 +5360,7 @@ await Task.CompletedTask;
                         {
                             await component.FollowupAsync(
                                 "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                ephemeral: true);
+                                ephemeral: component.IsDmInteraction());
                             return;
                         }
                         // Step-check: клик по selectmenu со старого сообщения другого
@@ -5355,7 +5369,7 @@ await Task.CompletedTask;
                         {
                             await component.FollowupAsync(
                                 "⚠️ Выбор приоритета доступен только на Шаге 2.",
-                                ephemeral: true);
+                                ephemeral: component.IsDmInteraction());
                             return;
                         }
                         // PendingField-гонка: пока бот ждёт текстовый ввод, любые клики
@@ -5364,7 +5378,7 @@ await Task.CompletedTask;
                         {
                             await component.FollowupAsync(
                                 "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                ephemeral: true);
+                                ephemeral: component.IsDmInteraction());
                             return;
                         }
 
@@ -5378,7 +5392,7 @@ await Task.CompletedTask;
                         }
                         if (!decOk)
                         {
-                            await component.FollowupAsync("❌ " + decMsg, ephemeral: true);
+                            await component.FollowupAsync("❌ " + decMsg, ephemeral: component.IsDmInteraction());
                             return;
                         }
 
@@ -5421,23 +5435,23 @@ await Task.CompletedTask;
                                         // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                         // GetMessageAsync + ModifyAsync на медленном DM уходят за 3-секундное
                                         // окно Discord и хэндлер блокирует gateway. После defer — Followup.
-                                        await component.DeferAsync(ephemeral: true);
+                                        await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                         if (!VampireWizardComponents.TryParseWithArg(
                                                 component.Data.CustomId, out var action, out var _, out var groupArg))
                                         {
-                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId выбора атрибута.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId выбора атрибута.", ephemeral: component.IsDmInteraction());
                                             return;
                                         }
                                         if (action != VampireWizardAction.AttrSelect)
                                         {
-                                            await component.FollowupAsync("⚠️ Неожиданное действие для выбора атрибута.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Неожиданное действие для выбора атрибута.", ephemeral: component.IsDmInteraction());
                                             return;
                                         }
 
                                         var selected = component.Data.Values;
                                         if (selected == null || selected.Count == 0)
                                         {
-                                            await component.FollowupAsync("⚠️ Атрибут не выбран.", ephemeral: true);
+                                            await component.FollowupAsync("⚠️ Атрибут не выбран.", ephemeral: component.IsDmInteraction());
                                             return;
                                         }
                                         var attrName = selected.First();
@@ -5447,7 +5461,7 @@ await Task.CompletedTask;
                                         {
                                             await component.FollowupAsync(
                                                 "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                ephemeral: true);
+                                                ephemeral: component.IsDmInteraction());
                                             return;
                                         }
                                         if (session.Step != VampireWizardStep.Attributes)
@@ -5455,14 +5469,14 @@ await Task.CompletedTask;
                                             await component.FollowupAsync(
                                                 "⚠️ Эта кнопка доступна только на Шаге 2 (характеристики). " +
                                                 $"Текущий шаг: {session.Step}.",
-                                                ephemeral: true);
+                                                ephemeral: component.IsDmInteraction());
                                             return;
                                         }
                                         if (session.PendingField != null)
                                         {
                                             await component.FollowupAsync(
                                                 "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                ephemeral: true);
+                                                ephemeral: component.IsDmInteraction());
                                             return;
                                         }
 
@@ -5517,24 +5531,24 @@ await Task.CompletedTask;
                                                 {
                                                     // DeferAsync первым — см. комментарий в AttrSelect: медленный DM
                                                     // при ModifyAsync выходит за 3-секундное окно Discord.
-                                                    await component.DeferAsync(ephemeral: true);
+                                                    await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                     if (!VampireWizardComponents.TryParseWithArg(
                                                             component.Data.CustomId, out _, out _, out _))
                                                     {
-                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: true);
+                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
 
                                                     var selected = component.Data.Values;
                                                     if (selected == null || selected.Count == 0)
                                                     {
-                                                        await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: true);
+                                                        await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
                                                     if (!System.Enum.TryParse<VampireAttributeGroup>(selected.First(), out var newGroup))
                                                     {
                                                         await component.FollowupAsync(
-                                                            $"⚠️ Неизвестная группа: {selected.First()}", ephemeral: true);
+                                                            $"⚠️ Неизвестная группа: {selected.First()}", ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
 
@@ -5543,7 +5557,7 @@ await Task.CompletedTask;
                                                     {
                                                         await component.FollowupAsync(
                                                             "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                            ephemeral: true);
+                                                            ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
                                                     if (session.Step != VampireWizardStep.Attributes)
@@ -5551,14 +5565,14 @@ await Task.CompletedTask;
                                                         await component.FollowupAsync(
                                                             "⚠️ Эта кнопка доступна только на Шаге 2 (характеристики). " +
                                                             $"Текущий шаг: {session.Step}.",
-                                                            ephemeral: true);
+                                                            ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
                                                     if (session.PendingField != null)
                                                     {
                                                         await component.FollowupAsync(
                                                             "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                            ephemeral: true);
+                                                            ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
 
@@ -5617,7 +5631,7 @@ await Task.CompletedTask;
                                                             // блокирует gateway (видно в логе как
                                                             // «SelectMenuExecuted handler is blocking the gateway task»).
                                                             // После defer все ответы — FollowupAsync.
-                                                            await component.DeferAsync(ephemeral: true);
+                                                            await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                             // Защита: customId должен быть нашего формата vtm_wiz:...
                                                             // Сам action не используем — значение приоритета берём из Values.
                                                             // Если кто-то поменяет BuildForAbilitiesStep так, что customId
@@ -5625,24 +5639,24 @@ await Task.CompletedTask;
                                                             if (!VampireWizardComponents.TryParse(
                                                                     component.Data.CustomId, out var action, out var _))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета способностей.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета способностей.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (action != VampireWizardAction.AbilityPriority)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Неожиданное действие для приоритета способностей.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Неожиданное действие для приоритета способностей.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (!System.Enum.TryParse<VampireAbilityPriority>(selected.First(), out var priority))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5651,7 +5665,7 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             // Step-check: старое сообщение другого шага не должно
@@ -5660,14 +5674,14 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Выбор приоритета доступен только на Шаге 3.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.PendingField != null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5681,7 +5695,7 @@ await Task.CompletedTask;
                                                             }
                                                             if (!decOk)
                                                             {
-                                                                await component.FollowupAsync("❌ " + decMsg, ephemeral: true);
+                                                                await component.FollowupAsync("❌ " + decMsg, ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5710,7 +5724,7 @@ await Task.CompletedTask;
                                                                 // DeferAsync в начале мог уже сработать — тогда HasResponded=true,
                                                                 // и RespondAsync упадёт. На этот случай FollowupAsync.
                                                                 if (!component.HasResponded)
-                                                                    await component.FollowupAsync("⚠️ Ошибка при выборе приоритета способностей.", ephemeral: true);
+                                                                    await component.FollowupAsync("⚠️ Ошибка при выборе приоритета способностей.", ephemeral: component.IsDmInteraction());
                                                             }
                                                             catch { }
                                                         }
@@ -5728,24 +5742,24 @@ await Task.CompletedTask;
                                                             // CreateDMChannelAsync + GetMessageAsync + ModifyAsync
                                                             // уходят за 3-секундное окно Discord и хэндлер
                                                             // блокирует gateway.
-                                                            await component.DeferAsync(ephemeral: true);
+                                                            await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                             if (!VampireWizardComponents.TryParseWithArg(
                                                                 component.Data.CustomId, out _, out _, out _))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             if (!System.Enum.TryParse<VampireAbilityGroup>(selected.First(), out var newGroup))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {selected.First()}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {selected.First()}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5754,20 +5768,20 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.Abilities)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: true);
+                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.PendingField != null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5831,30 +5845,30 @@ await Task.CompletedTask;
                                                             // CreateDMChannelAsync + GetMessageAsync + ModifyAsync
                                                             // уходят за 3-секундное окно Discord и хэндлер
                                                             // блокирует gateway.
-                                                            await component.DeferAsync(ephemeral: true);
+                                                            await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                             if (!VampireWizardComponents.TryParseWithArg(
                                                                 component.Data.CustomId, out _, out _, out var groupArg))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (!System.Enum.TryParse<VampireAbilityGroup>(groupArg, out var group))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {groupArg}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {groupArg}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Способность не выбрана.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Способность не выбрана.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var abilityName = selected.First();
                                                             // noop-опция из UI «Сначала выберите приоритет» — игнорируем без ошибки.
                                                             if (abilityName == "noop")
                                                             {
-                                                                await component.FollowupAsync("⚠️ Сначала выберите приоритет (меню выше).", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Сначала выберите приоритет (меню выше).", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5863,20 +5877,20 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.Abilities)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: true);
+                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.PendingField != null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -5929,7 +5943,7 @@ await Task.CompletedTask;
                                                             // Defer до всего — Discord ждёт ответа ≤3 секунды, а
                                                             // CreateDMChannelAsync + RenderDisciplinesStepAsync
                                                             // могут занять 5–7с на повторных кликах.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
@@ -6031,7 +6045,7 @@ await Task.CompletedTask;
                                                             // Defer до всего — Discord ждёт ответа ≤3 секунды, а
                                                             // CreateDMChannelAsync + RenderBackgroundsStepAsync
                                                             // могут занять 5–7с на повторных кликах.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
@@ -6115,14 +6129,14 @@ await Task.CompletedTask;
                                                             // CreateDMChannelAsync + ModifyBackgroundsStepAsync
                                                             // могут занять больше 3 секунд и хэндлер
                                                             // блокирует gateway.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.Advantages
@@ -6130,14 +6144,14 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Это действие доступно только на Шаге 4.2 (факты).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             if (!VampireWizardComponents.TryParse(
                                                                 component.Data.CustomId, out var action, out _))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId факта.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId факта.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -6159,14 +6173,14 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Сначала выберите факт в выпадающем списке выше.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             if (session.Draft.Backgrounds == null
                                                                 || !session.Draft.Backgrounds.ContainsKey(bgName!))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Факт «{bgName}» не найден.", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Факт «{bgName}» не найден.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -6194,16 +6208,16 @@ await Task.CompletedTask;
                                                                     session.PendingBackgroundOp = bgName!;
                                                                     await component.FollowupAsync(
                                                                         $"✏️ Введите новое имя для факта «{bgName}» (текстом в этом ЛС).",
-                                                                        ephemeral: true);
+                                                                        ephemeral: component.IsDmInteraction());
                                                                     return;
                                                                 default:
-                                                                    await component.FollowupAsync("⚠️ Неизвестное действие.", ephemeral: true);
+                                                                    await component.FollowupAsync("⚠️ Неизвестное действие.", ephemeral: component.IsDmInteraction());
                                                                     return;
                                                             }
 
                                                             if (!dec.IsSuccess)
                                                             {
-                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -6242,7 +6256,7 @@ await Task.CompletedTask;
                                                             // занимает больше 3 секунд (Discord timeout) при
                                                             // повторных кликах — иначе «приложение не ответило
                                                             // вовремя». После Defer последующий ответ — Followup.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
@@ -6321,21 +6335,21 @@ await Task.CompletedTask;
                                                             // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
                                                             // CreateDMChannelAsync + RenderFinishingStepAsync
                                                             // могут занять 5–7с и хэндлер блокирует gateway.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.FinishingTouches)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             // PendingField-гонка: пока бот ждёт текстовый ввод,
@@ -6345,21 +6359,21 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не выбрано значение.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не выбрано значение.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var raw = selected.First();
                                                             var sep1 = raw.IndexOf(':');
                                                             if (sep1 < 0)
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var sign = raw[0];
@@ -6367,7 +6381,7 @@ await Task.CompletedTask;
                                                             var sep2 = rest.IndexOf(':');
                                                             if (sep2 < 0)
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var targetStr = rest.Substring(0, sep2);
@@ -6375,14 +6389,14 @@ await Task.CompletedTask;
 
                                                             if (!int.TryParse(targetStr, out var targetNum))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная цель: {targetStr}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Неизвестная цель: {targetStr}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var target = (VampireFinishingResolver.FreebieTarget)targetNum;
 
                                                             if (sign != '+' && sign != '−' && sign != '-')
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -6408,7 +6422,7 @@ await Task.CompletedTask;
 
                                                             if (!dec.IsSuccess)
                                                             {
-                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -6423,7 +6437,7 @@ await Task.CompletedTask;
                                                             {
                                                                 BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после select: {ex.Message}");
                                                             }
-                                                            await component.FollowupAsync($"{verb} {dec.Message}", ephemeral: true);
+                                                            await component.FollowupAsync($"{verb} {dec.Message}", ephemeral: component.IsDmInteraction());
                                                         }
                                                         catch (Exception ex)
                                                         {
@@ -6468,7 +6482,7 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             try
                                                                                                                             {
-                                                                                                                                await component.DeferAsync(ephemeral: true);
+                                                                                                                                await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                                                                                                 interactionAlive = true;
                                                                                                                             }
                                                                                                                             catch (Discord.Net.HttpException dex)
@@ -6493,7 +6507,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (session.Step != VampireWizardStep.MeritsFlaws)
@@ -6501,7 +6515,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "⚠️ Выбор раздела ДиН доступен только на Шаге 5.1.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
@@ -6509,7 +6523,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "🔒 Шаг 5 заморожен — смена раздела недоступна.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6517,14 +6531,14 @@ await Task.CompletedTask;
                                                                                                                                 component.Data.CustomId, out var action, out _))
                                                                                                                         {
                                                                                                                             if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: true);
+                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (action != VampireWizardAction.FinishingOpenMeritsCatalog
                                                                                                                             && action != VampireWizardAction.FinishingOpenFlawsCatalog)
                                                                                                                         {
                                                                                                                             if (interactionAlive)
-                                                                                                                                await component.FollowupAsync($"⚠️ Неизвестное действие: {action}", ephemeral: true);
+                                                                                                                                await component.FollowupAsync($"⚠️ Неизвестное действие: {action}", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6611,7 +6625,7 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             try
                                                                                                                             {
-                                                                                                                                await component.DeferAsync(ephemeral: true);
+                                                                                                                                await component.DeferAsync(ephemeral: component.IsDmInteraction());
                                                                                                                                 interactionAlive = true;
                                                                                                                             }
                                                                                                                             catch (Discord.Net.HttpException dex)
@@ -6636,7 +6650,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         // PendingField-гонка: если бот ждёт текстовый ввод
@@ -6647,7 +6661,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (session.Step != VampireWizardStep.MeritsFlaws)
@@ -6655,7 +6669,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "⚠️ Добавление ДиН доступно только на Шаге 5.1.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
@@ -6663,7 +6677,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "🔒 Шаг 5 заморожен — добавление ДиН недоступно.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6671,7 +6685,7 @@ await Task.CompletedTask;
                                                                                                                                 component.Data.CustomId, out var action, out _, out _))
                                                                                                                         {
                                                                                                                             if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: true);
+                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6684,7 +6698,7 @@ await Task.CompletedTask;
                                                                                                                         if (selected == null || selected.Count == 0)
                                                                                                                         {
                                                                                                                             if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не выбран пункт.", ephemeral: true);
+                                                                                                                                await component.FollowupAsync("⚠️ Не выбран пункт.", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         var arg = selected.First();
@@ -6710,7 +6724,7 @@ await Task.CompletedTask;
                                                                                                                             {
                                                                                                                                 if (interactionAlive)
                                                                                                                                     await component.FollowupAsync(
-                                                                                                                                        "⚠️ Сначала выберите раздел в верхнем меню.", ephemeral: true);
+                                                                                                                                        "⚠️ Сначала выберите раздел в верхнем меню.", ephemeral: component.IsDmInteraction());
                                                                                                                                 return;
                                                                                                                             }
                                                                                                                             int delta = arg == "page:prev" ? -1 : +1;
@@ -6744,7 +6758,7 @@ await Task.CompletedTask;
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
                                                                                                                                     "⚠️ Сначала выберите раздел в верхнем меню.",
-                                                                                                                                    ephemeral: true);
+                                                                                                                                    ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6758,7 +6772,7 @@ await Task.CompletedTask;
                                                                                                                         if (!mfDec.IsSuccess)
                                                                                                                         {
                                                                                                                             if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("❌ " + mfDec.Message, ephemeral: true);
+                                                                                                                                await component.FollowupAsync("❌ " + mfDec.Message, ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -6793,28 +6807,28 @@ await Task.CompletedTask;
                                                                                                             {
                                                                                                                 try
                                                                                                                 {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                                                                                     var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (session.Step != VampireWizardStep.MeritsFlaws)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "⚠️ Выбор для удаления доступен только на Шаге 5.1.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "🔒 Шаг 5 заморожен — удаление ДиН недоступно.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
 
@@ -6822,20 +6836,20 @@ await Task.CompletedTask;
                                                                                                                             component.Data.CustomId, out var action, out _)
                                                                                                                         || action != VampireWizardAction.FinishingPickMfToRemove)
                                                                                                                     {
-                                                                                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: true);
+                                                                                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var selected = component.Data.Values;
                                                                                                                     if (selected == null || selected.Count == 0)
                                                                                                                     {
-                                                                                                                        await component.FollowupAsync("⚠️ ДиН не выбрано.", ephemeral: true);
+                                                                                                                        await component.FollowupAsync("⚠️ ДиН не выбрано.", ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var key = selected.First();
                                                                                                                     // Ключ формата "merit:Имя" или "flaw:Имя".
                                                                                                                     if (!(key.StartsWith("merit:") || key.StartsWith("flaw:")))
                                                                                                                     {
-                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный формат: {key}", ephemeral: true);
+                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный формат: {key}", ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     lock (session.Gate)
@@ -6873,28 +6887,28 @@ await Task.CompletedTask;
                                                                                                             {
                                                                                                                 try
                                                                                                                 {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                                                                                     var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (session.Step != VampireWizardStep.MeritsFlaws)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "⚠️ Удаление доступно только на Шаге 5.1.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "🔒 Шаг 5 заморожен — удаление ДиН недоступно.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var key = session.MfSelectedForRemoval;
@@ -6902,13 +6916,13 @@ await Task.CompletedTask;
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "⚠️ Сначала выберите пункт для удаления в меню «Мои ДиН».",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var parts = key.Split(':', 2);
                                                                                                                     if (parts.Length != 2)
                                                                                                                     {
-                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный ключ: {key}", ephemeral: true);
+                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный ключ: {key}", ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var kind = parts[0];
@@ -6923,7 +6937,7 @@ await Task.CompletedTask;
                                                                                                                     }
                                                                                                                     if (!dec.IsSuccess)
                                                                                                                     {
-                                                                                                                        await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                                                                                                                        await component.FollowupAsync("❌ " + dec.Message, ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     // Модификация уже в памяти; Modify-вызов ниже
@@ -6937,7 +6951,7 @@ await Task.CompletedTask;
                                                                                                                     {
                                                                                                                         BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после удаления: {ex.Message}");
                                                                                                                     }
-                                                                                                                    await component.FollowupAsync($"🗑 Удалено: {dec.Message}", ephemeral: true);
+                                                                                                                    await component.FollowupAsync($"🗑 Удалено: {dec.Message}", ephemeral: component.IsDmInteraction());
                                                                                                                 }
                                                                                                                 catch (Exception ex)
                                                                                                                 {
@@ -6969,28 +6983,28 @@ await Task.CompletedTask;
                                                                                                             {
                                                                                                                 try
                                                                                                                 {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                                                                                     var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (session.Step != VampireWizardStep.FinishingTouches)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "⚠️ Подтверждение Шага 5 доступно только из Шага 5.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "🔒 Шаг 5 уже заморожен.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     var confirmApply = new ComponentBuilder()
@@ -7020,28 +7034,28 @@ await Task.CompletedTask;
                                                                                                             {
                                                                                                                 try
                                                                                                                 {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                                                                                     var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (session.Step != VampireWizardStep.FinishingTouches)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "⚠️ Заморозка Шага 5 доступна только из Шага 5.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
                                                                                                                             "🔒 Шаг 5 уже заморожен.",
-                                                                                                                            ephemeral: true);
+                                                                                                                            ephemeral: component.IsDmInteraction());
                                                                                                                         return;
                                                                                                                     }
                                                                                                                     lock (session.Gate)
@@ -7071,7 +7085,7 @@ await Task.CompletedTask;
                                                                                                                     }
                                                                                                                     await component.FollowupAsync(
                                                                                                                         "🔒 Шаг 5 заморожен. Свободные пункты больше недоступны; выбор ДиН на Шаге 5.1 заблокирован.",
-                                                                                                                        ephemeral: true);
+                                                                                                                        ephemeral: component.IsDmInteraction());
                                                                                                                 }
                                                                                                                 catch (Exception ex)
                                                                                                                 {
@@ -7095,33 +7109,33 @@ await Task.CompletedTask;
                                                         {
                                                             // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                                             // RenderFinishingStepAsync уходят за 3 секунды.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.FinishingTouches)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не выбрана категория.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не выбрана категория.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (!int.TryParse(selected.First(), out var targetNum))
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Некорректная категория: {selected.First()}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Некорректная категория: {selected.First()}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var target = (VampireFinishingResolver.FreebieTarget)targetNum;
@@ -7129,7 +7143,7 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             lock (session.Gate)
@@ -7175,21 +7189,21 @@ await Task.CompletedTask;
                                                         {
                                                             // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                                             // ModifyFinishingStepAsync уходят за 3 секунды.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.FinishingTouches)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -7197,7 +7211,7 @@ await Task.CompletedTask;
                                                                 component.Data.CustomId, out _, out _, out var targetStr)
                                                                 || !int.TryParse(targetStr, out var targetNum))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId подгруппы.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId подгруппы.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var pickTarget = (VampireFinishingResolver.FreebieTarget)targetNum;
@@ -7205,7 +7219,7 @@ await Task.CompletedTask;
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не выбрана подгруппа.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не выбрана подгруппа.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var subgroup = selected.First();
@@ -7217,14 +7231,14 @@ await Task.CompletedTask;
                                                                     : System.Array.Empty<string>();
                                                             if (System.Array.IndexOf(allowedSubgroups, subgroup) < 0)
                                                             {
-                                                                await component.FollowupAsync($"⚠️ Некорректная подгруппа: {subgroup}", ephemeral: true);
+                                                                await component.FollowupAsync($"⚠️ Некорректная подгруппа: {subgroup}", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.PendingField != null)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             lock (session.Gate)
@@ -7264,21 +7278,21 @@ await Task.CompletedTask;
                                                         {
                                                                                                                         // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                                                                                                         // ModifyFinishingStepAsync уходят за 3 секунды.
-                                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                                                                                         var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
                                                                                                                         if (session == null)
                                                                                                                         {
                                                                                                                             await component.FollowupAsync(
                                                                                                                                 "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                ephemeral: true);
+                                                                                                                                ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                                                                                         {
                                                                                                                             await component.FollowupAsync(
                                                                                                                                 "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                                                                                ephemeral: true);
+                                                                                                                                ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -7286,7 +7300,7 @@ await Task.CompletedTask;
                                                                                                                             component.Data.CustomId, out _, out _, out var targetStr)
                                                                                                                             || !int.TryParse(targetStr, out var targetNum))
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId поля.", ephemeral: true);
+                                                                                                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId поля.", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         var target = (VampireFinishingResolver.FreebieTarget)targetNum;
@@ -7294,7 +7308,7 @@ await Task.CompletedTask;
                                                                                                                         var selected = component.Data.Values;
                                                                                                                         if (selected == null || selected.Count == 0)
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync("⚠️ Не выбрано поле.", ephemeral: true);
+                                                                                                                            await component.FollowupAsync("⚠️ Не выбрано поле.", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         // value формат: "{sign}:{target}:{field}". sign = '+' или '−'.
@@ -7306,7 +7320,7 @@ await Task.CompletedTask;
                                                                                                                                                                                         {
                                                                                                                                                                                             await component.FollowupAsync(
                                                                                                                                                                                                 "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                                                                                ephemeral: true);
+                                                                                                                                                                                                ephemeral: component.IsDmInteraction());
                                                                                                                                                                                             return;
                                                                                                                                                                                         }
                                                                                                                                                                                         // ⚠️ На Шаге 5 (Freebie) текстовый ввод должен идти через
@@ -7334,13 +7348,13 @@ await Task.CompletedTask;
                                                                                                                                                                                         {
                                                                                                                                                                                             BotLogger.Error(LogCategory.Discord, $"Не удалось отправить Ask в DM: {ex.Message}");
                                                                                                                                                                                         }
-                                                                                                                                                                                        await component.FollowupAsync("✏ Введите имя нового факта в DM.", ephemeral: true);
+                                                                                                                                                                                        await component.FollowupAsync("✏ Введите имя нового факта в DM.", ephemeral: component.IsDmInteraction());
                                                                                                                                                                                         return;
                                                                                                                                                                                     }
                                         var sep1 = raw.IndexOf(':');
                                                                                                                         if (sep1 < 0 || sep1 >= raw.Length - 1)
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: true);
+                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         var sign = raw[0];
@@ -7348,21 +7362,21 @@ await Task.CompletedTask;
                                                                                                                         var sep2 = rest.IndexOf(':');
                                                                                                                         if (sep2 < 0)
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: true);
+                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         var field = rest.Substring(sep2 + 1);
 
                                                                                                                         if (sign != '+' && sign != '−' && sign != '-')
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: true);
+                                                                                                                            await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
                                                                                                                         if (session.PendingField != null)
                                                                                                                         {
                                                                                                                             await component.FollowupAsync(
                                                                                                                                 "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                ephemeral: true);
+                                                                                                                                ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -7386,7 +7400,7 @@ await Task.CompletedTask;
 
                                                                                                                         if (!dec.IsSuccess)
                                                                                                                         {
-                                                                                                                            await component.FollowupAsync("❌ " + dec.Message, ephemeral: true);
+                                                                                                                            await component.FollowupAsync("❌ " + dec.Message, ephemeral: component.IsDmInteraction());
                                                                                                                             return;
                                                                                                                         }
 
@@ -7433,17 +7447,17 @@ await Task.CompletedTask;
                                                             // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                                             // AskAndStoreAsync (внутри: SendMessageAsync + возможный
                                                             // ModifyAsync) могут занять больше 3 секунд.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: true);
+                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
                                                             if (!VampireWizardComponents.TryParse(
                                                                     component.Data.CustomId, out var action, out var characterId))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (action != VampireWizardAction.SpecChoice)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Неожиданное действие.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Неожиданное действие.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -7452,21 +7466,21 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Draft.CharacterId != characterId)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Сессия относится к другому персонажу.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             if (session.Step != VampireWizardStep.FinishingTouches)
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Специализации доступны только на Шаге 5.",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             // Шаг 5 «свободен» для специализаций, если либо пул пуст
@@ -7478,20 +7492,20 @@ await Task.CompletedTask;
                                                             {
                                                                 await component.FollowupAsync(
                                                                     "⚠️ Сначала распределите все свободные пункты или нажмите «⚠ Подтвердить и заморозить».",
-                                                                    ephemeral: true);
+                                                                    ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
                                                             var selected = component.Data.Values;
                                                             if (selected == null || selected.Count == 0)
                                                             {
-                                                                await component.FollowupAsync("⚠️ Не выбран параметр.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Не выбран параметр.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
                                                             var paramName = selected.First();
                                                             if (string.IsNullOrWhiteSpace(paramName))
                                                             {
-                                                                await component.FollowupAsync("⚠️ Пустое имя параметра.", ephemeral: true);
+                                                                await component.FollowupAsync("⚠️ Пустое имя параметра.", ephemeral: component.IsDmInteraction());
                                                                 return;
                                                             }
 
@@ -7532,13 +7546,13 @@ await Task.CompletedTask;
                                                     if (!VampireTableComponents.TryParseRefresh(component.Data.CustomId, out var guildId))
                                                     {
                                                         await component.RespondAsync(
-                                                            "⚠️ Не удалось разобрать кнопку обновления стола.", ephemeral: true);
+                                                            "⚠️ Не удалось разобрать кнопку обновления стола.", ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
                                                     if (component.GuildId != guildId)
                                                     {
                                                         await component.RespondAsync(
-                                                            "⚠️ Эта кнопка принадлежит другому серверу.", ephemeral: true);
+                                                            "⚠️ Эта кнопка принадлежит другому серверу.", ephemeral: component.IsDmInteraction());
                                                         return;
                                                     }
 
@@ -7683,7 +7697,7 @@ await Task.CompletedTask;
                                                       "или попроси мастера прислать лист через /v_send.";
                                                 try
                                                 {
-                                                    await component.RespondAsync(fallbackText, ephemeral: true);
+                                                    await component.RespondAsync(fallbackText, ephemeral: component.IsDmInteraction());
                                                 }
                                                 catch { /* best-effort */ }
                                             }
@@ -7761,14 +7775,14 @@ await Task.CompletedTask;
                         if (!VampireFrenzyComponents.TryParse(component.Data.CustomId,
                                 out _, out var frenzyCharId, out _))
                         {
-                            await component.RespondAsync("⚠️ Не удалось разобрать кнопку ярости.", ephemeral: true);
+                            await component.RespondAsync("⚠️ Не удалось разобрать кнопку ярости.", ephemeral: component.IsDmInteraction());
                             await QueueVampireDebounceForGuildAsync(component);
                             return;
                         }
                         var frenzyGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, frenzyCharId);
                         if (frenzyGuildId == 0)
                         {
-                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: true);
+                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: component.IsDmInteraction());
                             await QueueVampireDebounceForGuildAsync(component);
                             return;
                         }
@@ -7867,7 +7881,7 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
     var cid = component.Data.CustomId;
     if (!VampireWizardAvatarComponents.TryParse(cid, out var action, out var characterId))
     {
-        await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: true);
+        await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: component.IsDmInteraction());
         return;
     }
 
@@ -7887,9 +7901,9 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
         // удаляем ответ фоновой таской через 3 секунды. Если interaction уже
         // ответил (двойной клик по кнопке) — идём через FollowupAsync.
         if (component.HasResponded)
-            await component.FollowupAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+            await component.FollowupAsync("⏭ Пропускаю аватарку.", ephemeral: component.IsDmInteraction());
         else
-            await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: true);
+            await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: component.IsDmInteraction());
         _ = DeleteEphemeralDelayedAsync(component, TimeSpan.FromSeconds(3));
         // characterId из customId (3-я часть) — у игрока может быть несколько
         // параллельных визардов (разные гильдии); GetByUser вернул бы «первую
@@ -7966,7 +7980,7 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
     // Дефер нужен: отвечать будем Followup'ом с обычным сообщением
     // (не ephemeral — его потом удалим вместе с прочими подсказками
     // визарда, см. TryDeleteAskMessageAsync).
-    await component.DeferAsync(ephemeral: true);
+    await component.DeferAsync(ephemeral: component.IsDmInteraction());
 
     // Шлём обычное (не-ephemeral) сообщение в DM и запоминаем его id,
     // чтобы потом почистить.
@@ -7999,7 +8013,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
     var cid = component.Data.CustomId;
     if (!VampireCharacterCommands.CreateChoice.TryParse(cid, out var action, out var characterId))
     {
-        try { await component.RespondAsync("⚠️ Не удалось разобрать кнопку выбора.", ephemeral: true); }
+        try { await component.RespondAsync("⚠️ Не удалось разобрать кнопку выбора.", ephemeral: component.IsDmInteraction()); }
         catch { /* best-effort */ }
         return;
     }
@@ -8007,25 +8021,39 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
     var guildIdOpt = component.GuildId;
     if (!guildIdOpt.HasValue)
     {
-        try { await component.RespondAsync("⚠️ Команда доступна только на сервере.", ephemeral: true); }
+        try { await component.RespondAsync("⚠️ Команда доступна только на сервере.", ephemeral: component.IsDmInteraction()); }
         catch { }
         return;
     }
     var guildId = guildIdOpt.Value;
+    var choiceMsgId = component.Message?.Id;
+
+    // Лог каждого клика по choice-меню /v_create (требование владельца
+    // 2026-10-28: логировать каждое действие модуля на период разработки).
+    BotLogger.Info(LogCategory.VtM,
+        $"[VCreateChoice] клик action={action} user={component.User.Id} guild={guildId} " +
+        $"msg={choiceMsgId?.ToString() ?? "-"} char={characterId} dm={component.IsDmInteraction()}");
 
     // Деферим сразу и эфемерно: дальше идут сетевые операции (DM-канал, рендер
     // листа), которые не успевают в 3-секундное окно. Все ответы ниже —
     // FollowupAsync, наследующий ephemeral от дефера. Прежний вариант — обычная
     // SendMessageAsync с флагом MessageFlags.Ephemeral — Discord игнорирует этот
     // флаг на не-интеракционных сообщениях, и «эфемерный» текст уходил публично.
-    try { await component.DeferAsync(ephemeral: true); }
+    try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); }
     catch { /* уже ответили / токен истёк — followup всё равно доступен 15 мин */ }
 
-    // Удаляем само сообщение с кнопками, чтобы не висело после выбора.
+    // Убираем само меню после выбора. Для ephemeral-followup обычный
+    // DeleteAsync всегда даёт 10008 Unknown Message (Discord требует токен
+    // ИСХОДНОЙ интеракции /v_create) — поэтому кнопки снимаются PATCH-ом
+    // через interaction token, зафиксированный при отправке меню
+    // (VampireCreateChoiceMenuLedger); DeleteAsync остаётся fallback-ом для
+    // не-ephemeral сообщений (в ЛС).
+    try { await VampireCreateChoiceMenuLedger.TryDeactivateByMsgIdAsync(component.Message?.Id ?? 0); }
+    catch { }
     try { await component.Message.DeleteAsync(); }
-    catch { /* уже удалено / нет прав */ }
+    catch { /* ephemeral: ожидаемо; уже удалено / нет прав */ }
 
-    Task ReplyMenuAsync(string text) => component.FollowupAsync(text, ephemeral: true);
+    Task ReplyMenuAsync(string text) => component.FollowupAsync(text, ephemeral: component.IsDmInteraction());
 
     var userId = component.User.Id;
 
@@ -8038,11 +8066,16 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 var session = VampireWizardRegistry.Instance.Get(guildId, userId);
                 if (session == null || session.Draft == null)
                 {
+                    BotLogger.Warn(LogCategory.VtM,
+                        $"[VCreateChoice] continue: сессия/драфт не найдены (user={userId} guild={guildId})");
                     try { await ReplyMenuAsync(
                         "❌ Не найден черновик для продолжения. Нажми /v_create ещё раз."); }
                     catch { }
                     return;
                 }
+                BotLogger.Info(LogCategory.VtM,
+                    $"[VCreateChoice] continue: сессия найдена char={session.Draft.CharacterId} " +
+                    $"step={session.Step} name='{session.Draft.CharacterName}' user={userId}");
                 // Bug 2026-10-01 (recreate-buttons-missing): если у Draft остался
                 // characterId от ранее СОХРАНЁННОГО персонажа (например, Армаделла),
                 // то последующий «Сохранить» в PublishFinalSheetAsync → UpsertDraftAsync
@@ -8060,6 +8093,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                             $"от сохранённого персонажа «{existingById.CharacterName}» ({existingById.Clan}). " +
                             $"Генерирую новый CharacterId для черновика, чтобы не перезаписать.");
                         session.Draft.CharacterId = Guid.NewGuid();
+                        BotLogger.Info(LogCategory.VtM,
+                            $"[VCreateChoice] continue: драфту присвоен новый characterId={session.Draft.CharacterId}");
                     }
                 }
                 var guild = (component.Channel as SocketGuildChannel)?.Guild;
@@ -8084,6 +8119,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 if (dm == null) return;
                 session.DmChannelId = dm.Id;
                 session.DmChannelCache = dm;
+                BotLogger.Info(LogCategory.VtM,
+                    $"[VCreateChoice] continue: рендер шага {session.Step} в DM (channel={dm.Id})");
                 try
                 {
                     await VampireWizardDmHandler.RenderCurrentStepAsync(dm, session);
@@ -8138,6 +8175,9 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     DmChannelCache = dm,
                 };
                 VampireWizardRegistry.Instance.Set(guildId, userId, fresh);
+                BotLogger.Info(LogCategory.VtM,
+                    $"[VCreateChoice] new: свежая сессия characterId={fresh.Draft.CharacterId} " +
+                    $"user={userId} guild={guildId} (Registry.Set — прежняя сессия того же игрока замещена)");
 
                 try
                 {
@@ -8200,20 +8240,29 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 {
                     var embed = VampireSheetEmbed.Build(ch);
                     // ── B: при перерендере этот персонаж становится активным.
-                    // Эфемерный followup (наследует ephemeral от дефера в начале
-                    // обработчика) — «Сейчас активный <имя>. Для изменения нажмите
-                    // кнопку «Активный персонаж» на другом листе персонажа».
+                    // Правило владельца (2026-10-28): пока у игрока на гилде меньше
+                    // двух сохранённых персонажей, кнопка «Активный персонаж» и любые
+                    // фразы про переключение активного НЕ показываются — в любом виде.
+                    // ResolveActiveToggle сам возвращает (false, false) при 0/1 и
+                    // (true, isActive) при ≥2. Решение об активности берём ДО записи
+                    // в реестр, чтобы isActive соответствовал прежнему активному.
                     var prevActiveId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId);
                     var wasAlreadyActive = prevActiveId.HasValue && prevActiveId.Value == ch.CharacterId;
+                    var (showToggle, isActiveFlag) = VampireSheetComponents.ResolveActiveToggle(storage, guildId, ch);
                     VampireActiveRegistry.Instance.SetActiveCharacterId(guildId, ch.PlayerId, ch.CharacterId);
+                    BotLogger.Info(LogCategory.VtM,
+                        $"[VCreateChoice] rerender: char={ch.CharacterId} name='{ch.CharacterName}' " +
+                        $"player={ch.PlayerId} showToggle={showToggle} isActive={isActiveFlag} wasActive={wasAlreadyActive}");
                     var components = VampireSheetComponents.Build(
                         ch,
-                        showActiveToggle: true,
-                        isActive: true,
+                        showActiveToggle: showToggle,
+                        isActive: isActiveFlag,
                         showExperienceButton: true,
                         showFrenzyButton: true,
                         guildId: guildId);
                     var sent = await dm.SendMessageAsync(embed: embed, components: components);
+                    BotLogger.Info(LogCategory.VtM,
+                        $"[VCreateChoice] rerender: лист отправлен в DM channel={dm.Id} msg={sent.Id}");
                     await displayIndex.RegisterAsync(
                         ch.CharacterId.ToString("N"),
                         dm.Id, sent.Id,
@@ -8221,7 +8270,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     // Публичный лист в канал — отдельный шаг, не делаем здесь, чтобы
                     // не дублировать embed в общем канале без явного запроса.
 
-                    if (!wasAlreadyActive)
+                    if (showToggle && !wasAlreadyActive)
                     {
                         try { await ReplyMenuAsync(
                             $"Сейчас активный «{ch.CharacterName}». " +
@@ -8230,6 +8279,8 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     }
                     else
                     {
+                        // Без переключения активности (персонаж уже был активен, либо
+                        // у игрока всего один сохранённый персонаж — правило ≥2).
                         try { await ReplyMenuAsync(
                             "✅ Свежий лист отправлен в личные сообщения."); }
                         catch { }
@@ -8255,7 +8306,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
         BotLogger.Error(LogCategory.Discord,
             $"[vtm-create-choice] handler failed: {ex.GetType().Name}: {ex.Message}");
         try { await component.FollowupAsync(
-            "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.", ephemeral: true); }
+            "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.", ephemeral: component.IsDmInteraction()); }
         catch { }
     }
 }
@@ -8366,6 +8417,15 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
 
     var text = (message.Content ?? string.Empty).Trim();
     if (text.Length == 0) return false;
+
+    // Лог каждого текстового ввода в визард (требование владельца 2026-10-28).
+    // В лог уходит длина и «голова» строки — чтобы ловить сценарий «отправил
+    // не в тот чат», не распечатывая целиком приватные поля персонажа.
+    BotLogger.Info(LogCategory.VtM,
+        $"[WizardInput] текст в DM: user={userId} char={session.Draft?.CharacterId} " +
+        $"step={session.Step} sub={session.AdvantagesSubStep} " +
+        $"pendingField={session.PendingField ?? (session.PendingDisciplineRename != null ? "rename" : "-")} " +
+        $"len={text.Length} head='{(text.Length > 60 ? text[..60] : text)}'");
 
     // ── Шаг 4.1: переименование дисциплины Каитифа.
     if (!string.IsNullOrEmpty(session.PendingDisciplineRename))

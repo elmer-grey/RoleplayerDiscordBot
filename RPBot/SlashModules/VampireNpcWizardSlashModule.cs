@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Threading.Tasks;
@@ -56,7 +56,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         if (command.GuildId is not ulong guildId)
         {
             await command.RespondAsync(
-                "Команда работает только на сервере.", ephemeral: true);
+                "Команда работает только на сервере.", ephemeral: command.IsDmInteraction());
             return true;
         }
 
@@ -67,7 +67,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         bool deferSucceeded;
         try
         {
-            await command.DeferAsync(ephemeral: true);
+            await command.DeferAsync(ephemeral: command.IsDmInteraction());
             deferSucceeded = true;
         }
         catch (Exception deferEx)
@@ -82,7 +82,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         if (user == null)
         {
             await RespondOrFollowupAsync(command, deferSucceeded,
-                "Не удалось определить пользователя на сервере.", ephemeral: true);
+                "Не удалось определить пользователя на сервере.", ephemeral: command.IsDmInteraction());
             return true;
         }
 
@@ -112,7 +112,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
                 await RespondOrFollowupAsync(command, deferSucceeded,
                     "Не удалось открыть личные сообщения: Discord вернул пустой канал. " +
                     "Разблокируйте ЛС в настройках Discord и повторите.",
-                    ephemeral: true);
+                    ephemeral: command.IsDmInteraction());
                 return true;
             }
         }
@@ -121,7 +121,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
             await RespondOrFollowupAsync(command, deferSucceeded,
                 $"Не удалось открыть личные сообщения: {ex.Message}. " +
                 "Разблокируйте ЛС в настройках Discord и повторите.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return true;
         }
 
@@ -148,14 +148,14 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
                 $"[v_npc] Меню не отправлено: {ex.GetType().Name}: {ex.Message}");
             await RespondOrFollowupAsync(command, deferSucceeded,
                 "Не удалось отправить меню визарда в ЛС. Проверь, что бот может вам писать.",
-                ephemeral: true);
+                ephemeral: command.IsDmInteraction());
             return true;
         }
 
         session.DmChannel = dm;
         await RespondOrFollowupAsync(command, deferSucceeded,
             "📨 Открыл ЛС — визард NPC там. Выбирай шаг кнопкой и жди подсказку.",
-            ephemeral: true);
+            ephemeral: command.IsDmInteraction());
 
         BotLogger.Info(LogCategory.System,
             $"[v_npc][SENT] start user={command.User.Id} guild={guildId}");
@@ -180,7 +180,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
 
     private static async Task<bool> UnknownAsync(SocketSlashCommand command)
     {
-        await command.RespondAsync("Неизвестная команда.", ephemeral: true);
+        await command.RespondAsync("Неизвестная команда.", ephemeral: command.IsDmInteraction());
         return true;
     }
 }

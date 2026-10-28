@@ -20,8 +20,30 @@ public static class SocketMessageComponentExtensions
     public const int DefaultEphemeralDelaySeconds = 3;
 
     /// <summary>
-    /// Ответить на компонент-взаимодействие ephemeral-сообщением и поставить его
-    /// в очередь на удаление через <paramref name="delaySeconds"/> секунд.
+    /// Контекст взаимодействия — личные сообщения (DM)?
+    /// </summary>
+    /// <remarks>
+    /// <para>В ЛС ephemeral-сообщения НЕ используются: они исчезают при
+    /// закрытии чата, а игрок теряет подтверждения визарда. Все ack'и
+    /// кнопок/меню/модалок в DM отправляются обычными сообщениями с той же
+    /// автоочисткой через <see cref="WizardMessageCleaner"/>.</para>
+    /// <para>Признак DM — отсутствие <c>GuildId</c>; проверка
+    /// <c>Channel is IDMChannel</c> — подстраховка.</para>
+    /// </remarks>
+    public static bool IsDmInteraction(this SocketMessageComponent component) =>
+        component.GuildId is null || component.Channel is IDMChannel;
+
+    public static bool IsDmInteraction(this SocketModal modal) =>
+        modal.GuildId is null;
+
+    public static bool IsDmInteraction(this SocketSlashCommand command) =>
+        command.GuildId is null || command.Channel is IDMChannel;
+
+    /// <summary>
+    /// Ответить на компонент-взаимодействие и поставить ответ в очередь на
+    /// удаление через <paramref name="delaySeconds"/> секунд. В гильдии ответ
+    /// ephemeral (как раньше), в ЛС — обычное сообщение (ephemeral в DM
+    /// исчезает при закрытии чата).
     /// </summary>
     /// <remarks>
     /// <para>Полностью заменяет прямой <c>component.RespondAsync(text, ephemeral: true)</c>:
@@ -35,13 +57,37 @@ public static class SocketMessageComponentExtensions
         string text,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        await component.RespondAsync(text, ephemeral: true);
+        bool dm = component.IsDmInteraction();
+        await component.RespondAsync(text, ephemeral: !dm);
+        if (dm)
+        {
+            // RespondAsync в DM не ephemeral — ScheduleEphemeralAsync пропустит
+            // удаление (guard по флагу Ephemeral). Ловим сообщение сразу после
+            // ответа (до Defer/Modify, иначе original уплывёт) и чистим по ссылке.
+            await ScheduleOriginalCleanupAsync(component, delaySeconds);
+            return;
+        }
         // RespondAsync возвращает void — единственный путь cleanup'а здесь
         // это GetOriginalResponseAsync. Но он вызывается БЕЗ предшествующего
         // Defer/Followup/Modify, поэтому original response действительно
         // указывает на ephemeral-ответ и удаляется корректно. ScheduleEphemeralAsync
         // имеет защиту от non-ephemeral на случай если что-то пойдёт не так.
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
+    }
+
+    private static async Task ScheduleOriginalCleanupAsync(
+        SocketMessageComponent component, int delaySeconds)
+    {
+        try
+        {
+            var sent = await component.GetOriginalResponseAsync().ConfigureAwait(false);
+            if (sent != null) WizardMessageCleaner.ScheduleAsync(sent, delaySeconds);
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[WizardCleaner] ScheduleOriginalCleanupAsync: не удалось захватить исходный ответ: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -75,7 +121,7 @@ public static class SocketMessageComponentExtensions
                 $"[WizardCleaner] FollowupEphemeralAsync: skip — interaction не подтверждён (HasResponded=false). text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}'.");
             return;
         }
-        var sent = await component.FollowupAsync(text, ephemeral: true);
+        var sent = await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction());
         // Защита: на случай если Followup вернул null (теоретически) — fallback
         // на старый путь через GetOriginalResponseAsync, чтобы не терять cleanup.
         if (sent != null)
@@ -103,7 +149,7 @@ public static class SocketMessageComponentExtensions
         MessageComponent components,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        var sent = await component.FollowupAsync(text, components: components, ephemeral: true);
+        var sent = await component.FollowupAsync(text, components: components, ephemeral: !component.IsDmInteraction());
         if (sent != null)
         {
             WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
@@ -128,7 +174,7 @@ public static class SocketMessageComponentExtensions
         MessageComponent components,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        var sent = await component.FollowupAsync(embed: embed, components: components, ephemeral: true);
+        var sent = await component.FollowupAsync(embed: embed, components: components, ephemeral: !component.IsDmInteraction());
         if (sent != null)
         {
             WizardMessageCleaner.ScheduleFollowupCleanupAsync(component, sent.Id, delaySeconds);
@@ -151,7 +197,13 @@ public static class SocketMessageComponentExtensions
         MessageComponent components,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        await component.RespondAsync(text, embeds: null, isTTS: false, ephemeral: true, allowedMentions: null, components: components);
+        bool dm = component.IsDmInteraction();
+        await component.RespondAsync(text, embeds: null, isTTS: false, ephemeral: !dm, allowedMentions: null, components: components);
+        if (dm)
+        {
+            await ScheduleOriginalCleanupAsync(component, delaySeconds);
+            return;
+        }
         // RespondAsync возвращает void — см. перегрузку выше.
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
     }
@@ -166,7 +218,13 @@ public static class SocketMessageComponentExtensions
         MessageComponent components,
         int delaySeconds = DefaultEphemeralDelaySeconds)
     {
-        await component.RespondAsync(embed: embed, components: components, ephemeral: true);
+        bool dm = component.IsDmInteraction();
+        await component.RespondAsync(embed: embed, components: components, ephemeral: !dm);
+        if (dm)
+        {
+            await ScheduleOriginalCleanupAsync(component, delaySeconds);
+            return;
+        }
         WizardMessageCleaner.ScheduleEphemeralAsync(component, delaySeconds);
     }
 }
