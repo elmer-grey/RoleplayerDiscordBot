@@ -98,8 +98,13 @@ public static class VampireTableEmbed
             sb.Append("👤 ").AppendLine(c.PlayerName.Trim());
 
         // Воля: текущий запас пунктов / постоянная Воля.
-        sb.Append("⚡ Воля: ").Append(c.WillpowerPoints)
-          .Append('/').AppendLine(c.Willpower.ToString());
+        // Знаменатель — вычисляемая Воля (Смелость + WillpowerBonus, кэп 1..10),
+        // а не obsolete raw c.Willpower: у всех персонажей в нём легаси-дефолт 5,
+        // из-за чего table показывал «6/5» при Воля 6 (баг-репорт 2026-10-28).
+        var wpCeiling = VampireFinishingResolver.ComputeWillpower(c);
+        var wpCurrent = Math.Clamp(c.WillpowerPoints, 0, wpCeiling);
+        sb.Append("⚡ Воля: ").Append(wpCurrent)
+          .Append('/').AppendLine(wpCeiling.ToString());
 
         // Голод (V5): точки + число; при 5 — «Зверь в ярости».
         var hunger = Math.Clamp(c.Hunger, 0, 5);

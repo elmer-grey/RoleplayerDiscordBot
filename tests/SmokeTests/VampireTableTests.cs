@@ -75,11 +75,42 @@ public class VampireTableTests
         var c = NewChar("Виктор");
         var value = VampireTableEmbed.BuildField(c).Value.ToString()!;
         Assert.Contains("👤 nut68", value);
-        Assert.Contains("Воля: 5/5", value);
+        // Знаменатель — вычисляемая Воля (Смелость + бонус, кэп 1..10),
+        // а не легаси raw Willpower=5: у дефолтного персонажа Смелость 1
+        // и бонуса нет, значит потолок 1, а запас клампится к потолку.
+        // Прежнее ожидание «Воля: 5/5» фиксировало баг отображения.
+        Assert.Contains("Воля: 1/1", value);
         Assert.Contains(VampireSheetEmbed.DotsString(1, 5), value);
         Assert.Contains("Голод: " + VampireSheetEmbed.DotsString(1, 5), value);
         Assert.Contains("(**1**)", value);
         Assert.Contains("Опыт: 0/0", value);
+    }
+
+    [Fact]
+    public void Field_WillpowerBonus_RaisesCeilingAboveLegacyFive()
+    {
+        // Баг-репорт 2026-10-28: персонаж с Волей 6 (Смелость 3 + бонус 3)
+        // показывался как «6/5» — знаменатель брался из устаревшего
+        // c.Willpower (легаси-дефолт 5). Теперь потолок вычисляемый.
+        var c = NewChar("Жаклин");
+        c.Virtues[VampireParameterCatalog.VirtueCourage] = 3;
+        c.WillpowerBonus = 3; // ComputeWillpower = 6
+        c.WillpowerPoints = 6;
+        var value = VampireTableEmbed.BuildField(c).Value.ToString()!;
+        Assert.Contains("Воля: 6/6", value);
+    }
+
+    [Fact]
+    public void Field_WillpowerPointsClampedToCeiling()
+    {
+        // Легаси-запас 5 при вычисляемом потолке 2 — table не должен
+        // показывать запас больше потолка.
+        var c = NewChar("Кевин");
+        c.Virtues[VampireParameterCatalog.VirtueCourage] = 2;
+        c.WillpowerBonus = 0; // ComputeWillpower = 2
+        c.WillpowerPoints = 5;
+        var value = VampireTableEmbed.BuildField(c).Value.ToString()!;
+        Assert.Contains("Воля: 2/2", value);
     }
 
     [Fact]
