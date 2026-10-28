@@ -301,6 +301,13 @@ namespace RPBot.VtM
                             Lines = lines,
                             Apply = ch =>
                             {
+                                // Осознанная установка запаса рассказчиком —
+                                // после неё одноразовая легаси-инициализация
+                                // (EnsureWillpowerPointsValid тянет points к
+                                // потолку для старых персонажей) не должна
+                                // перезаписывать осознанное значение:
+                                // репорт 2026-10-28 «Set 6 → стало 7/7».
+                                ch.WillpowerPointsInitialized = true;
                                 ch.WillpowerPoints = value;
                                 ch.EnsureWillpowerPointsValid();
                             },

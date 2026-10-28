@@ -131,6 +131,33 @@ public class VampireStEditServiceTests
     }
 
     [Fact]
+    public void Plan_WillpowerPoints_Set_DoesNotTriggerLegacyInitialization()
+    {
+        // Репорт 2026-10-28: «/v_stedit … точки воли → 6» при потолке 7 на
+        // старом персонаже (WillpowerPointsInitialized=false, легаси-запас 5)
+        // перезаписывал осознанную установку через одноразовую
+        // легаси-инициализацию из EnsureWillpowerPointsValid → в /v_table
+        // после этого болтались «7/7» вместо «6/7».
+        var (err, req) = Build(
+            "точки воли", "установить", amount: 6,
+            virtue: (VampireParameterCatalog.VirtueCourage, 5));
+        Assert.Null(err);
+        var character = new VampireCharacter();
+        character.Virtues[VampireParameterCatalog.VirtueCourage] = 5;
+        character.WillpowerBonus = 2; // потолок ComputeWillpower = 7
+        // Легаси-дефолты: points=5, Initialized=false — как у старого чарника.
+        var planOk = VampireStEditService.Plan(req!, character, out var plan);
+        Assert.Null(planOk);
+        Assert.Contains("Точки воли: **5** → **6** (потолок **7**)", plan!.Lines.First());
+        plan.Apply(character);
+        Assert.Equal(6, character.WillpowerPoints);
+        // Инициализация подавлена: повторный Ensure ничего не поднимает.
+        character.EnsureWillpowerPointsValid();
+        Assert.Equal(6, character.WillpowerPoints);
+        Assert.True(character.WillpowerPointsInitialized);
+    }
+
+    [Fact]
     public void Plan_Humanity_UsesBonus()
     {
         // Совесть 3, Самоконтроль 2 → Чел. 5; установить 8 → бонус 8−5 = 3.
