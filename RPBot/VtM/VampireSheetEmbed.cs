@@ -576,9 +576,19 @@ public static class VampireSheetEmbed
             sb.Append("`").Append(PadRight("Воля", 13)).Append("` ");
             var will = VampireFinishingResolver.ComputeWillpower(c);
             var rawWill = VampireFinishingResolver.ComputeRawWillpower(c);
-            sb.AppendLine(rawWill < will
+            var willText = rawWill < will
                 ? $"{will} (сырое: {rawWill})"
-                : DotsString(will, 10));
+                : DotsString(will, 10);
+            // Остаток запаса точек воли: показываем, только когда он
+            // расходуется — при полном запасе строка остаётся прежней.
+            // Датчик Initialized отсекает легаси-чарники, у которых points ещё
+            // не приводились к потолку (иначе показывался бы мусорный остаток).
+            if (c.WillpowerPointsInitialized)
+            {
+                var pts = Math.Clamp(c.WillpowerPoints, 0, will);
+                if (pts != will) willText += $" (точки: {pts})";
+            }
+            sb.AppendLine(willText);
             // Статус персонажа: показываем только если отличается от нормального.
             var status = VampireFinishingResolver.ComputeStatus(c);
             if (status != VampireFinishingResolver.CharacterStatus.Normal)

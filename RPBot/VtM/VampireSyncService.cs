@@ -51,7 +51,12 @@ public class VampireSyncService
             return new SyncResult(0, 0, 0);
 
         var messages = _displayIndex.GetMessages(characterId.ToString("N"));
-        return await UpdateSheetMessagesAsync(ch, messages, ct).ConfigureAwait(false);
+        var result = await UpdateSheetMessagesAsync(ch, messages, ct).ConfigureAwait(false);
+        try { BotLogger.Info(LogCategory.Discord,
+            "[vtm-sync] char=" + characterId.ToString("N") +
+            " лист: updated=" + result.Updated + " missing=" + result.Missing +
+            " errors=" + result.Errors); } catch { }
+        return result;
     }
 
     /// <summary>
@@ -286,9 +291,10 @@ public class VampireSyncService
     }
 
     /// <summary>
-    /// Комбинированная синхронизация: главный лист (DM + public) И все открытые
-    /// трейт-блоки конкретного игрока в DM. Вызывать из любого места, где
-    /// состояние персонажа могло измениться.
+    /// Комбинированная синхронизация: главный лист (DM + public), все открытые
+    /// трейт-блоки конкретного игрока в DM И все опубликованные «Столы партии»
+    /// гильдии (см. <see cref="SyncPartyTablesAsync"/>). Вызывать из любого
+    /// места, где состояние персонажа могло измениться.
     /// <para>Метод <c>virtual</c> для подмены в тестах (например,
     /// <see cref="VampireChangeDebouncerTests"/>).</para>
     /// </summary>
@@ -299,13 +305,86 @@ public class VampireSyncService
     {
         var sheetTask = SyncCharacterAsync(characterId, ct);
         var blocksTask = SyncDmBlocksForUserAsync(userId, characterId, ct);
-        await Task.WhenAll(sheetTask, blocksTask).ConfigureAwait(false);
+        var tableTask = SyncPartyTablesAsync(ct);
+        await Task.WhenAll(sheetTask, blocksTask, tableTask).ConfigureAwait(false);
         var sheet = await sheetTask.ConfigureAwait(false);
         var blocks = await blocksTask.ConfigureAwait(false);
+        var table = await tableTask.ConfigureAwait(false);
         return new SyncResult(
-            sheet.Updated + blocks.Updated,
-            sheet.Missing + blocks.Missing,
-            sheet.Errors + blocks.Errors);
+            sheet.Updated + blocks.Updated + table.Updated,
+            sheet.Missing + blocks.Missing + table.Missing,
+            sheet.Errors + blocks.Errors + table.Errors);
+    }
+
+    /// <summary>
+    /// Обновить все опубликованные сообщения «Стол партии» (embed
+    /// <see cref="VampireTableEmbed"/>). Таблица строится по всем привязанным
+    /// персонажам гильдии, поэтому не подпадает под per-character индексы:
+    /// раньше она обновлялась только кнопкой «Обновить» или повторным
+    /// /v_table, и после /v_stedit оставалась со старыми числами (репорт
+    /// 2026-10-28). Сообщения индексируются <see cref="VampireTableIndex"/>;
+    /// MessageNotFound снимает регистрацию. Пустой индекс — тихий ранний
+    /// выход: если таблицу никто не открывал, обновлять нечего.
+    /// </summary>
+    private async Task<SyncResult> SyncPartyTablesAsync(CancellationToken ct)
+    {
+        var index = new VampireTableIndex(_storage.GuildId);
+        await index.LoadAsync(ct).ConfigureAwait(false);
+        var refs = index.GetAll();
+        if (refs.Count == 0)
+            return new SyncResult(0, 0, 0);
+
+        var bound = VampireTableEmbed.FilterBound(_storage.ListAll());
+        var embed = VampireTableEmbed.Build(bound);
+        var components = VampireTableComponents.Refresh(_storage.GuildId);
+
+        int updated = 0, missing = 0, errors = 0;
+        foreach (var refr in refs)
+        {
+            ct.ThrowIfCancellationRequested();
+            DiscordMessageHandle? handle;
+            try
+            {
+                handle = await _discord.TryGetHandleAsync(refr.ChannelId, refr.MessageId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                errors++;
+                continue;
+            }
+
+            if (handle == null)
+            {
+                await index.UnregisterAsync(refr.ChannelId, refr.MessageId, ct).ConfigureAwait(false);
+                missing++;
+                continue;
+            }
+
+            try
+            {
+                await _discord.UpdateEmbedAndComponentsAsync(handle.Value, embed, components, ct).ConfigureAwait(false);
+                updated++;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (MessageNotFoundException)
+            {
+                await index.UnregisterAsync(refr.ChannelId, refr.MessageId, ct).ConfigureAwait(false);
+                missing++;
+            }
+            catch (Exception ex)
+            {
+                try { BotLogger.Warn(LogCategory.Discord,
+                    "[vtm-sync] таблица msg=" + refr.MessageId + ": " +
+                    ex.GetType().Name + ": " + ex.Message); } catch { }
+                errors++;
+            }
+        }
+
+        try { BotLogger.Info(LogCategory.Discord,
+            "[vtm-sync] guild=" + _storage.GuildId + " таблица: updated=" +
+            updated + " missing=" + missing + " errors=" + errors); } catch { }
+        return new SyncResult(updated, missing, errors);
     }
 }
 

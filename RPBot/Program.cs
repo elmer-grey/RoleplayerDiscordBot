@@ -7563,6 +7563,21 @@ await Task.CompletedTask;
                                                         m.Embed = embed;
                                                         m.Components = VampireTableComponents.Refresh(guildId);
                                                     });
+
+                                                    // Публикации через /v_table регистрируются при отправке;
+                                                    // здесь добавляем текущее сообщение (идемпотентно), чтобы
+                                                    // таблицы из старых сессий тоже попали в автосинхронизацию.
+                                                    try
+                                                    {
+                                                        var tableIndex = new VampireTableIndex(guildId);
+                                                        await tableIndex.LoadAsync();
+                                                        await tableIndex.RegisterAsync(component.Channel.Id, component.Message.Id);
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        BotLogger.Warn(LogCategory.Discord,
+                                                            $"[v_table] refresh: не смог зарегистрировать таблицу: {ex.GetType().Name}: {ex.Message}");
+                                                    }
                                                 }
 
                                                 private async Task ProcessButtonAsync(SocketMessageComponent component)

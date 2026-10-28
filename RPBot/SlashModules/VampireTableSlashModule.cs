@@ -73,6 +73,26 @@ public sealed class VampireTableSlashModule : ISlashCommandModule
             embed: embed,
             components: VampireTableComponents.Refresh(guildId));
 
+        // Регистрируем сообщение для автосинхронизации: изменения любого
+        // персонажа гильдии (debounce) будут перерендеривать и таблицу.
+        try
+        {
+            var original = await command.GetOriginalResponseAsync();
+            if (original != null)
+            {
+                var tableIndex = new VampireTableIndex(guildId);
+                await tableIndex.LoadAsync();
+                await tableIndex.RegisterAsync(command.Channel.Id, original.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Регистрация не должна ронять публикацию: таблица просто
+            // останется без автосинхронизации до следующего /v_table.
+            BotLogger.Warn(LogCategory.System,
+                $"[v_table] не смог зарегистрировать таблицу для синка: {ex.GetType().Name}: {ex.Message}");
+        }
+
         BotLogger.Info(LogCategory.System,
             $"[v_table][SENT] user={command.User.Id} guild={guildId} " +
             $"персонажей={bound.Count}");

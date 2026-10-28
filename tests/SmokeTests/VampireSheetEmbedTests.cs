@@ -112,6 +112,50 @@ public class VampireSheetEmbedTests
         Assert.Null(embed.Description);
     }
 
+    // ─── Остаток точек воли в колонке «Суть» ─────────────────────────────
+    // Смелость 4, бонус 0 → потолок Воли = 4 (репорт 2026-10-28: /v_stedit
+    // «точки воли» менял только файл — на листе визуально ничего не менялось,
+    // потому что точки воли вообще не отображались).
+
+    [Fact]
+    public void Essence_WillpowerInitializedPartialPoints_ShowsSpentSuffix()
+    {
+        var c = NewCharacter();
+        c.WillpowerPointsInitialized = true;
+        c.WillpowerPoints = 2; // потрачено 2 из 4
+        var essence = VampireSheetEmbed.BuildEssenceBlock(c);
+        Assert.Contains("(точки: 2)", essence);
+    }
+
+    [Fact]
+    public void Essence_WillpowerInitializedFullPoints_NoSuffix()
+    {
+        var c = NewCharacter();
+        c.WillpowerPointsInitialized = true;
+        c.WillpowerPoints = 4; // полный запас
+        Assert.DoesNotContain("(точки:", VampireSheetEmbed.BuildEssenceBlock(c));
+    }
+
+    [Fact]
+    public void Essence_WillpowerLegacyNotInitialized_NoSuffix()
+    {
+        // Легаси-чарник: points не приводились к потолку — показывать
+        // сырой остаток нельзя (потолок мог отличаться от легаси-возврата 5).
+        var c = NewCharacter();
+        c.WillpowerPointsInitialized = false;
+        c.WillpowerPoints = 1;
+        Assert.DoesNotContain("(точки:", VampireSheetEmbed.BuildEssenceBlock(c));
+    }
+
+    [Fact]
+    public void Essence_WillpowerPointsClampedToCeiling()
+    {
+        var c = NewCharacter();
+        c.WillpowerPointsInitialized = true;
+        c.WillpowerPoints = -3; // кривые исторические данные → к потолку 0..4
+        Assert.Contains("(точки: 0)", VampireSheetEmbed.BuildEssenceBlock(c));
+    }
+
     [Fact]
     public void Build_WithAvatar_NoThumbnail_InMainSheet()
     {
