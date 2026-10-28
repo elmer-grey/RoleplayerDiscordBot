@@ -142,8 +142,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("пресет")
                     .WithDescription(
-                        "Пресет с заготовкой пул/голод/сложность/спец/ярлык. " +
-                        "Явные опции перекрывают его. /vampire_stpreset — управление.")
+                        "Заготовка пул/голод/сложность/спец/ярлык. Явные опции важнее. Список — /vampire_stpreset.")
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)
                     .WithAutocomplete(true))
