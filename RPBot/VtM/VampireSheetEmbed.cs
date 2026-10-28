@@ -235,7 +235,7 @@ public static class VampireSheetEmbed
 
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Лист персонажа по VtM V20 Anniversary, стр. 82 · /vampire_show",
+            Text = "Лист персонажа по VtM V20 Anniversary, стр. 82 · /v_show",
         };
 
         return eb.Build();

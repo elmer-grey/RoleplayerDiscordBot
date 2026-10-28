@@ -8,7 +8,7 @@ namespace RPBot.VtM
     /// </summary>
     /// <remarks>
     /// Источник истины для автодополнения в slash-командах, валидации
-    /// <c>/vampire_set</c> и отрисовки листа персонажа в <c>/vampire_view</c>.
+    /// <c>/v_set</c> и отрисовки листа персонажа в <c>/v_view</c>.
     /// Списки талантов/навыков/знаний верифицированы по VtM V20 Anniversary (юбилейное издание),
     /// лист персонажа печ. 82-83 (PAGE 92-93), PDF-дамп от 2026-09-01.
     /// Не путать с V20 Dark Ages или V5 — у них другие списки.
@@ -466,7 +466,7 @@ namespace RPBot.VtM
 
         /// <summary>
         /// Полный список дисциплин VtM V20 (все клановые, без Каитифа).
-        /// Используется для автокомплита в /vampire_roll.
+        /// Используется для автокомплита в /v_roll.
         /// </summary>
         public static readonly IReadOnlyList<string> AllDisciplines = new[]
         {

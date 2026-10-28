@@ -12,7 +12,7 @@ namespace SmokeTests
     /// H6 — аудит после бага 34 (vtm-draft-not-finalized) и multi-char модели.
     /// Покрывает три сценария, которые легко регрессировать:
     /// <list type="bullet">
-    /// <item>парсер customId для кнопок меню <c>vampire_create</c> (<c>CreateChoice</c>);</item>
+    /// <item>парсер customId для кнопок меню <c>v_create</c> (<c>CreateChoice</c>);</item>
     /// <item>логика переключения активного персонажа через
     ///       <c>VampireActiveRegistry</c> — модель нескольких персонажей
     ///       на одного игрока, активный перезаписывается при публикации

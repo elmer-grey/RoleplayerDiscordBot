@@ -15,12 +15,12 @@ namespace RPBot.SlashModules;
 /// отдаются динамически через этот обработчик.</para>
 /// <para>Обслуживает команды:
 /// <list type="bullet">
-///   <item><c>/vampire_roll</c> — поля «характеристика», «навык», «дисциплина».</item>
-///   <item><c>/vampire_damage</c> — поля «манёвр», «оружие».</item>
-///   <item><c>/vampire_maneuver</c> — поле <c>name</c>.</item>
-///   <item><c>/vampire_weapon</c> — поле <c>name</c>.</item>
-///   <item><c>/vampire_armor</c> — поле <c>name</c>.</item>
-///   <item><c>/vampire_stroll</c> — опция «пресет» (имена из файла гильдии).</item>
+///   <item><c>/v_roll</c> — поля «характеристика», «навык», «дисциплина».</item>
+///   <item><c>/v_damage</c> — поля «манёвр», «оружие».</item>
+///   <item><c>/v_maneuver</c> — поле <c>name</c>.</item>
+///   <item><c>/v_weapon</c> — поле <c>name</c>.</item>
+///   <item><c>/v_armor</c> — поле <c>name</c>.</item>
+///   <item><c>/v_stroll</c> — опция «пресет» (имена из файла гильдии).</item>
 /// </list>
 /// </para>
 /// <para>Подключение: <c>Program.cs</c> подписывается на
@@ -36,8 +36,8 @@ public static class VampireRollAutocompleteHandler
     /// </summary>
     /// <remarks>
     /// Для большинства полей возвращаются обычные <see cref="AutocompleteResult"/>
-    /// с одинаковыми name/value. Для справкичных команд (<c>/vampire_maneuver</c>,
-    /// <c>/vampire_weapon</c>, <c>/vampire_armor</c>) возвращаются пары
+    /// с одинаковыми name/value. Для справкичных команд (<c>/v_maneuver</c>,
+    /// <c>/v_weapon</c>, <c>/v_armor</c>) возвращаются пары
     /// (label = русское название, value = slug), потому что обработчики команд
     /// ищут записи по <c>Key</c> (см. <see cref="VampireManeuverCatalog.FindMelee"/>
     /// и т. п.), а пользователь видит в подсказках человекочитаемое имя.
@@ -107,24 +107,24 @@ public static class VampireRollAutocompleteHandler
     {
         return (commandName, focusedOption) switch
         {
-            ("vampire_roll", "характеристика") => Wrap(VampireParameterCatalog.Characteristics),
-            ("vampire_roll", "навык") => WrapAbilities(abilityChoices),
-            ("vampire_roll", "специализация") => BuildSpecializationCandidates(),
-            ("vampire_roll", "дисциплина") => WrapDisciplines(disciplineChoices),
-            ("vampire_roll", "модификатор") => BuildRollModifierCandidates(),
-            ("vampire_roll", "броня") => BuildRollArmorCandidates(),
-            ("vampire_damage", "манёвр") => BuildManeuverCandidates(),
-            ("vampire_damage", "оружие") => BuildWeaponCandidates(),
-            ("vampire_maneuver", "name") => BuildManeuverCandidates(),
-            ("vampire_weapon", "name") => BuildWeaponCandidates(),
-            ("vampire_armor", "name") => BuildArmorCandidates(),
-            ("vampire_soak", "броня") => BuildArmorCandidates(),
+            ("v_roll", "характеристика") => Wrap(VampireParameterCatalog.Characteristics),
+            ("v_roll", "навык") => WrapAbilities(abilityChoices),
+            ("v_roll", "специализация") => BuildSpecializationCandidates(),
+            ("v_roll", "дисциплина") => WrapDisciplines(disciplineChoices),
+            ("v_roll", "модификатор") => BuildRollModifierCandidates(),
+            ("v_roll", "броня") => BuildRollArmorCandidates(),
+            ("v_damage", "манёвр") => BuildManeuverCandidates(),
+            ("v_damage", "оружие") => BuildWeaponCandidates(),
+            ("v_maneuver", "name") => BuildManeuverCandidates(),
+            ("v_weapon", "name") => BuildWeaponCandidates(),
+            ("v_armor", "name") => BuildArmorCandidates(),
+            ("v_soak", "броня") => BuildArmorCandidates(),
             _ => null,
         };
     }
 
     /// <summary>
-    /// Подсказки для поля «специализация» в <c>/vampire_roll</c>. Логика:
+    /// Подсказки для поля «специализация» в <c>/v_roll</c>. Логика:
     /// <list type="number">
     ///   <item>Если игрок уже выбрал «навык» — вернуть только его специализации
     ///         активного листа (фильтр по ключу <c>Specializations</c>).</item>
@@ -254,8 +254,8 @@ public static class VampireRollAutocompleteHandler
     }
 
     /// <summary>
-    /// Подсказки для поля «броня» в <c>/vampire_roll</c>: только столбец
-    /// «неудобство» (пул), защита учитывается в /vampire_soak.
+    /// Подсказки для поля «броня» в <c>/v_roll</c>: только столбец
+    /// «неудобство» (пул), защита учитывается в /v_soak.
     /// </summary>
     private static IReadOnlyList<ChoiceCandidate> BuildRollArmorCandidates()
     {
@@ -331,17 +331,17 @@ public static class VampireRollAutocompleteHandler
         try
         {
             if (interaction?.Data?.CommandName is not (
-                "vampire_roll" or "vampire_damage" or "vampire_stroll" or
-                "vampire_maneuver" or "vampire_weapon" or "vampire_armor"))
+                "v_roll" or "v_damage" or "v_stroll" or
+                "v_maneuver" or "v_weapon" or "v_armor"))
                 return; // нас не звали
 
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
 
-            // Пресеты быстрого броска (/vampire_stroll, опция «пресет»): имена
+            // Пресеты быстрого броска (/v_stroll, опция «пресет»): имена
             // из файла гильдии. Отдельная ветка, потому что загрузка стор-а
             // асинхронна, а общий конвейер Suggest синхронный.
-            if (interaction.Data.CommandName == "vampire_stroll"
+            if (interaction.Data.CommandName == "v_stroll"
                 && focused.Name == "пресет"
                 && interaction.GuildId.HasValue)
             {
@@ -360,7 +360,7 @@ public static class VampireRollAutocompleteHandler
                 return;
             }
 
-            if (interaction.Data.CommandName == "vampire_stroll")
+            if (interaction.Data.CommandName == "v_stroll")
                 return; // другие поля stroll автокомплит не используют
 
             // Сбрасываем контекст специализаций и заполняем заново —
@@ -369,11 +369,11 @@ public static class VampireRollAutocompleteHandler
             _currentFocusedCharacteristic = null;
             _currentFocusedAbility = null;
 
-            // Если запрашивают дисциплины для /vampire_roll — попробуем подсмотреть
+            // Если запрашивают дисциплины для /v_roll — попробуем подсмотреть
             // активного чарника и предложить ТОЛЬКО реально изученные им дисциплины.
             IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices = null;
             IReadOnlyList<string>? abilityChoices = null;
-            if (interaction.Data.CommandName == "vampire_roll"
+            if (interaction.Data.CommandName == "v_roll"
                 && interaction.GuildId.HasValue)
             {
                 var active = await TryResolveActiveAsync(
@@ -411,7 +411,7 @@ public static class VampireRollAutocompleteHandler
 
             var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
             BotLogger.Info(LogCategory.Cmd,
-                $"[Autocomplete:vampire_roll] OK cmd={interaction.Data.CommandName} " +
+                $"[Autocomplete:v_roll] OK cmd={interaction.Data.CommandName} " +
                 $"field={focused.Name} input='{focused.Value}' " +
                 $"suggested={results.Count} elapsed={elapsed:F0}ms");
         }
@@ -421,7 +421,7 @@ public static class VampireRollAutocompleteHandler
             var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
             BotLogger.Error(
                 LogCategory.Cmd,
-                $"[Autocomplete:vampire_roll] {ex.GetType().Name}: {ex.Message} elapsed={elapsed:F0}ms");
+                $"[Autocomplete:v_roll] {ex.GetType().Name}: {ex.Message} elapsed={elapsed:F0}ms");
         }
     }
 

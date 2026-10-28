@@ -5,7 +5,7 @@ using Xunit;
 namespace SmokeTests;
 
 /// <summary>
-/// Bug #16: <c>/vampire_diablerie</c> жаловался «<c>gen</c> должен быть
+/// Bug #16: <c>/v_diablerie</c> жаловался «<c>gen</c> должен быть
 /// целым числом 3..15» даже при корректном вводе <c>gen: 12</c>.
 /// Причина — в <c>VampireDiablerieCommands</c> для Integer-опций
 /// (<c>gen</c>, <c>hum</c>) вызывался <c>GetString</c>, который кастил

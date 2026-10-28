@@ -23,7 +23,7 @@ namespace RPBot.VtM
     /// <para>Запись идёт через <see cref="SafeJsonIO.WriteAtomicAsync"/> — при падении
     /// процесса прежний файл остаётся валидным.</para>
     /// <para>Внутри гильдии запись защищена <see cref="SemaphoreSlim"/>, чтобы
-    /// одновременные <c>/vampire_set</c> с разных каналов не потеряли обновления.</para>
+    /// одновременные <c>/v_set</c> с разных каналов не потеряли обновления.</para>
     /// </remarks>
     public sealed class VampireStorage
     {
@@ -610,7 +610,7 @@ namespace RPBot.VtM
 
         /// <summary>
         /// Найти персонажа по части имени (substring, case-insensitive).
-        /// Используется командой <c>/vampire_show</c> — описание параметра <c>name</c>
+        /// Используется командой <c>/v_show</c> — описание параметра <c>name</c>
         /// обещает «часть имени», а <see cref="FindByCharacterName"/> требует
         /// точное совпадение и используется в bind/unbind, где точность критична.
         /// </summary>
@@ -746,7 +746,7 @@ namespace RPBot.VtM
                 {
                     return new BindResult(
                         BindResultKind.AlreadyBoundToOther, ch, ch.PlayerId,
-                        $"уже привязан к <@{ch.PlayerId}>; сначала /vampire_unbind");
+                        $"уже привязан к <@{ch.PlayerId}>; сначала /v_unbind");
                 }
 
                 ch.PlayerId = userId;
@@ -831,7 +831,7 @@ namespace RPBot.VtM
             }
         }
 
-        /// <summary>Все персонажи гильдии (для /vampire_list).</summary>
+        /// <summary>Все персонажи гильдии (для /v_list).</summary>
         public IReadOnlyList<VampireCharacter> ListAll()
         {
             _gate.Wait();

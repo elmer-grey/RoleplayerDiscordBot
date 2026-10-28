@@ -162,7 +162,7 @@ public class VampireSheetEmbedTests
     {
         var embed = VampireSheetEmbed.Build(NewCharacter());
         Assert.NotNull(embed.Footer);
-        Assert.Contains("/vampire_show", embed.Footer?.Text);
+        Assert.Contains("/v_show", embed.Footer?.Text);
     }
 
     [Fact]

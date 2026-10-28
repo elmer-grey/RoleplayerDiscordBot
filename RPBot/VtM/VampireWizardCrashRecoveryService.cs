@@ -29,7 +29,7 @@ namespace RPBot.VtM;
 ///         <see cref="VampireWizardDmHandler.RenderCurrentStepAsync"/> —
 ///         он сам удалит старый embed (если был) и пришлёт новый.</item>
 ///   <item>«Нет» → prompt редактируется на «Резервная копия сохранена,
-///         введите /vampire_create, через неделю будет удалена».
+///         введите /v_create, через неделю будет удалена».
 ///         Сессия остаётся в реестре до следующего старта бота, где
 ///         <see cref="RunStartupAsync"/> её удалит (если прошло ≥ 7 дней).</item>
 /// </list>
@@ -171,7 +171,7 @@ public static class VampireWizardCrashRecoveryService
         }
 
         // Сегодняшняя сессия может уже измениться (например, игрок успел
-        // нажать /vampire_create). Тогда кнопка неактуальна — отвечаем и
+        // нажать /v_create). Тогда кнопка неактуальна — отвечаем и
         // редактируем prompt.
         var current = VampireWizardRegistry.Instance.Get(guildId, playerId);
         if (current == null || !current.RecoveredAtUtc.HasValue)
@@ -231,7 +231,7 @@ public static class VampireWizardCrashRecoveryService
                 await component.Message.ModifyAsync(m =>
                 {
                     m.Content =
-                        "❌ Не удалось восстановить сессию. Попробуйте ввести `/vampire_create` на сервере.";
+                        "❌ Не удалось восстановить сессию. Попробуйте ввести `/v_create` на сервере.";
                     m.Components = null;
                 }).ConfigureAwait(false);
             }

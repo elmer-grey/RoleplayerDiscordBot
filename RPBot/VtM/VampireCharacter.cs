@@ -33,7 +33,7 @@ public sealed class VampireCharacter
     public string PlayerName { get; set; } = "";
 
         /// <summary>
-        /// Discord user ID игрока (ulong). Нужен для отправки листа в DM по команде <c>/vampire_show</c>.
+        /// Discord user ID игрока (ulong). Нужен для отправки листа в DM по команде <c>/v_show</c>.
         /// </summary>
         /// <remarks>
         /// Опциональное поле — у старых персонажей 0. Заполняется при создании/обновлении.

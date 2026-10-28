@@ -10,14 +10,14 @@ namespace RPBot.SlashModules;
 
 /// <summary>
 /// Slash-команды боевой механики VtM V20:
-/// <c>/vampire_damage</c>, <c>/vampire_combat_help</c>, <c>/vampire_maneuver</c>, <c>/vampire_weapon</c>, <c>/vampire_armor</c>.
+/// <c>/v_damage</c>, <c>/v_combat_help</c>, <c>/v_maneuver</c>, <c>/v_weapon</c>, <c>/v_armor</c>.
 /// </summary>
 /// <remarks>
 /// <para>Логика расчёта вынесена в <see cref="VampireCombatDamageResolver"/>
 /// и <see cref="VampireManeuverCatalog"/>. Здесь только сбор параметров
 /// и вывод embed.</para>
-/// <para>Справочные команды <c>/vampire_maneuver</c>, <c>/vampire_weapon</c>,
-/// <c>/vampire_armor</c> используют одно текстовое поле <c>name</c> с
+/// <para>Справочные команды <c>/v_maneuver</c>, <c>/v_weapon</c>,
+/// <c>/v_armor</c> используют одно текстовое поле <c>name</c> с
 /// <c>WithAutocomplete(true)</c>. Реальные подсказки (>25) отдаются
 /// динамически через <see cref="VampireRollAutocompleteHandler"/>;
 /// пользователь видит русское название, а в обработчик уходит <c>Key</c>
@@ -25,16 +25,16 @@ namespace RPBot.SlashModules;
 /// </remarks>
 public sealed class VampireCombatSlashModule : ISlashCommandModule
 {
-    public string Name => "vampire_combat";
+    public string Name => "v_combat";
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_damage",
-        "vampire_combat_help",
-        "vampire_maneuver",
-        "vampire_weapon",
-        "vampire_armor",
-        "vampire_soak",
+        "v_damage",
+        "v_combat_help",
+        "v_maneuver",
+        "v_weapon",
+        "v_armor",
+        "v_soak",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -42,7 +42,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         var builder = new List<SlashCommandBuilder>();
 
         builder.Add(new SlashCommandBuilder()
-            .WithName("vampire_damage")
+            .WithName("v_damage")
             .WithDescription(
                 "Рассчитать урон V20: база_манёвра + max(0, успехи−1). " +
                 "attack — успехи атаки (не кубики).")
@@ -90,7 +90,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                 .WithRequired(false)));
 
         builder.Add(new SlashCommandBuilder()
-            .WithName("vampire_combat_help")
+            .WithName("v_combat_help")
             .WithDescription(
                 "Справка по боевой проверке, манёврам и таблицам VtM V20 " +
                 "(3 страницы).")
@@ -104,22 +104,22 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                 .AddChoice("3 — оружие и броня", 3)));
 
         builder.Add(BuildChoiceCommand(
-            "vampire_maneuver",
+            "v_maneuver",
             "Описание боевого манёвра по V20 (стр. 295–299).",
             ManeuverChoices()));
 
         builder.Add(BuildChoiceCommand(
-            "vampire_weapon",
+            "v_weapon",
             "Описание оружия по V20 (стр. 300-301).",
             WeaponChoices()));
 
         builder.Add(BuildChoiceCommand(
-            "vampire_armor",
+            "v_armor",
             "Описание класса брони по V20 (стр. 300).",
             ArmorChoices()));
 
         builder.Add(new SlashCommandBuilder()
-            .WithName("vampire_soak")
+            .WithName("v_soak")
             .WithDescription(
                 "Проверка поглощения V20 (стр. 292): Вын+Стойк, губительные — только Стойк. Сложность 6.")
             .AddOption(new SlashCommandOptionBuilder()
@@ -181,12 +181,12 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     {
         return command.Data.Name switch
         {
-            "vampire_damage" => HandleDamageAsync(command),
-            "vampire_combat_help" => HandleHelpAsync(command),
-            "vampire_maneuver" => HandleManeuverAsync(command),
-            "vampire_weapon" => HandleWeaponAsync(command),
-            "vampire_armor" => HandleArmorAsync(command),
-            "vampire_soak" => HandleSoakAsync(command),
+            "v_damage" => HandleDamageAsync(command),
+            "v_combat_help" => HandleHelpAsync(command),
+            "v_maneuver" => HandleManeuverAsync(command),
+            "v_weapon" => HandleWeaponAsync(command),
+            "v_armor" => HandleArmorAsync(command),
+            "v_soak" => HandleSoakAsync(command),
             _ => UnknownAsync(command),
         };
     }
@@ -590,10 +590,10 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     }
 
     /// <summary>
-    /// Маппинг <see cref="DamageType"/> → ключ команды <c>/vampire_damage</c>.
+    /// Маппинг <see cref="DamageType"/> → ключ команды <c>/v_damage</c>.
     /// </summary>
     /// <remarks>
-    /// В <c>/vampire_damage</c> ключи: <c>light</c> = лёгкие (/), <c>deadly</c> = тяжёлые (X),
+    /// В <c>/v_damage</c> ключи: <c>light</c> = лёгкие (/), <c>deadly</c> = тяжёлые (X),
     /// <c>aggravated</c> = губительные (Ж). Внутренний <see cref="DamageType"/>
     /// совпадает с этим разбиением по сути, но имена в нём: Bashing / Lethal / Aggravated.
     /// </remarks>
@@ -606,7 +606,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     };
 
     /// <summary>
-    /// /vampire_soak — проверка на прочность по V20 стр. 292 и
+    /// /v_soak — проверка на прочность по V20 стр. 292 и
     /// files/v20-damage-soak-rules-v1.md. Бросок идёт через гибрид
     /// (RollV5 + EvaluateHybrid без специализации). Результат НЕ применяется
     /// к треку здоровья: остаток игрок заносит кнопками панели здоровья.
@@ -661,14 +661,14 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         {
             await RespondEphemeralAsync(command,
                 "Поглощение по листу работает только на сервере и требует активного чарника. " +
-                "Сначала используй /vampire_bind в канале.");
+                "Сначала используй /v_bind в канале.");
             return true;
         }
         var active = await lookup(command.GuildId.Value, command.User.Id);
         if (active == null || active.Character == null)
         {
             await RespondEphemeralAsync(command,
-                "Не нашёл активного персонажа. Используй /vampire_bind на сервере.");
+                "Не нашёл активного персонажа. Используй /v_bind на сервере.");
             return true;
         }
 

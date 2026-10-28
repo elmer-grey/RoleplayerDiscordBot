@@ -9,7 +9,7 @@ using RPBot.VtM;
 namespace RPBot.SlashModules;
 
 /// <summary>
-/// <c>/vampire_help</c> — отдельная команда справки по VtM, не привязанная
+/// <c>/v_help</c> — отдельная команда справки по VtM, не привязанная
 /// к листу конкретного персонажа. Выводит краткое описание всех элементов
 /// выбранного раздела (архетипы, дисциплины, фоны и т.п.).
 /// </summary>
@@ -28,7 +28,7 @@ public sealed class VampireHelpSlashModule : ISlashCommandModule
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_help",
+        "v_help",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -46,7 +46,7 @@ public sealed class VampireHelpSlashModule : ISlashCommandModule
         return new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_help")
+                .WithName("v_help")
                 .WithDescription("Краткая справка по разделу VtM (без листа персонажа).")
                 .AddOption(sectionOption),
         };
@@ -54,7 +54,7 @@ public sealed class VampireHelpSlashModule : ISlashCommandModule
 
     public async Task<bool> DispatchAsync(SocketSlashCommand command)
     {
-        if (command.CommandName != "vampire_help")
+        if (command.CommandName != "v_help")
             return false;
 
         var sectionKey = command.Data.Options

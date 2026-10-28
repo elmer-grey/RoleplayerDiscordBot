@@ -7,8 +7,8 @@ namespace RPBot.SlashModules;
 
 /// <summary>
 /// Набор из 6 top-level slash-команд для работы с персонажами VtM:
-/// <c>/vampire_create</c>, <c>/vampire_bind</c>, <c>/vampire_unbind</c>,
-/// <c>/vampire_send</c>, <c>/vampire_show</c>, <c>/vampire_diablerie</c>.
+/// <c>/v_create</c>, <c>/v_bind</c>, <c>/v_unbind</c>,
+/// <c>/v_send</c>, <c>/v_show</c>, <c>/v_diablerie</c>.
 /// Делегируют обработку в <see cref="VampireCommands"/>.
 ///
 /// <para>Все эти команды — top-level; раньше часть из них жила под
@@ -17,17 +17,17 @@ namespace RPBot.SlashModules;
 /// <remarks>
 /// <para>Права доступа:</para>
 /// <list type="bullet">
-///   <item><c>/vampire_create</c> — доступно всем (визард идёт в ЛС инициатора).</item>
-///   <item><c>/vampire_bind</c> — только ST.</item>
-///   <item><c>/vampire_unbind</c> — только ST.</item>
-///   <item><c>/vampire_send</c> — только ST.</item>
-///   <item><c>/vampire_show</c> — доступно всем (публичный embed).</item>
-///   <item><c>/vampire_diablerie</c> — справочный расчёт (доступно всем).</item>
+///   <item><c>/v_create</c> — доступно всем (визард идёт в ЛС инициатора).</item>
+///   <item><c>/v_bind</c> — только ST.</item>
+///   <item><c>/v_unbind</c> — только ST.</item>
+///   <item><c>/v_send</c> — только ST.</item>
+///   <item><c>/v_show</c> — доступно всем (публичный embed).</item>
+///   <item><c>/v_diablerie</c> — справочный расчёт (доступно всем).</item>
 /// </list>
 /// </remarks>
 public sealed class VampireTopLevelSlashModule : ISlashCommandModule
 {
-    // Доступ к /vampire_* не ограничен админскими правами Discord на уровне
+    // Доступ к /v_* не ограничен админскими правами Discord на уровне
     // пре-регистрации команд: ботом могут пользоваться обычные игроки без
     // Administrator/ManageRoles. Сами проверки прав (master role из ServerConfig)
     // делаются рантайм в VampireCommandHelpers — так роль рассказчика задаётся
@@ -45,27 +45,27 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_create",
-        "vampire_bind",
-        "vampire_unbind",
-        "vampire_send",
-        "vampire_show",
-            "vampire_list",
-            "vampire_diablerie",
+        "v_create",
+        "v_bind",
+        "v_unbind",
+        "v_send",
+        "v_show",
+            "v_list",
+            "v_diablerie",
         };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
     {
         return new List<SlashCommandBuilder>
         {
-            // /vampire_create — открыть визард создания персонажа в ЛС.
+            // /v_create — открыть визард создания персонажа в ЛС.
             new SlashCommandBuilder()
-                .WithName("vampire_create")
+                .WithName("v_create")
                 .WithDescription("Открыть визард создания персонажа VtM в личных сообщениях."),
 
-            // /vampire_bind <name> [user] — привязать персонажа к игроку (ST only).
+            // /v_bind <name> [user] — привязать персонажа к игроку (ST only).
             new SlashCommandBuilder()
-                .WithName("vampire_bind")
+                .WithName("v_bind")
                 .WithDescription("Привязать персонажа VtM к игроку (только для рассказчика).")
                 .WithDefaultMemberPermissions(StPermission)
                 .AddOption(new SlashCommandOptionBuilder()
@@ -80,9 +80,9 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                     .WithType(ApplicationCommandOptionType.User)
                     .WithRequired(false)),
 
-            // /vampire_unbind <name> — снять привязку (ST only).
+            // /v_unbind <name> — снять привязку (ST only).
             new SlashCommandBuilder()
-                .WithName("vampire_unbind")
+                .WithName("v_unbind")
                 .WithDescription("Отвязать персонажа VtM от игрока (только для рассказчика).")
                 .WithDefaultMemberPermissions(StPermission)
                 .AddOption(new SlashCommandOptionBuilder()
@@ -92,9 +92,9 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                                 .WithAutocomplete(true)
                                 .WithRequired(true)),
 
-            // /vampire_send <name> [user] — отправить лист с кнопками в ЛС игроку (ST only).
+            // /v_send <name> [user] — отправить лист с кнопками в ЛС игроку (ST only).
             new SlashCommandBuilder()
-                .WithName("vampire_send")
+                .WithName("v_send")
                 .WithDescription("Отправить лист персонажа с кнопками в личку игроку (только для рассказчика).")
                 .WithDefaultMemberPermissions(StPermission)
                 .AddOption(new SlashCommandOptionBuilder()
@@ -109,23 +109,23 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                     .WithType(ApplicationCommandOptionType.User)
                     .WithRequired(false)),
 
-            // /vampire_show <name> — публичный embed без кнопок в текущем канале.
+            // /v_show <name> — публичный embed без кнопок в текущем канале.
             new SlashCommandBuilder()
-                .WithName("vampire_show")
+                .WithName("v_show")
                 .WithDescription("Показать лист персонажа в канале (без кнопок).")
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("name")
-                                .WithDescription("Имя или часть имени (поиск по подстроке). Полный список — /vampire_list.")
+                                .WithDescription("Имя или часть имени (поиск по подстроке). Полный список — /v_list.")
                     .WithType(ApplicationCommandOptionType.String)
                                 .WithAutocomplete(true)
                                 .WithRequired(true)),
 
-                        // /vampire_list [prefix] [all] — список привязанных персонажей
+                        // /v_list [prefix] [all] — список привязанных персонажей
                         // (или по префиксу). С `all:true` — также показывает отвязанных.
-                        // Альтернатива autocomplete для /vampire_show name: работает мгновенно
+                        // Альтернатива autocomplete для /v_show name: работает мгновенно
                         // и показывает полный список (autocomplete обрезается Discord'ом до 25).
                         new SlashCommandBuilder()
-                            .WithName("vampire_list")
+                            .WithName("v_list")
                             .WithDescription("Список персонажей VtM на этом сервере. С префиксом — фильтр по началу имени.")
                             .AddOption(new SlashCommandOptionBuilder()
                                 .WithName("prefix")
@@ -138,10 +138,10 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                                 .WithType(ApplicationCommandOptionType.Boolean)
                                 .WithRequired(false)),
 
-            // /vampire_diablerie @attacker @victim gen:N hum:M [success:true|false]
+            // /v_diablerie @attacker @victim gen:N hum:M [success:true|false]
             // Справочный расчёт итогов диаблери (V20, стр. 310-311).
             new SlashCommandBuilder()
-                .WithName("vampire_diablerie")
+                .WithName("v_diablerie")
                 .WithDescription("Справочный расчёт итогов диаблери (V20, стр. 310-311).")
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("attacker")
@@ -177,25 +177,25 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
     {
         switch (command.Data.Name)
         {
-            case "vampire_create":
+            case "v_create":
                 await _commands.HandleCreateAsync(command);
                 return true;
-            case "vampire_bind":
+            case "v_bind":
                 await _commands.HandleBindAsync(command);
                 return true;
-            case "vampire_unbind":
+            case "v_unbind":
                 await _commands.HandleUnbindAsync(command);
                 return true;
-            case "vampire_send":
+            case "v_send":
                 await _commands.HandleSendAsync(command);
                 return true;
-            case "vampire_show":
+            case "v_show":
                 await _commands.HandleShowPublicAsync(command);
                 return true;
-                        case "vampire_list":
+                        case "v_list":
                             await _commands.HandleListAsync(command);
                             return true;
-                        case "vampire_diablerie":
+                        case "v_diablerie":
                 await _commands.HandleDiablerieAsync(command);
                 return true;
             default:

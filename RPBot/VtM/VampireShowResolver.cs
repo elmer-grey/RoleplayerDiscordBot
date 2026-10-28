@@ -3,7 +3,7 @@ using System;
 namespace RPBot.VtM;
 
 /// <summary>
-/// Резолвер для команды <c>/vampire_show</c>. Чистая логика без Discord-зависимостей:
+/// Резолвер для команды <c>/v_show</c>. Чистая логика без Discord-зависимостей:
 /// на входе данные slash-опций и текущее состояние хранилища — на выходе намерение показать
 /// конкретного персонажа (или диагностическая ошибка).
 /// </summary>
@@ -84,12 +84,12 @@ public static class VampireShowResolver
                 var who = string.IsNullOrWhiteSpace(mention) ? "этот пользователь" : mention;
                         var hint = string.IsNullOrWhiteSpace(mention) ? "user" : mention;
                         return new Decision(null, Failure.UserHasNoCharacter,
-                            $"У {who} нет привязанного персонажа. Сначала `/vampire_bind <имя> {hint}`.");
+                            $"У {who} нет привязанного персонажа. Сначала `/v_bind <имя> {hint}`.");
                     }
                     return new Decision(byUser, Failure.None, "");
                 }
 
-        // Есть имя → ищем. /vampire_show ищет по части имени (substring), как и сказано
+        // Есть имя → ищем. /v_show ищет по части имени (substring), как и сказано
                 // в описании команды: «драку» найдёт «Дракула». Для точности сначала пробуем
                 // exact-match (case-insensitive), потом — substring с приоритетом по префиксу.
                 // При >1 кандидате — кидаем исключение, оно превратится в понятную ошибку.
@@ -118,12 +118,12 @@ public static class VampireShowResolver
             {
                 // Персонаж не привязан — @user в этом режиме бесполезен.
                 return new Decision(null, Failure.UserMismatch,
-                    $"«{name}» ещё не привязан к игроку. Сначала `/vampire_bind {name}`.");
+                    $"«{name}» ещё не привязан к игроку. Сначала `/v_bind {name}`.");
             }
             if (byName.PlayerId != userId!.Value)
             {
                 return new Decision(null, Failure.UserMismatch,
-                    $"«{name}» привязан к другому игроку. Сначала `/vampire_unbind {name}`.");
+                    $"«{name}» привязан к другому игроку. Сначала `/v_unbind {name}`.");
             }
         }
 

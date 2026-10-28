@@ -126,6 +126,24 @@ namespace RPBot
                     }
                 }
 
+                // 👇 Синхронизация: удаляем команды, которых больше нет в списке
+                //    (переименования типа /vampire_* → /v_*, или удалённые),
+                //    иначе Discord оставит их на сервере как дубликаты.
+                var desiredNames = allCommands.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var existingCommands = await guild.GetApplicationCommandsAsync();
+                foreach (var staleCommand in existingCommands.Where(c => !desiredNames.Contains(c.Name)))
+                {
+                    try
+                    {
+                        await staleCommand.DeleteAsync();
+                        BotLogger.Info(LogCategory.Cmd, $"│   ⛔ Удалена устаревшая команда: {staleCommand.Name}  │");
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Info(LogCategory.Cmd, $"│   Ошибка удаления {staleCommand.Name}: {ex.Message}  │");
+                    }
+                }
+
                 BotLogger.Info(LogCategory.Cmd, $"│   Завершено: {guild.Name} ({guildCommandIndex} команд)             │");
             }
 

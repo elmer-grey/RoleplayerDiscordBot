@@ -12,7 +12,7 @@ namespace RPBot.VtM;
 /// (трек V20 + статусы) и Опыт.
 /// </summary>
 /// <remarks>
-/// <para>Панель публикуется командой /vampire_table в канале и обновляется
+/// <para>Панель публикуется командой /v_table в канале и обновляется
 /// кнопкой 🔄 (edit-in-place, <see cref="VampireTableComponents"/>).
 /// Кровь отдельно не показывается — по V20 её роль играет Голод
 /// (как в листе).</para>
@@ -45,7 +45,7 @@ public static class VampireTableEmbed
         {
             eb.WithDescription(
                 "Нет привязанных персонажей. Привяжите командой " +
-                "`/vampire_bind <имя> <игрок>`.");
+                "`/v_bind <имя> <игрок>`.");
             return eb.Build();
         }
 

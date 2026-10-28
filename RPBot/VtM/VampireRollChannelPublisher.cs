@@ -9,8 +9,8 @@ namespace RPBot.VtM;
 /// <summary>
 /// Единая точка публикации VtM-бросков в канал <c>VtMRollChannelID</c>
 /// (<see cref="ServerConfig.VtMRollChannelID"/>).
-/// <para>Все VtM-броски (обычный <c>/vampire_roll</c>, расчёт урона
-/// <c>/vampire_damage</c>, проверка совести, бросок воли) должны идти
+/// <para>Все VtM-броски (обычный <c>/v_roll</c>, расчёт урона
+/// <c>/v_damage</c>, проверка совести, бросок воли) должны идти
 /// сюда, а не в канал вызова.</para>
 /// <para>Если канал не задан (ID == 0), бот сообщает пользователю
 /// «не задан канал для таких бросков» и ничего не публикует.</para>
@@ -173,10 +173,10 @@ public static class VampireRollChannelPublisher
     }
 
     /// <summary>
-    /// Публикация embed в VtMRollChannel для шага 4 <c>/vampire_start</c>.
+    /// Публикация embed в VtMRollChannel для шага 4 <c>/v_start</c>.
     /// <para>В отличие от <see cref="PublishAsync(SocketSlashCommand, Embed, MessageComponent?, IReadOnlyList{FileAttachment}?)"/>,
     /// <b>НЕ</b> вызывает <c>command.RespondAsync</c> — slash-команда
-    /// <c>/vampire_start</c> уже задеферена в
+    /// <c>/v_start</c> уже задеферена в
     /// <c>VampireStartSlashModule.DispatchAsync</c>, и любой второй
     /// <c>RespondAsync</c> приводит к <c>InvalidOperationException:
     /// Cannot respond twice to the same interaction</c>.</para>
@@ -242,7 +242,7 @@ public static class VampireRollChannelPublisher
             StartPublishStatus.Published, cfg.VtMRollChannelID, channel.Mention);
     }
 
-    /// <summary>Статус публикации в VtMRollChannel для шага 4 /vampire_start.</summary>
+    /// <summary>Статус публикации в VtMRollChannel для шага 4 /v_start.</summary>
     public enum StartPublishStatus
     {
         /// <summary>Embed (и опц. PNG) успешно отправлены в VtMRollChannel.</summary>
@@ -257,7 +257,7 @@ public static class VampireRollChannelPublisher
         SendFailed,
     }
 
-    /// <summary>Результат публикации в VtMRollChannel для шага 4 /vampire_start.</summary>
+    /// <summary>Результат публикации в VtMRollChannel для шага 4 /v_start.</summary>
     /// <param name="Status">Что произошло.</param>
     /// <param name="ChannelId">ID целевого канала (0 если неизвестен).</param>
     /// <param name="ChannelMention">Discord- mention канала (null если канал не задан/недоступен).</param>
@@ -294,7 +294,7 @@ public static class VampireRollChannelPublisher
             if (extraAttachments is { Count: > 0 } && extraAttachments[0].Stream is { CanRead: true })
             {
                 // Стрит кубов идёт вложением самого ответа команды:
-                // WithImageUrl("attachment://vampire_roll_strip.png") из
+                // WithImageUrl("attachment://v_roll_strip.png") из
                 // BuildRollEmbed резолвится в этом же сообщении.
                 if (command.HasResponded)
                     return await command.FollowupWithFileAsync(
@@ -374,7 +374,7 @@ public static class VampireRollChannelPublisher
         Embed embed,
         MessageComponent? components = null)
     {
-        // Лист с кнопками публикуется В DM (через /vampire_send), а не на
+        // Лист с кнопками публикуется В DM (через /v_send), а не на
         // сервере. component.GuildId у таких нажатий == null, поэтому раньше
         // мы всегда возвращали false и fallback уходил в DM через
         // component.RespondAsync(ephemeral:true) — то есть проверка совести

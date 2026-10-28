@@ -8,12 +8,12 @@ namespace SmokeTests;
 /// <summary>
 /// Тесты для <see cref="VampireRollAutocompleteHandler"/> и поисковых хелперов
 /// <see cref="VampireManeuverCatalog"/>, к которым подключается автокомплит
-/// справочных команд <c>/vampire_maneuver</c>, <c>/vampire_weapon</c>,
-/// <c>/vampire_armor</c>.
+/// справочных команд <c>/v_maneuver</c>, <c>/v_weapon</c>,
+/// <c>/v_armor</c>.
 /// </summary>
 public class VampireCombatAutocompleteTests
 {
-    // ─── /vampire_maneuver ────────────────────────────────────────────────
+    // ─── /v_maneuver ────────────────────────────────────────────────
 
     [Fact]
     public void Suggest_ManeuverName_NoInput_ReturnsCandidates()
@@ -22,7 +22,7 @@ public class VampireCombatAutocompleteTests
         // показывает первые 25), все они содержат русское название манёвра
         // и в value идёт slug.
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_maneuver", "name", "");
+            "v_maneuver", "name", "");
 
         Assert.NotEmpty(results);
         // Первая подсказка — манёвр из каталога (label = русское, value = slug).
@@ -35,7 +35,7 @@ public class VampireCombatAutocompleteTests
     {
         // Ввод «Ук» — должны найтись «Укус» и «Уклонение» (обе начинаются на «Ук»).
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_maneuver", "name", "Ук");
+            "v_maneuver", "name", "Ук");
         Assert.Contains(results, r => (string?)r.Value == "укус" && r.Name == "Укус");
         Assert.Contains(results, r => (string?)r.Value == "уклонение" && r.Name == "Уклонение");
     }
@@ -45,17 +45,17 @@ public class VampireCombatAutocompleteTests
     {
         // Ввод «ук» — должен найти «Укус» (по slug).
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_maneuver", "name", "ук");
+            "v_maneuver", "name", "ук");
         Assert.Contains(results, r => (string?)r.Value == "укус" && r.Name == "Укус");
     }
 
-    // ─── /vampire_weapon ──────────────────────────────────────────────────
+    // ─── /v_weapon ──────────────────────────────────────────────────
 
     [Fact]
     public void Suggest_WeaponName_NoInput_ReturnsCandidates()
     {
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_weapon", "name", "");
+            "v_weapon", "name", "");
         Assert.NotEmpty(results);
         Assert.Contains(results, r => (string?)r.Value == "нож" && r.Name == "Нож");
         Assert.Contains(results, r => (string?)r.Value == "винтовка" && r.Name.StartsWith("Винтовка"));
@@ -68,7 +68,7 @@ public class VampireCombatAutocompleteTests
         // «Самозарядный дробовик» НЕ должен попасть, потому что его label
         // начинается с «С», не с «Д» (для него нужен другой префикс).
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_weapon", "name", "Дроб");
+            "v_weapon", "name", "Дроб");
         Assert.Contains(results, r => (string?)r.Value == "дробовик");
         Assert.DoesNotContain(results, r => (string?)r.Value == "саморез_дробовик");
     }
@@ -78,17 +78,17 @@ public class VampireCombatAutocompleteTests
     {
         // Для самозарядного дробовика ищем по «Сам» (label «Самозарядный дробовик…»).
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_weapon", "name", "Сам");
+            "v_weapon", "name", "Сам");
         Assert.Contains(results, r => (string?)r.Value == "саморез_дробовик");
     }
 
-    // ─── /vampire_armor ───────────────────────────────────────────────────
+    // ─── /v_armor ───────────────────────────────────────────────────
 
     [Fact]
     public void Suggest_ArmorName_NoInput_ReturnsCandidates()
     {
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_armor", "name", "");
+            "v_armor", "name", "");
         Assert.NotEmpty(results);
         // 5 классов брони, отсортированных по label.
         Assert.Equal(5, results.Count);
@@ -100,20 +100,20 @@ public class VampireCombatAutocompleteTests
     {
         // «Класс» — все 5 классов.
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_armor", "name", "Класс");
+            "v_armor", "name", "Класс");
         Assert.Equal(5, results.Count);
     }
 
-    // ─── /vampire_damage (регрессия — поведение не сломалось) ──────────────
+    // ─── /v_damage (регрессия — поведение не сломалось) ──────────────
 
     [Fact]
     public void Suggest_DamageManeuver_StillReturnsManeuvers()
     {
-        // /vampire_damage опция «манёвр» работала и до этого фикса — теперь
+        // /v_damage опция «манёвр» работала и до этого фикса — теперь
         // её подсказки приведены к (label, value) модели, проверим, что
         // возврат непустой и значения — те же slug'и.
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_damage", "манёвр", "");
+            "v_damage", "манёвр", "");
         Assert.NotEmpty(results);
         Assert.Contains(results, r => (string?)r.Value == "укус");
     }
@@ -122,7 +122,7 @@ public class VampireCombatAutocompleteTests
     public void Suggest_DamageWeapon_StillReturnsWeapons()
     {
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_damage", "оружие", "");
+            "v_damage", "оружие", "");
         Assert.NotEmpty(results);
         Assert.Contains(results, r => (string?)r.Value == "нож");
     }

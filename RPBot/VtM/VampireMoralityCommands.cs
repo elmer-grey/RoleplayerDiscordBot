@@ -40,7 +40,7 @@ internal sealed class VampireMoralityCommands
         if (resolvedGuildId == 0)
         {
             await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
@@ -211,7 +211,7 @@ internal sealed class VampireMoralityCommands
         if (resolvedGuildId == 0)
         {
             await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);

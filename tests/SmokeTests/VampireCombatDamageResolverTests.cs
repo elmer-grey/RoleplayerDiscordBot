@@ -142,7 +142,7 @@ public class VampireCombatDamageResolverTests
         Assert.Contains("брони", joined, StringComparison.OrdinalIgnoreCase);
     }
 
-    // ─── BuildHelpPage — пагинация /vampire_combat_help ──────────────
+    // ─── BuildHelpPage — пагинация /v_combat_help ──────────────
     // Bug #15: один embed превышал лимит 4096 символов; разбили на 3 страницы.
 
     [Fact]

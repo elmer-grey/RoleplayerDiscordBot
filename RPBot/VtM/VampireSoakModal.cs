@@ -153,7 +153,7 @@ namespace RPBot.VtM
                 if (string.Equals(a.Name, trim, StringComparison.OrdinalIgnoreCase))
                     return a;
             throw new ArgumentException(
-                $"Класс брони «{trim}» не найден. Введи цифру 1..5, ключ класс_N или точное название (список: /vampire_armor).",
+                $"Класс брони «{trim}» не найден. Введи цифру 1..5, ключ класс_N или точное название (список: /v_armor).",
                 nameof(raw));
         }
     }

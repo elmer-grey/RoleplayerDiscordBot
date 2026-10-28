@@ -4,7 +4,7 @@ using Xunit;
 namespace SmokeTests;
 
 /// <summary>
-/// Автокомплит поля «навык» в /vampire_roll: только навыки с хотя бы одной
+/// Автокомплит поля «навык» в /v_roll: только навыки с хотя бы одной
 /// точкой на листе активного чарника (требование владельца 2026-10-20).
 /// </summary>
 public class VampireRollAutocompleteAbilityTests
@@ -13,7 +13,7 @@ public class VampireRollAutocompleteAbilityTests
     public void Suggest_Ability_NoChoices_EmptySuggestions()
     {
         // Активного чарника нет → null: предлагать ненакачанное нельзя.
-        var results = VampireRollAutocompleteHandler.Suggest("vampire_roll", "навык", "");
+        var results = VampireRollAutocompleteHandler.Suggest("v_roll", "навык", "");
         Assert.Empty(results);
     }
 
@@ -21,7 +21,7 @@ public class VampireRollAutocompleteAbilityTests
     public void Suggest_Ability_OnlySheetAbilities_Shown()
     {
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_roll", "навык", "",
+            "v_roll", "навык", "",
             null, new[] { "Скрытность", "Оккультизм", "Стрельба" });
 
         Assert.Equal(3, results.Count);
@@ -36,7 +36,7 @@ public class VampireRollAutocompleteAbilityTests
     public void Suggest_Ability_InputFiltersByPrefix()
     {
         var results = VampireRollAutocompleteHandler.Suggest(
-            "vampire_roll", "навык", "скры",
+            "v_roll", "навык", "скры",
             null, new[] { "Скрытность", "Оккультизм", "Стрельба" });
 
         Assert.Single(results);

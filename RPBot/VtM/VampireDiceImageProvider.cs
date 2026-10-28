@@ -117,7 +117,7 @@ public static class VampireDiceImageProvider
 
     /// <summary>
     /// Склеить все кубы (regular + hunger) в один
-    /// горизонтальный PNG-strip. Используется в <c>/vampire_start</c>:
+    /// горизонтальный PNG-strip. Используется в <c>/v_start</c>:
     /// в embed прикладываем ОДИН файл — Discord встраивает его inline
     /// справа от текста, и кубы всегда идут «в одну строку».
     /// </summary>
@@ -176,7 +176,7 @@ public static class VampireDiceImageProvider
         var ms = new MemoryStream();
         bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
         ms.Position = 0;
-        return new FileAttachment(ms, "vampire_roll_strip.png");
+        return new FileAttachment(ms, "v_roll_strip.png");
     }
 
     private static void CollectItems(

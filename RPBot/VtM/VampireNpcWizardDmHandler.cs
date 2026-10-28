@@ -11,7 +11,7 @@ namespace RPBot.VtM;
 /// Обработка упрощённого визарда NPC (блок G ST-инструментария): меню в ЛС,
 /// кнопки шагов, текстовые ответы. Все шаги разблокированы, ввод без капов
 /// (решение владельца). NPC сохраняется с PlayerId = 0 — не привязан ни к
-/// кому, правка через /vampire_stedit.
+/// кому, правка через /v_stedit.
 /// </summary>
 public static class VampireNpcWizardDmHandler
 {
@@ -45,7 +45,7 @@ public static class VampireNpcWizardDmHandler
         session.DmChannel = dm;
         session.MenuMessageId = msg.Id;
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][SENT] menu user={session.UserId} guild={session.GuildId} msg={msg.Id}");
+            $"[v_npc][SENT] menu user={session.UserId} guild={session.GuildId} msg={msg.Id}");
         return msg;
     }
 
@@ -61,7 +61,7 @@ public static class VampireNpcWizardDmHandler
         if (session == null)
         {
             await SafeEphemeralAsync(component,
-                "❌ Сессия NPC-визарда не найдена. Запустите `/vampire_stnpc` заново.");
+                "❌ Сессия NPC-визарда не найдена. Запустите `/v_stnpc` заново.");
             return;
         }
 
@@ -113,7 +113,7 @@ public static class VampireNpcWizardDmHandler
         catch (Exception ex)
         {
             BotLogger.Warn(LogCategory.System,
-                $"[vampire_npc] UpdateAsync меню не удался: {ex.Message}");
+                $"[v_npc] UpdateAsync меню не удался: {ex.Message}");
         }
 
         // Подсказка с форматом — обычным сообщением в DM (автоудаление).
@@ -127,11 +127,11 @@ public static class VampireNpcWizardDmHandler
         catch (Exception ex)
         {
             BotLogger.Warn(LogCategory.System,
-                $"[vampire_npc] Подсказка не отправлена: {ex.Message}");
+                $"[v_npc] Подсказка не отправлена: {ex.Message}");
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][STEP] user={session.UserId} guild={session.GuildId} step={stepName}");
+            $"[v_npc][STEP] user={session.UserId} guild={session.GuildId} step={stepName}");
     }
 
     private static async Task HandleSaveButtonAsync(
@@ -175,7 +175,7 @@ public static class VampireNpcWizardDmHandler
         catch (Exception ex)
         {
             BotLogger.Error(LogCategory.System,
-                $"[vampire_npc] Сохранение NPC не удалось: {ex.GetType().Name}: {ex.Message}");
+                $"[v_npc] Сохранение NPC не удалось: {ex.GetType().Name}: {ex.Message}");
             await SafeEphemeralAsync(component, "❌ Не удалось сохранить NPC. Попробуй ещё раз.");
             return;
         }
@@ -184,7 +184,7 @@ public static class VampireNpcWizardDmHandler
 
         var savedName = saved.CharacterName;
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][SAVED] user={session.UserId} guild={session.GuildId} " +
+            $"[v_npc][SAVED] user={session.UserId} guild={session.GuildId} " +
             $"name='{savedName}' char={saved.CharacterId} playerId=0");
 
         // Меню → финальное сообщение (и через минуту — автоудаление).
@@ -193,7 +193,7 @@ public static class VampireNpcWizardDmHandler
             Title = "✅ NPC сохранён",
             Color = VampireSheetEmbed.DefaultColor,
             Description = $"**{savedName}** записан в хранилище сервера без привязки к игроку.\n" +
-                "Правка всех полей — `/vampire_stedit`; лист в ЛС — кнопка «Описание» на листе.\n" +
+                "Правка всех полей — `/v_stedit`; лист в ЛС — кнопка «Описание» на листе.\n" +
                 "Панель партии ведёт подсуд только привязанных — NPC туда не попадает.",
         };
 
@@ -207,7 +207,7 @@ public static class VampireNpcWizardDmHandler
         }
         catch (Exception ex)
         {
-            BotLogger.Warn(LogCategory.System, $"[vampire_npc] Финальное меню не обновилось: {ex.Message}");
+            BotLogger.Warn(LogCategory.System, $"[v_npc] Финальное меню не обновилось: {ex.Message}");
         }
 
         await ScheduleMenuCleanupAsync(session, ResultLifetimeSeconds);
@@ -218,13 +218,13 @@ public static class VampireNpcWizardDmHandler
     {
         VampireNpcWizardRegistry.Instance.Remove(session.GuildId, session.UserId);
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][CANCELLED] user={session.UserId} guild={session.GuildId}");
+            $"[v_npc][CANCELLED] user={session.UserId} guild={session.GuildId}");
 
         var eb = new EmbedBuilder
         {
             Title = "Визард NPC отменён",
             Color = Color.DarkerGrey,
-            Description = "Черновик удалён. Запустить заново — `/vampire_stnpc`.",
+            Description = "Черновик удалён. Запустить заново — `/v_stnpc`.",
         };
         try
         {
@@ -236,7 +236,7 @@ public static class VampireNpcWizardDmHandler
         }
         catch (Exception ex)
         {
-            BotLogger.Warn(LogCategory.System, $"[vampire_npc] Отменяющее меню не обновилось: {ex.Message}");
+            BotLogger.Warn(LogCategory.System, $"[v_npc] Отменяющее меню не обновилось: {ex.Message}");
         }
 
         await ScheduleMenuCleanupAsync(session, 10);
@@ -262,7 +262,7 @@ public static class VampireNpcWizardDmHandler
 
         var prompt = session.PendingPrompt;
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][INPUT] user={session.UserId} guild={session.GuildId} " +
+            $"[v_npc][INPUT] user={session.UserId} guild={session.GuildId} " +
             $"prompt={prompt} len={text.Length}");
 
         List<string>? notes = null;
@@ -289,7 +289,7 @@ public static class VampireNpcWizardDmHandler
             catch (Exception ex)
             {
                 BotLogger.Warn(LogCategory.System,
-                    $"[vampire_npc] Ошибка не отправлена: {ex.Message}");
+                    $"[v_npc] Ошибка не отправлена: {ex.Message}");
             }
             try { await message.AddReactionAsync(new Emoji("❌")); } catch { }
             return true;
@@ -428,7 +428,7 @@ public static class VampireNpcWizardDmHandler
         catch (Exception ex)
         {
             BotLogger.Warn(LogCategory.System,
-                $"[vampire_npc] Меню не обновилось: {ex.Message}");
+                $"[v_npc] Меню не обновилось: {ex.Message}");
         }
     }
 
@@ -621,7 +621,7 @@ public static class VampireNpcWizardDmHandler
         }
         catch (Exception ex)
         {
-            BotLogger.Warn(LogCategory.System, $"[vampire_npc] Ephemeral не отправлен: {ex.Message}");
+            BotLogger.Warn(LogCategory.System, $"[v_npc] Ephemeral не отправлен: {ex.Message}");
         }
     }
 }

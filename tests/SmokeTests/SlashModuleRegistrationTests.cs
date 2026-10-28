@@ -12,7 +12,7 @@ namespace SmokeTests;
 /// Предохранитель от краха регистрации slash-команд: Discord валидирует
 /// имена/описания на клиенте (AtMost 100 для описаний, 32 для имён,
 /// 25 для Choice), и нарушение валит весь запуск бота (см. лог
-/// 20261028_163306: /vampire_stroll «пресет» = 112 символов).
+/// 20261028_163306: /v_stroll «пресет» = 112 символов).
 /// Тест повторяет модульную часть CommandHandler.GetAllCommands и
 /// прогоняет SlashCommandBuilder.Build() — те же проверки, что и Discord.
 /// </summary>
@@ -74,11 +74,11 @@ public sealed class SlashModuleRegistrationTests
     public void VampireRollModule_StrollOptionDescriptions_FitDiscordLimits()
     {
         var module = new VampireRollSlashModule();
-        var stroll = module.Register().Single(b => b.Name == "vampire_stroll");
+        var stroll = module.Register().Single(b => b.Name == "v_stroll");
 
         var preset = stroll.Options.Single(o => o.Name == "пресет");
         Assert.True(preset.Description.Length <= 100,
             $"Описание опции «пресет» = {preset.Description.Length} симв. >100.");
-        Assert.Contains("/vampire_stpreset", preset.Description);
+        Assert.Contains("/v_stpreset", preset.Description);
     }
 }

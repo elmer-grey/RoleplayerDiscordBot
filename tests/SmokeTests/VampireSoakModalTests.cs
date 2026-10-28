@@ -132,6 +132,6 @@ public class VampireSoakModalTests
     public void ResolveArmor_UnknownThrowsWithHint(string raw)
     {
         var ex = Assert.Throws<ArgumentException>(() => VampireSoakModal.ResolveArmor(raw));
-        Assert.Contains("/vampire_armor", ex.Message);
+        Assert.Contains("/v_armor", ex.Message);
     }
 }

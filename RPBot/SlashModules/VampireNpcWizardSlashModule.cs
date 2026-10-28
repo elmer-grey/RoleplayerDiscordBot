@@ -9,25 +9,25 @@ using RPBot.VtM;
 namespace RPBot.SlashModules;
 
 /// <summary>
-/// NPC-визард (блок G ST-инструментария): <c>/vampire_stnpc</c> открывает в
+/// NPC-визард (блок G ST-инструментария): <c>/v_stnpc</c> открывает в
 /// ЛС упрощённый визард создания NPC — без капов и минимальных порогов,
 /// все шаги разблокированы сразу (решение владельца).
 /// <para>Без систем прав (решение владельца, Пункт 11).</para>
 /// </summary>
 public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
 {
-    public string Name => "vampire_stnpc";
+    public string Name => "v_stnpc";
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_stnpc",
+        "v_stnpc",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
         => new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_stnpc")
+                .WithName("v_stnpc")
                 .WithDescription(
                     "Создание NPC пошагово, без ограничений. Откроется в личных сообщениях."),
         };
@@ -38,7 +38,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         {
             return command.Data.Name switch
             {
-                "vampire_stnpc" => await HandleStartAsync(command),
+                "v_stnpc" => await HandleStartAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -61,7 +61,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][INPUT] user={command.User.Id} guild={guildId}");
+            $"[v_npc][INPUT] user={command.User.Id} guild={guildId}");
 
         // Рендер визарда может занять время — отвечаем followup'ом после.
         bool deferSucceeded;
@@ -73,7 +73,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         catch (Exception deferEx)
         {
             BotLogger.Warn(LogCategory.Cmd,
-                $"[vampire_npc] DeferAsync failed: {deferEx.Message}");
+                $"[v_npc] DeferAsync failed: {deferEx.Message}");
             deferSucceeded = false;
         }
 
@@ -145,7 +145,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         catch (Exception ex)
         {
             BotLogger.Error(LogCategory.System,
-                $"[vampire_npc] Меню не отправлено: {ex.GetType().Name}: {ex.Message}");
+                $"[v_npc] Меню не отправлено: {ex.GetType().Name}: {ex.Message}");
             await RespondOrFollowupAsync(command, deferSucceeded,
                 "Не удалось отправить меню визарда в ЛС. Проверь, что бот может вам писать.",
                 ephemeral: true);
@@ -158,7 +158,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
             ephemeral: true);
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_npc][SENT] start user={command.User.Id} guild={guildId}");
+            $"[v_npc][SENT] start user={command.User.Id} guild={guildId}");
         return true;
     }
 
@@ -174,7 +174,7 @@ public sealed class VampireNpcWizardSlashModule : ISlashCommandModule
         }
         catch (Exception ex)
         {
-            BotLogger.Warn(LogCategory.Cmd, $"[vampire_npc] Ответ не отправлен: {ex.Message}");
+            BotLogger.Warn(LogCategory.Cmd, $"[v_npc] Ответ не отправлен: {ex.Message}");
         }
     }
 

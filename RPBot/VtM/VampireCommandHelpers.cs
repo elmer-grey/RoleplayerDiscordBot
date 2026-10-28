@@ -36,7 +36,7 @@ internal static class VampireCommandHelpers
     /// <summary>
     /// Прочитать <see cref="ApplicationCommandOptionType.Integer"/> опцию.
     /// Возвращает <c>true</c>, если опция присутствует и значение — int.
-    /// Используется для <c>/vampire_diablerie</c> <c>gen</c>/<c>hum</c>:
+    /// Используется для <c>/v_diablerie</c> <c>gen</c>/<c>hum</c>:
     /// раньше <see cref="GetString"/> возвращал <c>null</c> для int-опций,
     /// и пользователь видел ложное «<c>gen</c> должен быть целым числом 3..15».
     /// </summary>
@@ -85,7 +85,7 @@ internal static class VampireCommandHelpers
                 break;
             case VampireStorage.BindResultKind.AlreadyBoundToOther:
                 eb.Title = "⚠️ Другой игрок";
-                eb.Description = $"«{result.Character?.CharacterName}» уже привязан к <@{result.CurrentPlayerId}>.\nСначала выполните `/vampire_unbind {result.Character?.CharacterName}`.";
+                eb.Description = $"«{result.Character?.CharacterName}» уже привязан к <@{result.CurrentPlayerId}>.\nСначала выполните `/v_unbind {result.Character?.CharacterName}`.";
                 eb.Color = Color.Orange;
                 break;
             case VampireStorage.BindResultKind.NotFound:

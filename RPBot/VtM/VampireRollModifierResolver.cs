@@ -5,7 +5,7 @@ using System.Linq;
 namespace RPBot.VtM;
 
 /// <summary>
-/// Резолвер модификаторов пула/сложности для <c>/vampire_roll</c> по правилам V20.
+/// Резолвер модификаторов пула/сложности для <c>/v_roll</c> по правилам V20.
 /// </summary>
 /// <remarks>
 /// Источники правил:
@@ -62,7 +62,7 @@ public static class VampireRollModifierResolver
 
         if (string.Equals(disciplineName, "Стойкость", StringComparison.Ordinal))
             return (value, 0,
-                "Стойкость не добавляет кубиков в броски — её уровень работает в поглощении (/vampire_soak)");
+                "Стойкость не добавляет кубиков в броски — её уровень работает в поглощении (/v_soak)");
 
         return (value, 0,
             $@"«{disciplineName}» не даёт пассивных кубиков к проверкам — силы дисциплины " +

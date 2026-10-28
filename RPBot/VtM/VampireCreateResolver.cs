@@ -80,7 +80,7 @@ public static class VampireCreateResolver
             case "clan":
                 if (string.IsNullOrEmpty(value))
                     return Fail(draft, VampireCreateConceptFailure.ClanRequired,
-                        "Укажите клан (см. /vampire_create — там подсказка со списком).");
+                        "Укажите клан (см. /v_create — там подсказка со списком).");
                 // Принимаем любой регистр («вентру» = «Вентру») и подставляем в лист
                 // каноническое написание, чтобы в Discord-сообщениях и сохранении
                 // было «Вентру», а не «вентру». Если клана нет в каталоге — ошибка.
@@ -358,7 +358,7 @@ public static class VampireCreateResolver
     private static string BuildArchetypeBookError(string fieldLabel, string value)
         => $"«{value}» не соответствует книжному архетипу V20 (стр. 92). " +
            $"Введите книжное название из списка 42 архетипов для {fieldLabel}, " +
-           $"например «Мученик», «Махинатор», «Одиночка». Полный список — /vampire_help.";
+           $"например «Мученик», «Махинатор», «Одиночка». Полный список — /v_help.";
 
     /// <summary>
     /// Нормализовать пользовательский ввод в TitleCase: первая буква заглавная,

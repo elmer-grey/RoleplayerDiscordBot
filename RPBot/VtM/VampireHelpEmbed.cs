@@ -71,7 +71,7 @@ namespace RPBot.VtM
                 if (section.Items != null && section.Items.Count > 0)
                 {
                     eb.AddField("📚 Полный список",
-                        $"В разделе **{section.Items.Count}** параметров. Откройте `/vampire_help {section.Key}`.",
+                        $"В разделе **{section.Items.Count}** параметров. Откройте `/v_help {section.Key}`.",
                         inline: false);
                 }
             }

@@ -45,11 +45,11 @@ internal sealed class VampireSheetButtonHandler
         }
         if (component.GuildId.HasValue)
         {
-            // Лист с кнопками публикуется ТОЛЬКО в DM через /vampire_send.
-            // /vampire_show на сервере шлёт embed без кнопок. Если кто-то нажал
+            // Лист с кнопками публикуется ТОЛЬКО в DM через /v_send.
+            // /v_show на сервере шлёт embed без кнопок. Если кто-то нажал
             // кнопку в канале сервера — отвечаем, что кнопки только в личке.
             await SafeFollowupAsync(component, deferred,
-                "Кнопки листа доступны только в личке (через /vampire_send).");
+                "Кнопки листа доступны только в личке (через /v_send).");
             return;
         }
         // В DM GuildId пустой. Берём из customId; если там 0 (старые кнопки)
@@ -62,7 +62,7 @@ internal sealed class VampireSheetButtonHandler
             if (guildId == 0)
             {
                 await SafeFollowupAsync(component, deferred,
-                    "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+                    "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
                 return;
             }
         }

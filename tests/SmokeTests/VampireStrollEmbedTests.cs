@@ -11,7 +11,7 @@ using Xunit;
 namespace RPBot.SmokeTests;
 
 /// <summary>
-/// Тесты embed'а быстрого броска рассказчика (/vampire_stroll, блок A
+/// Тесты embed'а быстрого броска рассказчика (/v_stroll, блок A
 /// ST-инструментария). Метод BuildStrollEmbed приватный — вызываем через
 /// reflection (InternalsVisibleTo в проекте нет). Броски берём честные —
 /// RollV5 + EvaluateHybrid на SeededRandom, как в проде.

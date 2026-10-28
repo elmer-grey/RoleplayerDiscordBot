@@ -19,20 +19,20 @@ namespace RPBot.SlashModules;
 /// <para>Без навыка: пул = одна характеристика, сложность +1 (стр. 1915-1919).</para>
 /// </summary>
 /// <remarks>
-/// <para>Команда: <c>/vampire_roll характеристика:[Choice] [навык:[Choice]] [дисциплина:[Choice]] [бонус:int] [сложность:int] [ярлык:str]</c>.</para>
+/// <para>Команда: <c>/v_roll характеристика:[Choice] [навык:[Choice]] [дисциплина:[Choice]] [бонус:int] [сложность:int] [ярлык:str]</c>.</para>
 /// <para>Discord Choice поддерживает максимум 25 элементов, поэтому все Choice
 /// отмечены <c>WithAutocomplete(true)</c>. Реальные подсказки (свыше 25) приходят
 /// через обработчик <see cref="VampireRollAutocompleteHandler"/>.</para>
 /// </remarks>
 public sealed class VampireRollSlashModule : ISlashCommandModule
 {
-    public string Name => "vampire_roll";
+    public string Name => "v_roll";
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_roll",
-        "vampire_stroll",
-        "vampire_stpreset",
+        "v_roll",
+        "v_stroll",
+        "v_stpreset",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -45,7 +45,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         return new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_roll")
+                .WithName("v_roll")
                 .WithDescription(
                     "Бросить кубы VtM: характеристика + навык, штраф здоровья учитывается.")
                 .AddOption(new SlashCommandOptionBuilder()
@@ -89,7 +89,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithName("броня")
                     .WithDescription(
                         "Класс брони V20: неудобство применяется к проверкам Ловкости. " +
-                        "Защита учитывается в /vampire_soak.")
+                        "Защита учитывается в /v_soak.")
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)
                     .WithAutocomplete(true))
@@ -129,20 +129,20 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)),
 
-            // /vampire_stroll — быстрый бросок рассказчика (блок A ST-инструментария):
+            // /v_stroll — быстрый бросок рассказчика (блок A ST-инструментария):
             // пул N d10 безо всякой привязки к персонажу. Подсчёт — тот же гибрид
             // v2 (эталон files/hybrid-roll-v20v5-v2.md); голод по умолчанию
             // выключен — у NPC и «служебных» проверок его нет. Пресет (блок B)
             // подставляет значения пул/голод/сложность/спец/ярлык; явные опции
             // перекрывают пресет.
             new SlashCommandBuilder()
-                .WithName("vampire_stroll")
+                .WithName("v_stroll")
                 .WithDescription(
                     "Быстрый бросок рассказчика: N d10 без персонажа (гибрид V20+V5).")
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("пресет")
                     .WithDescription(
-                        "Заготовка пул/голод/сложность/спец/ярлык. Явные опции важнее. Список — /vampire_stpreset.")
+                        "Заготовка пул/голод/сложность/спец/ярлык. Явные опции важнее. Список — /v_stpreset.")
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)
                     .WithAutocomplete(true))
@@ -190,14 +190,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithType(ApplicationCommandOptionType.String)
                     .WithRequired(false)),
 
-            // /vampire_stpreset — управление пресетами быстрого броска (блок B
+            // /v_stpreset — управление пресетами быстрого броска (блок B
             // ST-инструментария): добавить/показать/удалить заготовки
-            // пул/голод/сложность/спец/ярлык для /vampire_stroll. Пресеты
+            // пул/голод/сложность/спец/ярлык для /v_stroll. Пресеты
             // общие на сервере, без проверок прав (решение владельца).
             new SlashCommandBuilder()
-                .WithName("vampire_stpreset")
+                .WithName("v_stpreset")
                 .WithDescription(
-                    "Пресеты быстрого броска: заготовки пул/голод/сложность/спец/ярлык для /vampire_stroll.")
+                    "Пресеты быстрого броска: заготовки пул/голод/сложность/спец/ярлык для /v_stroll.")
                 .AddOption(new SlashCommandOptionBuilder()
                     .WithName("действие")
                     .WithDescription("Что сделать с пресетами.")
@@ -248,9 +248,9 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         {
             return command.Data.Name switch
             {
-                "vampire_roll" => await HandleRollAsync(command),
-                "vampire_stroll" => await HandleStrollAsync(command),
-                "vampire_stpreset" => await HandleStPresetAsync(command),
+                "v_roll" => await HandleRollAsync(command),
+                "v_stroll" => await HandleStrollAsync(command),
+                "v_stpreset" => await HandleStPresetAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -264,7 +264,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     }
 
     // ──────────────────────────────────────────────────────────────────
-    //  /vampire_stroll — быстрый бросок рассказчика (блок A ST-инструментария)
+    //  /v_stroll — быстрый бросок рассказчика (блок A ST-инструментария)
     // ──────────────────────────────────────────────────────────────────
 
     /// <summary>Верхняя граница масс-броска (сколько проверок за один вызов).</summary>
@@ -272,7 +272,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private async Task<bool> HandleStrollAsync(SocketSlashCommand command)
     {
-        // Канал бросков / админ — как у /vampire_roll.
+        // Канал бросков / админ — как у /v_roll.
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
@@ -304,7 +304,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             {
                 await command.RespondAsync(
                     $"Пресет «{presetName}» не найден. " +
-                    "Список: /vampire_stpreset, действие «список».",
+                    "Список: /v_stpreset, действие «список».",
                     ephemeral: true);
                 return true;
             }
@@ -318,7 +318,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (difficulty == 0) difficulty = 6;
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_stroll][INPUT] user={command.User.Id} guild={command.GuildId} " +
+            $"[v_stroll][INPUT] user={command.User.Id} guild={command.GuildId} " +
             $"пул={pool} голод={hunger} сложность={difficulty} количество={count} " +
             $"спец='{spec}' ярлык='{label}' пресет='{preset?.Name ?? "-"}'");
 
@@ -368,7 +368,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_stroll][ROLLED] user={command.User.Id} бросков={count} " +
+            $"[v_stroll][ROLLED] user={command.User.Id} бросков={count} " +
             $"пул={pool} голод={hunger} " +
             $"итоги=[{string.Join(",", rolls.Select(r => r.Hybrid.Total))}] " +
             $"исходы=[{string.Join(",", rolls.Select(r => r.Hybrid.Outcome))}]");
@@ -383,7 +383,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         var eb = BuildStrollEmbed(rolls, pool, hunger, difficulty, spec, label, strip != null);
 
-        // Публичный defer строго перед публикацией (как в /vampire_roll):
+        // Публичный defer строго перед публикацией (как в /v_roll):
         // REST multipart — самая долгая часть пути, её защищает 3-секундное окно.
         try
         {
@@ -403,12 +403,12 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (botMessage == null)
         {
             BotLogger.Warn(LogCategory.System,
-                $"[vampire_stroll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
+                $"[v_stroll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
             return true;
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_stroll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
+            $"[v_stroll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
             $"channel={botMessage.Channel.Id} бросков={count} " +
             $"итоги=[{string.Join(",", rolls.Select(r => r.Hybrid.Total))}]");
 
@@ -417,7 +417,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     /// <summary>
     /// Embed быстрого (или массового) броска рассказчика. Формат общий с
-    /// /vampire_roll: картинка кубов сверху (одиночный бросок), разъяснение
+    /// /v_roll: картинка кубов сверху (одиночный бросок), разъяснение
     /// снизу через <see cref="VampireRollOutcomeFormatter.OutcomeLines"/>.
     /// </summary>
     private static Embed BuildStrollEmbed(
@@ -428,7 +428,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var eb = new EmbedBuilder { Color = new Color(0xC41E3A) };
 
         if (hasStrip)
-            eb.WithImageUrl("attachment://vampire_roll_strip.png");
+            eb.WithImageUrl("attachment://v_roll_strip.png");
 
         if (!string.IsNullOrWhiteSpace(label))
             eb.AddField("\u200bПодпись", label, inline: false);
@@ -452,7 +452,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             eb.AddField("Итог", string.Join("\n", outcome), inline: false);
             eb.Footer = new EmbedFooterBuilder
             {
-                Text = "Быстрый бросок рассказчика (/vampire_stroll) — без переброса.",
+                Text = "Быстрый бросок рассказчика (/v_stroll) — без переброса.",
             };
         }
         else
@@ -472,7 +472,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             eb.AddField("Сводка", summary, inline: false);
             eb.Footer = new EmbedFooterBuilder
             {
-                Text = $"Масс-бросок рассказчика (/vampire_stroll): {rolls.Count} проверок по одному пулу.",
+                Text = $"Масс-бросок рассказчика (/v_stroll): {rolls.Count} проверок по одному пулу.",
             };
         }
 
@@ -527,7 +527,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     }
 
     // ──────────────────────────────────────────────────────────────────
-    //  /vampire_stpreset — пресеты быстрого броска (блок B ST-инструментария)
+    //  /v_stpreset — пресеты быстрого броска (блок B ST-инструментария)
     // ──────────────────────────────────────────────────────────────────
 
     /// <summary>Ограничение длины имени пресета (чтобы list читался).</summary>
@@ -633,7 +633,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     });
 
                     BotLogger.Info(LogCategory.System,
-                        $"[vampire_stpreset][SAVED] user={command.User.Id} " +
+                        $"[v_stpreset][SAVED] user={command.User.Id} " +
                         $"guild={command.GuildId} имя='{name}' пул={pool} голод={hunger} " +
                         $"сложность={difficulty} спец='{spec}' ярлык='{label}'");
 
@@ -644,7 +644,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     if (label.Length > 0) parts += $", ярлык «{label}»";
                     await command.RespondAsync(
                         $"Пресет «{name}» сохранён: {parts}. " +
-                        $"Вызов: /vampire_stroll, пресет: \"{name}\".",
+                        $"Вызов: /v_stroll, пресет: \"{name}\".",
                         ephemeral: true);
                     return true;
                 }
@@ -667,7 +667,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                         return true;
                     }
                     BotLogger.Info(LogCategory.System,
-                        $"[vampire_stpreset][DELETED] user={command.User.Id} " +
+                        $"[v_stpreset][DELETED] user={command.User.Id} " +
                         $"guild={command.GuildId} имя='{name}'");
                     await command.RespondAsync(
                         $"Пресет «{name}» удалён.", ephemeral: true);
@@ -721,7 +721,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     }
 
     // ──────────────────────────────────────────────────────────────────
-    //  /vampire_roll
+    //  /v_roll
     // ──────────────────────────────────────────────────────────────────
 
     private async Task<bool> HandleRollAsync(SocketSlashCommand command)
@@ -744,7 +744,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var inputModifier = TryGetString(command, "модификатор");
         var inputArmor = TryGetString(command, "броня");
         BotLogger.Info(LogCategory.System,
-            $"[vampire_roll][INPUT] user={command.User.Id} guild={command.GuildId} " +
+            $"[v_roll][INPUT] user={command.User.Id} guild={command.GuildId} " +
             $"характеристика='{inputCharacteristic}' навык='{inputAbility}' " +
             $"дисциплина='{inputDiscipline}' спец='{inputSpecRaw}' " +
             $"бонус={inputBonus} сложность={inputDifficulty} ярлык='{inputLabel}' " +
@@ -782,7 +782,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         {
             await command.RespondAsync(
                 "Бросок по листу работает только на сервере и требует активного чарника. " +
-                "Сначала используй /vampire_bind в канале.",
+                "Сначала используй /v_bind в канале.",
                 ephemeral: true);
             return true;
         }
@@ -791,7 +791,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (active == null)
         {
             await command.RespondAsync(
-                "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
+                "Не нашёл активного персонажа. Используй /v_bind на сервере.",
                 ephemeral: true);
             return true;
         }
@@ -873,7 +873,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // ── Диагностика: что выпало — отдельной строкой, чтобы при
         // подозрении на «куб 11» можно было сразу увидеть значения.
         BotLogger.Info(LogCategory.System,
-            $"[vampire_roll][ROLLED] user={command.User.Id} pool={build.PoolSize} " +
+            $"[v_roll][ROLLED] user={command.User.Id} pool={build.PoolSize} " +
             $"hunger={build.Hunger} сложность={build.Difficulty} спец='{build.Specialization}' " +
             $"regular=[{string.Join(",", result.RegularDice ?? Array.Empty<int>())}] " +
             $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}]");
@@ -909,7 +909,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         // ── Диагностика: что мы реально собрались отправить в канал бросков.
         BotLogger.Info(LogCategory.System,
-            $"[vampire_roll][PUBLISH] user={command.User.Id} " +
+            $"[v_roll][PUBLISH] user={command.User.Id} " +
             $"regularCount={result.RegularDice?.Length ?? 0} " +
             $"attachments={images.Count} " +
             $"hasComponents={components != null} " +
@@ -940,12 +940,12 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         if (botMessage == null)
         {
             BotLogger.Warn(LogCategory.System,
-                $"[vampire_roll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
+                $"[v_roll][PUBLISH] user={command.User.Id} — PublishAsync вернул null");
             return true;
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_roll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
+            $"[v_roll][SENT] user={command.User.Id} botMessageId={botMessage.Id} " +
             $"channel={botMessage.Channel.Id} регуляр={result.RegularDice?.Length ?? 0} " +
             $"голод={result.HungerDice?.Length ?? 0} успехов={hybrid.Total} " +
             $"исход={hybrid.Outcome}");
@@ -1001,7 +1001,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     /// <remarks>
     /// <para>Визуальная структура (по правилу «кубы сверху, разъяснение снизу»):</para>
     /// <list type="bullet">
-    ///   <item>Картинка кубов (PNG-strip) — атач <c>attachment://vampire_roll_strip.png</c>,
+    ///   <item>Картинка кубов (PNG-strip) — атач <c>attachment://v_roll_strip.png</c>,
     ///   если <paramref name="strip"/> не <c>null</c>. Discord встраивает её inline
     ///   вверху embed.</item>
     ///   <item>Подпись (если задана).</item>
@@ -1037,10 +1037,10 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // ── 1. Картинка кубов (PNG-strip) — атачмент внутри embed.
         // Discord встраивает её inline сверху, перед всеми полями.
         // Имя файла фиксированное: BuildStrip сохраняет в FileAttachment с
-        // именем "vampire_roll_strip.png".
+        // именем "v_roll_strip.png".
         if (strip != null)
         {
-            eb.WithImageUrl("attachment://vampire_roll_strip.png");
+            eb.WithImageUrl("attachment://v_roll_strip.png");
         }
 
         // ── 2. Подпись — короткая шапка.
@@ -1184,7 +1184,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
     }
 
     /// <summary>
-    /// Раскодировать значение поля «специализация» из <c>/vampire_roll</c>.
+    /// Раскодировать значение поля «специализация» из <c>/v_roll</c>.
     /// <para>Поддерживаемые маркеры:</para>
     /// <list type="bullet">
     ///   <item><c>null</c> / пусто / «(без специализации)» → <c>(null, null)</c> (без специализации).</item>
@@ -1376,7 +1376,7 @@ public static class RollContext
             effectiveDifficulty = Math.Min(10, difficulty + 1);
         }
 
-        // V20: ad-hoc специализация, указанная в /vampire_roll, перекрывает
+        // V20: ad-hoc специализация, указанная в /v_roll, перекрывает
         // специализацию из листа персонажа. Если у игрока есть постоянная
         // специализация, но в этом броске он бьёт по другой теме — он может
         // передать её здесь. Если не указана — используется та, что в листе.

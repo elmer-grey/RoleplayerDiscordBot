@@ -18,7 +18,7 @@ namespace RPBot.VtM;
 /// но при перезапуске бота или дисконнекте Discord состояние теряется —
 /// игрок возвращается к Шагу 1, даже если прошёл половину. Здесь мы
 /// переживаем рестарт: после рестарта бот восстанавливает <c>Step</c>,
-/// <c>Draft</c> и <c>PendingField</c>, и команда <c>/vampire_create</c>
+/// <c>Draft</c> и <c>PendingField</c>, и команда <c>/v_create</c>
 /// рендерит сохранённый шаг.</para>
 /// <para>Что сохраняется: <c>Step</c>, <c>AdvantagesSubStep</c>,
 /// <c>Draft</c>, <c>PendingField</c>, <c>DmMessageId</c>, <c>DmChannelId</c>,

@@ -8,7 +8,7 @@ using RPBot.VtM;
 namespace RPBot.SlashModules;
 
 /// <summary>
-/// <c>/vampire_start</c> — пошаговая инициализация VtM-модуля на сервере:
+/// <c>/v_start</c> — пошаговая инициализация VtM-модуля на сервере:
 /// <list type="number">
 ///   <item>Проверка <see cref="ServerConfig.VtMRollChannelID"/>.</item>
 ///   <item>Копирование шаблона weapons.json.</item>
@@ -26,7 +26,7 @@ public sealed class VampireStartSlashModule : ISlashCommandModule
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_start",
+        "v_start",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -34,7 +34,7 @@ public sealed class VampireStartSlashModule : ISlashCommandModule
         return new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_start")
+                .WithName("v_start")
                 .WithDescription("Инициализировать VtM-модуль: канал, словари, тест-персонаж, тест-бросок.")
                 .WithDefaultMemberPermissions(AdminPermission),
         };

@@ -4,7 +4,7 @@ using Discord;
 namespace RPBot.VtM;
 
 /// <summary>
-/// Кнопка обновления панели «Стол партии» (/vampire_table) и парсер customId.
+/// Кнопка обновления панели «Стол партии» (/v_table) и парсер customId.
 /// </summary>
 /// <remarks>
 /// <para>CustomId: <c>vtm_table:refresh:&lt;guildId&gt;</c>. Гильдия зашивается

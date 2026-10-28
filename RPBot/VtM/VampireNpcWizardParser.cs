@@ -327,7 +327,7 @@ public static class VampireNpcWizardParser
     /// <summary>
     /// Применить список атрибутов/способностей (полное значение → словарь надбавок).
     /// Словарь Attributes хранит freebie-НАДБАВКУ к базовому значению структуры
-    /// (как /vampire_stedit), поэтому пишем «полное − базис». Капов нет —
+    /// (как /v_stedit), поэтому пишем «полное − базис». Капов нет —
     /// надбавка может быть отрицательной (полное значение ниже базиса).
     /// </summary>
     public static void ApplyNameValueList(VampireNpcParsedList parsed, VampireCharacter draft)

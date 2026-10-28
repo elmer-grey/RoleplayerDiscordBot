@@ -110,7 +110,7 @@ public class VampireWizardCrashRecoveryComponentsTests
     public void BuildDeclinedMessage_ContainsRecoveryHint()
     {
         var text = VampireWizardCrashRecoveryComponents.BuildDeclinedMessage();
-        Assert.Contains("/vampire_create", text);
+        Assert.Contains("/v_create", text);
         Assert.Contains("Резервная копия", text);
     }
 

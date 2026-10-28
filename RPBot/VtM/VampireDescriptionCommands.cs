@@ -32,7 +32,7 @@ public sealed class VampireDescriptionCommands
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
         if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: true);
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);

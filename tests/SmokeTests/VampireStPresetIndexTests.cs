@@ -8,7 +8,7 @@ using Xunit;
 namespace SmokeTests;
 
 /// <summary>
-/// Хранилище пресетов быстрого броска (/vampire_stpreset, блок B
+/// Хранилище пресетов быстрого броска (/v_stpreset, блок B
 /// ST-инструментария): per-guild JSON по образцу VampireDmBlockIndex —
 /// загрузка при отсутствии файла безопасна, AddAsync — upsert, DeleteAsync
 /// возвращает false для чужого имени, файл реально пишется на диск.

@@ -10,7 +10,7 @@ namespace RPBot.VtM;
 
 /// <summary>
 /// Пошаговая инициализация VtM-модуля на сервере. Вызывается из
-/// <c>/vampire_start</c>:
+/// <c>/v_start</c>:
 /// <list type="number">
 ///   <item><b>Шаг 1.</b> Проверка <see cref="ServerConfig.VtMRollChannelID"/>.
 ///         Если 0 — стоп, инструкция, как задать канал.</item>
@@ -28,14 +28,14 @@ public static class VampireStartService
 {
     /// <summary>
     /// Id DM-сообщения с тестовым листом для каждого пользователя.
-    /// При повторном <c>/vampire_start</c> предыдущее сообщение удаляется,
+    /// При повторном <c>/v_start</c> предыдущее сообщение удаляется,
     /// чтобы DM не замусоривались. Хранится в памяти процесса — после
     /// рестарта бота старые сообщения остаются, но новые не плодятся.
     /// </summary>
     private static readonly ConcurrentDictionary<ulong, ulong> TestSheetDmMessageIds = new();
 
     /// <summary>
-    /// Удаляет тестовый лист игрока, отправленный последним /vampire_start,
+    /// Удаляет тестовый лист игрока, отправленный последним /v_start,
     /// и снимает его с учёта. Вызывается после успешной финальной публикации
     /// листа визардом — игрок уходит в «боевой» режим, тестовый лист больше
     /// не нужен. Ошибки глушатся: сообщение могло быть удалено вручную.
@@ -69,14 +69,14 @@ public static class VampireStartService
         public bool TestRollPosted { get; set; }
         public string? ChannelName { get; set; }
         public string? Error { get; set; }
-        /// <summary>ID канала бросков ТОЙ гильдии, для которой выполнялся конкретный /vampire_start. Падает в отчёт вместо общемирового снапшота.</summary>
+        /// <summary>ID канала бросков ТОЙ гильдии, для которой выполнялся конкретный /v_start. Падает в отчёт вместо общемирового снапшота.</summary>
         public ulong? RollChannelId { get; set; }
 
         public string ToHumanLines()
         {
             var lines = new System.Collections.Generic.List<string>();
             // Канал берём из ЭТОГО запуска: снапшот может указывать на другую
-            // гильдию, если /vampire_start выполняли параллельно для двух серверов.
+            // гильдию, если /v_start выполняли параллельно для двух серверов.
             ulong? rollChannel = RollChannelId ?? VtMRollChannelIdSnapshot;
 
             if (StoppedAtVtMRollCheck)
@@ -87,7 +87,7 @@ public static class VampireStartService
                 lines.Add("1. Создайте канал, куда бот будет публиковать броски.");
                 lines.Add("2. В Discord ПКМ по каналу → «Копировать ID канала».");
                 linesAddHelp(lines);
-                lines.Add("После задания канала снова выполните `/vampire_start`.");
+                lines.Add("После задания канала снова выполните `/v_start`.");
                 return string.Join("\n", lines);
             }
             if (Error != null)
@@ -210,7 +210,7 @@ public static class VampireStartService
         var eb = VampireSheetEmbed.Build(testChar);
 
         // Удаляем предыдущий тестовый лист этого пользователя, чтобы DM
-        // не замусоривались при повторных /vampire_start. Бот может
+        // не замусоривались при повторных /v_start. Бот может
         // удалять только свои сообщения — а id в TestSheetDmMessageIds
         // это и есть наши сообщения (мы их сами туда положили после
         // SendMessageAsync). Сообщения пользователя бот удалить не может
@@ -276,7 +276,7 @@ public static class VampireStartService
 
     /// <summary>
     /// Собрать полностью заполненного тестового персонажа по правилам V20.
-    /// Используется только для <c>/vampire_start</c> — игрок видит, как
+    /// Используется только для <c>/v_start</c> — игрок видит, как
     /// выглядит «настоящий» лист (атрибуты 7/5/3, способности 13/9/5,
     /// дисциплина, добродетели, факты, воля, человечность, здоровье).
     /// </summary>
@@ -443,13 +443,13 @@ public static class VampireStartService
         Hunger = 1,
 
         // Здоровье: V20 шкала фиксирована на 7 ячеек. Инициализируем явно,
-        // чтобы первый же бросок (/vampire_roll и т. п.) не падал с
+        // чтобы первый же бросок (/v_roll и т. п.) не падал с
         // "здоровье не инициализировано".
         Health = new HealthState(VampireFinishingResolver.HealthTrackSize),
     };
 
     /// <summary>
-    /// Собрать embed «тестового броска» для Шага 4 <c>/vampire_start</c>.
+    /// Собрать embed «тестового броска» для Шага 4 <c>/v_start</c>.
     ///
     /// Бросаем 5 кубов: 3 regular + 2 hunger. Значения фиксированы
     /// (regular: 1, 6, 10; hunger: 1, 10) — наглядный кейс.
@@ -489,7 +489,7 @@ public static class VampireStartService
             Color = new Color(0x808080),
             Description =
                 $"Автоматический тестовый бросок, отправленный {user.Mention} " +
-                $"через `/vampire_start`. Если ты это видишь — VtM-модуль живой, " +
+                $"через `/v_start`. Если ты это видишь — VtM-модуль живой, " +
                 $"кубики кидаются, канал VtMRollChannelID работает.\n" +
                 $"**Фикс. значения:** обычные = `1, 6, 10`, голодные = `1, 10`. " +
                 $"Специализация обычного пула: `Сила`.\n" +
@@ -543,7 +543,7 @@ public static class VampireStartService
         eb.AddField("Когда", DateTimeOffset.UtcNow.ToString("u"), inline: true);
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "VtM V20 /vampire_start — проверка канала VtMRollChannelID.",
+            Text = "VtM V20 /v_start — проверка канала VtMRollChannelID.",
         };
 
         // PNG-кубы: regular + hunger одной горизонтальной полосой.

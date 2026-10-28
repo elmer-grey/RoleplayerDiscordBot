@@ -39,7 +39,7 @@ public enum VampireNpcWizardPrompt
 /// на меню (<see cref="VampireNpcWizardComponents"/>). Черновик хранится в
 /// памяти; при рестарте бота черновик теряется (намеренно — инструмент быстрый).</para>
 /// <para>Готовый NPC сохраняется привязанным к игроку НЕТ (PlayerId = 0):
-/// его правка доступна /vampire_stedit, он не публикуется на сервер.</para>
+/// его правка доступна /v_stedit, он не публикуется на сервер.</para>
 /// </remarks>
 public sealed class VampireNpcWizardSession
 {

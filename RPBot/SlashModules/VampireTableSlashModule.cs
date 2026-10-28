@@ -10,7 +10,7 @@ using RPBot.VtM;
 namespace RPBot.SlashModules;
 
 /// <summary>
-/// Стол партии (блок J ST-инструментария): <c>/vampire_table</c> публикует
+/// Стол партии (блок J ST-инструментария): <c>/v_table</c> публикует
 /// в канале компактную панель состояния всех привязанных персонажей —
 /// Воля, Голод, здоровье (трек V20 + статусы), Опыт.
 /// <para>Без систем прав (решение владельца, Пункт 11). Обновление — кнопкой
@@ -18,18 +18,18 @@ namespace RPBot.SlashModules;
 /// </summary>
 public sealed class VampireTableSlashModule : ISlashCommandModule
 {
-    public string Name => "vampire_table";
+    public string Name => "v_table";
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_table",
+        "v_table",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
         => new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_table")
+                .WithName("v_table")
                 .WithDescription(
                     "Стол партии: воля, голод, здоровье и опыт всех привязанных персонажей."),
         };
@@ -40,7 +40,7 @@ public sealed class VampireTableSlashModule : ISlashCommandModule
         {
             return command.Data.Name switch
             {
-                "vampire_table" => await HandleTableAsync(command),
+                "v_table" => await HandleTableAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -65,7 +65,7 @@ public sealed class VampireTableSlashModule : ISlashCommandModule
         var bound = await LoadBoundAsync(guildId);
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_table][INPUT] user={command.User.Id} guild={guildId} " +
+            $"[v_table][INPUT] user={command.User.Id} guild={guildId} " +
             $"персонажей={bound.Count}");
 
         var embed = VampireTableEmbed.Build(bound);
@@ -74,7 +74,7 @@ public sealed class VampireTableSlashModule : ISlashCommandModule
             components: VampireTableComponents.Refresh(guildId));
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_table][SENT] user={command.User.Id} guild={guildId} " +
+            $"[v_table][SENT] user={command.User.Id} guild={guildId} " +
             $"персонажей={bound.Count}");
         return true;
     }

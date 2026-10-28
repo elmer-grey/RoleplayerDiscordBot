@@ -46,7 +46,7 @@ public static class VampireRepeatReroll
     {
         /// <summary>
         /// Гибридный результат повторного броска (V20+V5 v2): итог, label,
-        /// breakdown regular/hunger. Согласовано с основным /vampire_roll.
+        /// breakdown regular/hunger. Согласовано с основным /v_roll.
         /// </summary>
         public HybridRollResult Hybrid => VampireDicePool.EvaluateHybrid(
             NewRegularDice ?? Array.Empty<int>(),

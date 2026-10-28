@@ -9,8 +9,8 @@ using RPBot.VtM;
 namespace RPBot.SlashModules;
 
 /// <summary>
-/// Автодополнение для команды <c>/vampire_show name</c> (и других
-/// <c>/vampire_*</c>, где нужен поиск по имени персонажа).
+/// Автодополнение для команды <c>/v_show name</c> (и других
+/// <c>/v_*</c>, где нужен поиск по имени персонажа).
 /// </summary>
 /// <remarks>
 /// <para>Discord жёстко ограничивает autocomplete:</para>
@@ -29,7 +29,7 @@ namespace RPBot.SlashModules;
 ///   <item>Возвращаем до 25 имён, отсортированных по совпадению префикса
 ///     (то, что начнётся с ввода, идёт первым).</item>
 ///   <item>Если autocomplete не помогло — пользователь использует
-///     <c>/vampire_list [prefix]</c>, который показывает полный список.</item>
+///     <c>/v_list [prefix]</c>, который показывает полный список.</item>
 /// </list>
 /// <para>Привязка к <see cref="DiscordSocketClient.AutocompleteExecuted"/> —
 /// в <c>Program.cs</c>.</para>
@@ -42,7 +42,7 @@ public static class VampireNameAutocompleteHandler
     /// <summary>
     /// Поля имён, для которых мы предоставляем автодополнение именами
     /// персонажей текущей гильдии.
-    /// <para><c>персонаж</c> — опция <c>/vampire_stedit</c> (блок D).</para>
+    /// <para><c>персонаж</c> — опция <c>/v_stedit</c> (блок D).</para>
     /// </summary>
     private static readonly string[] NameFields = { "name", "персонаж" };
 
@@ -71,11 +71,11 @@ public static class VampireNameAutocompleteHandler
     /// </summary>
     private static readonly HashSet<string> SupportedCommands = new(System.StringComparer.OrdinalIgnoreCase)
     {
-        "vampire_show",
-        "vampire_bind",
-        "vampire_unbind",
-        "vampire_send",
-        "vampire_stedit",
+        "v_show",
+        "v_bind",
+        "v_unbind",
+        "v_send",
+        "v_stedit",
     };
 
     /// <summary>
@@ -90,7 +90,7 @@ public static class VampireNameAutocompleteHandler
         // Хранилище может быть ещё не загружено в кеш, но это редкий случай
         // (первый вызов команды после старта бота). В этом случае возвращаем
         // пустой список — пользователь увидит «нет подсказок» и попробует
-        // /vampire_list.
+        // /v_list.
         if (!_cacheContainsGuild(guildId))
             return Array.Empty<AutocompleteResult>();
 
@@ -134,7 +134,7 @@ public static class VampireNameAutocompleteHandler
 
         // С вводом — приоритет по префиксу (то, что пользователь ищет),
         // потом всё остальное по алфавиту. Это согласуется с логикой
-        // /vampire_list [prefix] и FindByCharacterNameSubstring.
+        // /v_list [prefix] и FindByCharacterNameSubstring.
         var prefixHits = new List<string>(DiscordAutocompleteLimit);
         var otherHits = new List<string>(DiscordAutocompleteLimit);
         foreach (var n in names)
@@ -164,7 +164,7 @@ public static class VampireNameAutocompleteHandler
         => SuggestAsync(guildId, userInput).GetAwaiter().GetResult();
 
     /// <summary>
-    /// Подсказки «имя» для /vampire_stedit: список каталога согласно опции
+    /// Подсказки «имя» для /v_stedit: список каталога согласно опции
     /// «поле». Фильтр по вводу с приоритетом префикса, лимит 25.
     /// </summary>
     public static IReadOnlyList<AutocompleteResult> SuggestCatalog(
@@ -218,9 +218,9 @@ public static class VampireNameAutocompleteHandler
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);
             if (focused == null) return;
 
-            // Ветвь /vampire_stedit «имя»: подсказки из каталогов согласно опции
+            // Ветвь /v_stedit «имя»: подсказки из каталогов согласно опции
             // «поле» (атрибут/навык/дисциплина/достоинство/изъян/добродетели).
-            if (commandName.Equals("vampire_stedit", StringComparison.OrdinalIgnoreCase)
+            if (commandName.Equals("v_stedit", StringComparison.OrdinalIgnoreCase)
                 && focused.Name == "имя")
             {
                 var fieldToken = interaction.Data.Options
@@ -230,7 +230,7 @@ public static class VampireNameAutocompleteHandler
 
                 var catElapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
                 BotLogger.Info(LogCategory.Cmd,
-                    $"[Autocomplete:vampire_stedit_name] OK поле='{fieldToken}' " +
+                    $"[Autocomplete:v_stedit_name] OK поле='{fieldToken}' " +
                     $"input='{focused.Value}' suggested={catResults.Count} " +
                     $"elapsed={catElapsed:F0}ms");
                 return;
@@ -245,14 +245,14 @@ public static class VampireNameAutocompleteHandler
             // — синхронное ожидание Task'а блокировало поток и приводило к
             // TimeoutException в Discord (3-секундный лимит autocomplete).
             // Теперь настоящий await: если в кеше нет, возвращаем пустой список,
-            // а пользователь дойдёт через /vampire_list.
+            // а пользователь дойдёт через /v_list.
             var results = await SuggestAsync(guildId, focused.Value?.ToString() ?? "");
             // Discord принимает IResponder, RespondAsync работает.
             await interaction.RespondAsync(results);
 
             var elapsed = (DateTime.UtcNow - startUtc).TotalMilliseconds;
             BotLogger.Info(LogCategory.Cmd,
-                $"[Autocomplete:vampire_name] OK cmd={commandName} field={focused.Name} " +
+                $"[Autocomplete:v_name] OK cmd={commandName} field={focused.Name} " +
                 $"input='{focused.Value}' suggested={results.Count} elapsed={elapsed:F0}ms");
         }
         catch (Exception ex)

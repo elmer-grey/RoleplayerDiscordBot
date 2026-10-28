@@ -109,7 +109,7 @@ public static class VampireDescriptionEmbed
 
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Описание по VtM V20 Anniversary · /vampire_show",
+            Text = "Описание по VtM V20 Anniversary · /v_show",
         };
 
         return eb.Build();

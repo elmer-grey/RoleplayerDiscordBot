@@ -10,11 +10,11 @@ namespace RPBot;
 /// <summary>
 /// Slash-команды модуля VtM, отвечающие за управление персонажами:
 ///<list type="bullet">
-///   <item><c>/vampire_bind &lt;name&gt; [user]</c> — привязать к игроку (ST only).</item>
-///   <item><c>/vampire_unbind &lt;name&gt;</c> — отвязать (ST only).</item>
-///   <item><c>/vampire_show &lt;name&gt; [user] [where]</c> — лист в DM/публично.</item>
-///   <item><c>/vampire_send &lt;name&gt; [user]</c> — принудительно в DM (ST only).</item>
-///   <item><c>/vampire_create</c> — открыть визард в ЛС.</item>
+///   <item><c>/v_bind &lt;name&gt; [user]</c> — привязать к игроку (ST only).</item>
+///   <item><c>/v_unbind &lt;name&gt;</c> — отвязать (ST only).</item>
+///   <item><c>/v_show &lt;name&gt; [user] [where]</c> — лист в DM/публично.</item>
+///   <item><c>/v_send &lt;name&gt; [user]</c> — принудительно в DM (ST only).</item>
+///   <item><c>/v_create</c> — открыть визард в ЛС.</item>
 /// </list>
 /// Выделено из <see cref="VampireCommands"/> (бывший VtMCommands.cs)
 /// для уменьшения размера файла.
@@ -23,7 +23,7 @@ internal sealed class VampireCharacterCommands
 {
     /// <summary>
     /// Считается ли сессия «настоящим черновиком» для кнопки «Продолжить создание»
-    /// в меню выбора <c>/vampire_create</c>.
+    /// в меню выбора <c>/v_create</c>.
     /// </summary>
     /// <remarks>
     /// Возвращает true, только если:
@@ -46,7 +46,7 @@ internal sealed class VampireCharacterCommands
             && !string.IsNullOrWhiteSpace(session.Draft.CharacterName ?? "");
     }
 
-    /// <summary><c>/vampire_bind</c>.</summary>
+    /// <summary><c>/v_bind</c>.</summary>
     public async Task HandleBindAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;
@@ -81,7 +81,7 @@ internal sealed class VampireCharacterCommands
             ephemeral: true);
     }
 
-    /// <summary><c>/vampire_unbind</c>.</summary>
+    /// <summary><c>/v_unbind</c>.</summary>
     public async Task HandleUnbindAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;
@@ -225,7 +225,7 @@ internal sealed class VampireCharacterCommands
         }
     }
 
-    /// <summary><c>/vampire_show</c> (DM-вариант; top-level <c>/vampire_show</c> показывает в канале).</summary>
+    /// <summary><c>/v_show</c> (DM-вариант; top-level <c>/v_show</c> показывает в канале).</summary>
     public async Task HandleShowAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;
@@ -238,9 +238,9 @@ internal sealed class VampireCharacterCommands
         var name = VampireCommandHelpers.GetString(command, "name");
         var userOpt = VampireCommandHelpers.GetUser(command, "user");
         var whereRaw = VampireCommandHelpers.GetString(command, "where");
-                // Баг fix 2026-09-27: для top-level /vampire_show (без where-параметра) по умолчанию
+                // Баг fix 2026-09-27: для top-level /v_show (без where-параметра) по умолчанию
                 // публикуем лист в текущем канале (как и сказано в описании команды «без кнопок»).
-                // Для DM-варианта (/vampire_send) — Dm по умолчанию.
+                // Для DM-варианта (/v_send) — Dm по умолчанию.
                 var mode = string.Equals(whereRaw, "dm", StringComparison.OrdinalIgnoreCase)
                     ? VampireShowResolver.Mode.Dm
                     : VampireShowResolver.Mode.Public;
@@ -278,7 +278,7 @@ internal sealed class VampireCharacterCommands
         }
     }
 
-    /// <summary><c>/vampire_send</c>.</summary>
+    /// <summary><c>/v_send</c>.</summary>
     public async Task HandleSendAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;
@@ -311,10 +311,10 @@ internal sealed class VampireCharacterCommands
         await SendSheetToDmAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 
-            /// <summary><c>/vampire_list [prefix] [all]</c> — список привязанных персонажей на сервере.
+            /// <summary><c>/v_list [prefix] [all]</c> — список привязанных персонажей на сервере.
             /// Опциональный аргумент <c>prefix</c> фильтрует по началу имени (case-insensitive).
             /// С <c>all:true</c> — также показывает отвязанных (полезно ST для очистки хвостов).
-            /// Это альтернатива substring-поиску в <c>/vampire_show name</c> — здесь
+            /// Это альтернатива substring-поиску в <c>/v_show name</c> — здесь
             /// результат полный, детерминированный и не зависит от таймаутов Discord autocomplete.</summary>
             public async Task HandleListAsync(SocketSlashCommand command)
             {
@@ -336,7 +336,7 @@ internal sealed class VampireCharacterCommands
                 if (!showAll)
                 {
                     // По умолчанию показываем только привязанных — иначе отвязанные
-                    // «хвосты» после /vampire_unbind захламляют список.
+                    // «хвосты» после /v_unbind захламляют список.
                     filtered = filtered.Where(c => c.PlayerId != 0);
                 }
                 if (!string.IsNullOrWhiteSpace(prefix))
@@ -397,7 +397,7 @@ internal sealed class VampireCharacterCommands
                 await command.RespondAsync(embed: eb.Build(), ephemeral: true);
             }
 
-            /// <summary><c>/vampire_show &lt;name&gt;</c>.</summary>
+            /// <summary><c>/v_show &lt;name&gt;</c>.</summary>
     public async Task HandleShowPublicAsync(SocketSlashCommand command)
     {
         var guildId = command.GuildId;
@@ -428,7 +428,7 @@ internal sealed class VampireCharacterCommands
         await SendSheetPublicAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 
-    /// <summary><c>/vampire_create</c> — открыть визард в ЛС.</summary>
+    /// <summary><c>/v_create</c> — открыть визард в ЛС.</summary>
     /// <remarks>
     /// Команда может занимать больше 3 секунд (открытие DM-канала +
     /// рендер первого экрана визарда), поэтому сразу делаем
@@ -466,7 +466,7 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
-        // Игрок явно запустил /vampire_create — больше не считаем его
+        // Игрок явно запустил /v_create — больше не считаем его
         // сессию «восстановленной после рестарта», даже если он до этого
         // получил prompt «Найдена резервная копия листа» и проигнорировал.
         VampireWizardRegistry.Instance.ClearRecoveredFlag(guildId.Value, command.User.Id);
@@ -486,7 +486,7 @@ internal sealed class VampireCharacterCommands
         }
 
         // ── Меню выбора: продолжить / новый / перерендерить готового ─────
-        // Раньше при наличии драфта или готового персонажа /vampire_create
+        // Раньше при наличии драфта или готового персонажа /v_create
         // сразу слал в визард либо отказывал текстом. Теперь — embed с
         // тремя рядами кнопок:
         //   • «Продолжить создание» (только если есть драфт).
@@ -548,7 +548,7 @@ internal sealed class VampireCharacterCommands
                     $"«{active.Character.CharacterName}» на гилде {guildId.Value}.");
                 await RespondOrFollowupAsync(command, deferSucceeded,
                     $"У тебя уже есть готовый персонаж «{active.Character.CharacterName}». " +
-                    "Используй `/vampire_show`, чтобы посмотреть лист, или `/vampire_unbind`, " +
+                    "Используй `/v_show`, чтобы посмотреть лист, или `/v_unbind`, " +
                     "чтобы отвязать и создать нового.",
                     ephemeral: true);
                 return;
@@ -569,7 +569,7 @@ internal sealed class VampireCharacterCommands
                     $"лист «{existingChar.CharacterName}» в VampireStorage на гилде {guildId.Value}.");
                 await RespondOrFollowupAsync(command, deferSucceeded,
                     $"У тебя уже есть готовый персонаж «{existingChar.CharacterName}». " +
-                    "Используй `/vampire_show`, чтобы посмотреть лист, или `/vampire_unbind`, " +
+                    "Используй `/v_show`, чтобы посмотреть лист, или `/v_unbind`, " +
                     "чтобы отвязать и создать нового.",
                     ephemeral: true);
                 return;
@@ -585,7 +585,7 @@ internal sealed class VampireCharacterCommands
         var existing = wizardSession;
         // Восстановленная сессия, которая уже завершена (Completed) — это
         // рудимент после рестарта бота. Если у пользователя больше нет
-        // активного листа (например, /vampire_unbind его отвязал), то имеет
+        // активного листа (например, /v_unbind его отвязал), то имеет
         // смысл сбросить зависшую Completed-сессию и начать заново.
         // Если же активный лист есть — мы уже ушли в «Отказ» выше.
         var wasCompletedAndGhost = existing != null
@@ -655,7 +655,7 @@ internal sealed class VampireCharacterCommands
         IDMChannel dmChannel = dm!;
 
         // Если у сессии сохранился прошлый DmMessageId — пробуем удалить его,
-        // чтобы DM не пух от устаревших экранов визарда после повторного /vampire_create.
+        // чтобы DM не пух от устаревших экранов визарда после повторного /v_create.
         // Если сообщение уже недоступно (удалено вручную, бот перезапускался с
         // устаревшим id) — молча обнуляем id и работаем с новым сообщением.
         if (!isFreshStart && existing.DmMessageId.HasValue)
@@ -972,7 +972,7 @@ internal sealed class VampireCharacterCommands
 
             // L4: если у персонажа уже есть зарегистрированный лист в DM —
             // удаляем его, чтобы не плодить дубли при повторных вызовах
-            // /vampire_send. Старое сообщение могло уже быть удалено вручную;
+            // /v_send. Старое сообщение могло уже быть удалено вручную;
             // в этом случае просто убираем регистрацию через UnregisterAsync.
             var oldSheet = displayIndex.GetDmSheetWithButtons(
                 character.CharacterId.ToString("N"));

@@ -8,8 +8,8 @@ namespace RPBot.VtM;
 /// </summary>
 /// <remarks>
 /// <para>Все типы представлены в виде статических полей и коллекций, чтобы
-/// облегчить встраивание в slash-команды (<c>/vampire_maneuver</c>,
-/// <c>/vampire_weapon</c>, <c>/vampire_armor</c>) и автоматизированные тесты.</para>
+/// облегчить встраивание в slash-команды (<c>/v_maneuver</c>,
+/// <c>/v_weapon</c>, <c>/v_armor</c>) и автоматизированные тесты.</para>
 /// <para>При обновлении правил — поднять <see cref="SchemaVersion"/> и
 /// продублировать правки в <c>vtm-dice-rules.md</c>.</para>
 /// </remarks>

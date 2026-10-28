@@ -9,7 +9,7 @@ namespace RPBot.VtM
     /// </summary>
     /// <remarks>
     /// Используется кнопками переброса по воле и повторной попытки:
-    ///   • при броске кубов в <c>/vampire_roll</c> сюда пишется regular/hunger/bundle и messageId;
+    ///   • при броске кубов в <c>/v_roll</c> сюда пишется regular/hunger/bundle и messageId;
     ///   • при нажатии на «Переброс 1/2/3» handler читает запись и применяет <see cref="WillpowerReroll"/>;
     ///   • при нажатии на «🔁 Повторить» handler читает запись и применяет <see cref="VampireRepeatReroll"/>;
     ///   • TTL — 15 секунд (по согласованию 2026-09-09: кнопки не плодят UI, не висят минуту);

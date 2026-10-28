@@ -4,7 +4,7 @@ using Discord;
 namespace RPBot.VtM
 {
     /// <summary>
-    /// Кнопки подтверждения заявки /vampire_stedit и парсер customId.
+    /// Кнопки подтверждения заявки /v_stedit и парсер customId.
     /// </summary>
     /// <remarks>
     /// <para>CustomId: <c>vtm_stedit:&lt;confirm|cancel&gt;:&lt;userId&gt;:&lt;characterId&gt;</c>.

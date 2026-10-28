@@ -1324,7 +1324,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireNpcWizardSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
                     SlashModuleRegistry.Register(new VampireHelpSlashModule());
-                    // DI-точка для handler'а бросков и slash-команды /vampire_roll.
+                    // DI-точка для handler'а бросков и slash-команды /v_roll.
                     RollContext.Configure(
                         _vampireRollRegistry,
                         activeCharacterLookup: ActiveCharacterLookupAsync);
@@ -5245,10 +5245,10 @@ await Task.CompletedTask;
             }
             string fallbackText = component.GuildId.HasValue
                 ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
-                  "Открой /vampire_show здесь ещё раз — кнопка справки появится под листом."
+                  "Открой /v_show здесь ещё раз — кнопка справки появится под листом."
                 : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
-                  "Открой /vampire_show в гильдии, где есть твой чарник, " +
-                  "или попроси мастера прислать лист через /vampire_send.";
+                  "Открой /v_show в гильдии, где есть твой чарник, " +
+                  "или попроси мастера прислать лист через /v_send.";
             try
             {
                 if (!component.HasResponded)
@@ -5345,7 +5345,7 @@ await Task.CompletedTask;
                         if (session == null)
                         {
                             await component.FollowupAsync(
-                                "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                 ephemeral: true);
                             return;
                         }
@@ -5446,7 +5446,7 @@ await Task.CompletedTask;
                                         if (session == null)
                                         {
                                             await component.FollowupAsync(
-                                                "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                 ephemeral: true);
                                             return;
                                         }
@@ -5542,7 +5542,7 @@ await Task.CompletedTask;
                                                     if (session == null)
                                                     {
                                                         await component.FollowupAsync(
-                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                             ephemeral: true);
                                                         return;
                                                     }
@@ -5650,7 +5650,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -5753,7 +5753,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -5862,7 +5862,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -5935,7 +5935,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     delaySeconds: 5);
                                                                 return;
                                                             }
@@ -6037,7 +6037,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     delaySeconds: 5);
                                                                 return;
                                                             }
@@ -6121,7 +6121,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -6248,7 +6248,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     delaySeconds: 5);
                                                                 return;
                                                             }
@@ -6327,7 +6327,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -6492,7 +6492,7 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
-                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                                     ephemeral: true);
                                                                                                                             return;
                                                                                                                         }
@@ -6635,7 +6635,7 @@ await Task.CompletedTask;
                                                                                                                         {
                                                                                                                             if (interactionAlive)
                                                                                                                                 await component.FollowupAsync(
-                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                                     ephemeral: true);
                                                                                                                             return;
                                                                                                                         }
@@ -6799,7 +6799,7 @@ await Task.CompletedTask;
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                             ephemeral: true);
                                                                                                                         return;
                                                                                                                     }
@@ -6879,7 +6879,7 @@ await Task.CompletedTask;
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                             ephemeral: true);
                                                                                                                         return;
                                                                                                                     }
@@ -6975,7 +6975,7 @@ await Task.CompletedTask;
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                             ephemeral: true);
                                                                                                                         return;
                                                                                                                     }
@@ -7026,7 +7026,7 @@ await Task.CompletedTask;
                                                                                                                     if (session == null)
                                                                                                                     {
                                                                                                                         await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                             ephemeral: true);
                                                                                                                         return;
                                                                                                                     }
@@ -7101,7 +7101,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -7181,7 +7181,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -7270,7 +7270,7 @@ await Task.CompletedTask;
                                                                                                                         if (session == null)
                                                                                                                         {
                                                                                                                             await component.FollowupAsync(
-                                                                                                                                "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                                                                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                                                                                 ephemeral: true);
                                                                                                                             return;
                                                                                                                         }
@@ -7451,7 +7451,7 @@ await Task.CompletedTask;
                                                             if (session == null)
                                                             {
                                                                 await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/vampire_create` в канале заново.",
+                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
                                                                     ephemeral: true);
                                                                 return;
                                                             }
@@ -7632,7 +7632,7 @@ await Task.CompletedTask;
                         await vampire.HandleMeritFlawsSearchButtonAsync(component);
                         return;
                     }
-                    // Кнопки выбора, которые /vampire_create показывает, когда у игрока
+                    // Кнопки выбора, которые /v_create показывает, когда у игрока
                     // уже есть драфт или готовые персонажи (см. SendCreateChoiceMenuAsync).
                     if (cid.StartsWith(VampireCharacterCommands.CreateChoice.Prefix + ":", StringComparison.Ordinal))
                     {
@@ -7677,10 +7677,10 @@ await Task.CompletedTask;
                                                 // разной для сервера и DM.
                                                 string fallbackText = component.GuildId.HasValue
                                                     ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
-                                                      "Открой /vampire_show здесь ещё раз — кнопка справки появится под листом."
+                                                      "Открой /v_show здесь ещё раз — кнопка справки появится под листом."
                                                     : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
-                                                      "Открой /vampire_show в гильдии, где есть твой чарник, " +
-                                                      "или попроси мастера прислать лист через /vampire_send.";
+                                                      "Открой /v_show в гильдии, где есть твой чарник, " +
+                                                      "или попроси мастера прислать лист через /v_send.";
                                                 try
                                                 {
                                                     await component.RespondAsync(fallbackText, ephemeral: true);
@@ -7768,7 +7768,7 @@ await Task.CompletedTask;
                         var frenzyGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, frenzyCharId);
                         if (frenzyGuildId == 0)
                         {
-                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.", ephemeral: true);
+                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: true);
                             await QueueVampireDebounceForGuildAsync(component);
                             return;
                         }
@@ -7984,7 +7984,7 @@ private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent componen
 }
 
 /// <summary>
-/// Обработка кнопок из меню выбора, которое показывает <c>/vampire_create</c>,
+/// Обработка кнопок из меню выбора, которое показывает <c>/v_create</c>,
 /// если у игрока уже есть драфт или готовые персонажи.
 /// <para>Поддерживаемые действия:</para>
 /// <list type="bullet">
@@ -8039,7 +8039,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                 if (session == null || session.Draft == null)
                 {
                     try { await ReplyMenuAsync(
-                        "❌ Не найден черновик для продолжения. Нажми /vampire_create ещё раз."); }
+                        "❌ Не найден черновик для продолжения. Нажми /v_create ещё раз."); }
                     catch { }
                     return;
                 }
@@ -9592,16 +9592,16 @@ private static async Task TryDeleteAskMessageAsync(
                         else
                             await command.RespondAsync("🎵 Музыкальный модуль временно отключён.", ephemeral: true);
                         break;
-                    // Catch-all: команды, не прописанные явно выше (например, любые /vampire_*),
+                    // Catch-all: команды, не прописанные явно выше (например, любые /v_*),
                     // обслуживаются через реестр SlashModuleRegistry. Сегодня там:
-                    //   • VampireTopLevelSlashModule  — /vampire_create, /vampire_bind,
-                    //                                  /vampire_unbind, /vampire_send,
-                    //                                  /vampire_show, /vampire_diablerie.
-                    //   • VampireCombatSlashModule    — /vampire_damage, /vampire_combat_help,
-                    //                                  /vampire_maneuver, /vampire_weapon,
-                    //                                  /vampire_armor.
-                    //   • VampireRollSlashModule      — /vampire_roll.
-                    //   • VampireStartSlashModule     — /vampire_start.
+                    //   • VampireTopLevelSlashModule  — /v_create, /v_bind,
+                    //                                  /v_unbind, /v_send,
+                    //                                  /v_show, /v_diablerie.
+                    //   • VampireCombatSlashModule    — /v_damage, /v_combat_help,
+                    //                                  /v_maneuver, /v_weapon,
+                    //                                  /v_armor.
+                    //   • VampireRollSlashModule      — /v_roll.
+                    //   • VampireStartSlashModule     — /v_start.
                     // Если ни один модуль не заявил эту команду — сообщаем пользователю.
                     default:
                         {

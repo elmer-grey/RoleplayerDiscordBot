@@ -475,8 +475,8 @@ public class VampireWizardTests : IsolatedDataTestBase
             Assert.False(string.IsNullOrWhiteSpace(emb.Description));
             Assert.True(emb.Description!.Length <= EmbedBuilder.MaxDescriptionLength,
                 $"Справка шага {step}: описание длиннее лимита Discord");
-            // У каждой справки есть ссылка на серверную /vampire_help-секцию.
-            Assert.Contains("/vampire_help", emb.Description, StringComparison.Ordinal);
+            // У каждой справки есть ссылка на серверную /v_help-секцию.
+            Assert.Contains("/v_help", emb.Description, StringComparison.Ordinal);
         }
 
         // Для шагов без справки (Completed) — null, а не пустой embed.

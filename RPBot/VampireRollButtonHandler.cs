@@ -220,7 +220,7 @@ public sealed class VampireRollButtonHandler
                 $"[WillpowerReroll] Снапшот не найден для user={originalUserId}. Скорее всего, " +
                 "истёк TTL или игрок уже сделал переброс в этом броске.");
             await component.FollowupAsync(
-                "Снапшот броска истёк или отсутствует. Кидай заново через /vampire_roll.",
+                "Снапшот броска истёк или отсутствует. Кидай заново через /v_roll.",
                 ephemeral: true);
             return true;
         }
@@ -230,7 +230,7 @@ public sealed class VampireRollButtonHandler
                 $"[WillpowerReroll] Снапшот от другого сообщения: snapshot.MessageId={snapshot.MessageId} " +
                 $"component.MessageId={component.Message.Id}.");
             await component.FollowupAsync(
-                "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /vampire_roll.",
+                "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /v_roll.",
                 ephemeral: true);
             return true;
         }
@@ -265,7 +265,7 @@ public sealed class VampireRollButtonHandler
                 $"guildId={(component.GuildId?.ToString() ?? "null")}.");
             await component.FollowupAsync(
                 "Переброс за волю требует активного чарника на сервере. " +
-                "Сначала используй /vampire_bind в канале.",
+                "Сначала используй /v_bind в канале.",
                 ephemeral: true);
             return true;
         }
@@ -277,7 +277,7 @@ public sealed class VampireRollButtonHandler
                 $"[WillpowerReroll] Отказ: lookup не нашёл активного персонажа. " +
                 $"guild={component.GuildId} user={originalUserId}.");
             await component.FollowupAsync(
-                "Не нашёл активного персонажа. Используй /vampire_bind на сервере.",
+                "Не нашёл активного персонажа. Используй /v_bind на сервере.",
                 ephemeral: true);
             return true;
         }
@@ -395,7 +395,7 @@ public sealed class VampireRollButtonHandler
         // Картинка кубов — через attachment-схему, иначе она уезжает под
         // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24).
         if (strip != null)
-            eb.WithImageUrl("attachment://vampire_roll_strip.png");
+            eb.WithImageUrl("attachment://v_roll_strip.png");
         var regularStr = newRegular.Length == 0 ? "—" : string.Join(", ", newRegular);
         var hungerStr = hungerDice == null || hungerDice.Length == 0 ? "—" : string.Join(", ", hungerDice);
         eb.AddField(
@@ -405,7 +405,7 @@ public sealed class VampireRollButtonHandler
         eb.AddField("Переброшено", $"{rerolledCount} худших обычных {labelSuffix}", inline: true);
         eb.AddField("Воли осталось", willpowerPoints.ToString(), inline: true);
 
-        // Специализация + «Итог» — ровно как при обычном броске (/vampire_roll),
+        // Специализация + «Итог» — ровно как при обычном броске (/v_roll),
         // общим кодом (VampireRollOutcomeFormatter): фидбек владельца
         // 2026-10-28 — «идентично тому, что пишется при обычном броске».
         var specLine = VampireRollOutcomeFormatter.SpecializationLine(
@@ -474,14 +474,14 @@ public sealed class VampireRollButtonHandler
         if (!registry.TryGet(originalUserId, out var snapshot) || snapshot == null)
         {
             await component.FollowupAsync(
-                "Снапшот броска истёк или отсутствует. Кидай заново через /vampire_roll.",
+                "Снапшот броска истёк или отсутствует. Кидай заново через /v_roll.",
                 ephemeral: true);
             return true;
         }
         if (snapshot.MessageId != component.Message.Id)
         {
             await component.FollowupAsync(
-                "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /vampire_roll.",
+                "Это не тот бросок (ID сообщения не совпадает). Кидай заново через /v_roll.",
                 ephemeral: true);
             return true;
         }
@@ -534,7 +534,7 @@ public sealed class VampireRollButtonHandler
         // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24):
         // repeat-embed был единственным без WithImageUrl, из-за чего
         // PNG уходил под сообщением и embed выглядел иначе переброса.
-        eb.WithImageUrl("attachment://vampire_roll_strip.png");
+        eb.WithImageUrl("attachment://v_roll_strip.png");
         eb.AddField("Сложность", $"{snapshot.Difficulty} → {repeat.NewDifficulty}", inline: true);
         eb.AddField("Пул", $"{snapshot.PoolSize} (не изменился)", inline: true);
         eb.AddField(

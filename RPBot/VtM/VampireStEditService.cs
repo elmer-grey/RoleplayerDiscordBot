@@ -8,7 +8,7 @@ using RPBot.Util;
 
 namespace RPBot.VtM
 {
-    /// <summary>Что именно правим в листе (опция «поле» /vampire_stedit).</summary>
+    /// <summary>Что именно правим в листе (опция «поле» /v_stedit).</summary>
     public enum StEditKind
     {
         WillpowerMax,
@@ -25,7 +25,7 @@ namespace RPBot.VtM
         Experience,
     }
 
-    /// <summary>Семантика действия (опция «действие» /vampire_stedit).</summary>
+    /// <summary>Семантика действия (опция «действие» /v_stedit).</summary>
     public enum StEditAction
     {
         Set,
@@ -84,10 +84,10 @@ namespace RPBot.VtM
     }
 
     /// <summary>
-    /// Ядро инструментария рассказчика (блок D): сборка заявки /vampire_stedit,
+    /// Ядро инструментария рассказчика (блок D): сборка заявки /v_stedit,
     /// построение плана правки и его применение. Без систем прав — по решению
     /// владельца (Пункт 11) новые ST-гейты не вводятся; каждое применение
-    /// попадает в лог [vampire_stedit][APPLIED] и запускает немедленную
+    /// попадает в лог [v_stedit][APPLIED] и запускает немедленную
     /// синхронизацию листа.
     /// </summary>
     /// <remarks>
@@ -653,7 +653,7 @@ namespace RPBot.VtM
             await storage.UpsertAsync(character);
 
             BotLogger.Info(LogCategory.System,
-                $"[vampire_stedit][APPLIED] executor={executorId} " +
+                $"[v_stedit][APPLIED] executor={executorId} " +
                 $"guild={request.GuildId} char={character.CharacterId} " +
                 $"«{character.CharacterName}» поле={request.Kind} действие={request.Action} " +
                 $"цель='{request.TargetName}' значение={request.Amount} тип={request.DamageTypeName}");
@@ -666,7 +666,7 @@ namespace RPBot.VtM
     }
 
     /// <summary>
-    /// Ждущие подтверждения заявки /vampire_stedit. Одна заявка на пользователя —
+    /// Ждущие подтверждения заявки /v_stedit. Одна заявка на пользователя —
     /// правки сериальны, повторный вызов команды перезаписывает предыдущую.
     /// TTL 15 минут; подтверждение забирает заявку (Take).
     /// </summary>

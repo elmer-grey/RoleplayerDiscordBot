@@ -19,11 +19,11 @@ namespace RPBot.SlashModules;
 /// </summary>
 public sealed class VampireStEditSlashModule : ISlashCommandModule
 {
-    public string Name => "vampire_stedit";
+    public string Name => "v_stedit";
 
     public IReadOnlyCollection<string> CommandNames { get; } = new[]
     {
-        "vampire_stedit",
+        "v_stedit",
     };
 
     public IReadOnlyList<SlashCommandBuilder> Register()
@@ -55,7 +55,7 @@ public sealed class VampireStEditSlashModule : ISlashCommandModule
         return new List<SlashCommandBuilder>
         {
             new SlashCommandBuilder()
-                .WithName("vampire_stedit")
+                .WithName("v_stedit")
                 .WithDescription(
                     "Правка листа персонажа рассказчиком: превью + подтверждение кнопкой.")
                 .AddOption(new SlashCommandOptionBuilder()
@@ -125,7 +125,7 @@ public sealed class VampireStEditSlashModule : ISlashCommandModule
         {
             return command.Data.Name switch
             {
-                "vampire_stedit" => await HandleStEditAsync(command),
+                "v_stedit" => await HandleStEditAsync(command),
                 _ => await UnknownAsync(command),
             };
         }
@@ -154,7 +154,7 @@ public sealed class VampireStEditSlashModule : ISlashCommandModule
         var damageToken = TryGetString(command, "тип")?.Trim();
         var targetName = TryGetString(command, "имя")?.Trim();
 
-        // ── Резолв персонажа: точное имя → часть имени (как /vampire_show).
+        // ── Резолв персонажа: точное имя → часть имени (как /v_show).
         var storage = await VampireStorageCache.GetAsync(guildId);
         VampireCharacter? character;
         try
@@ -174,7 +174,7 @@ public sealed class VampireStEditSlashModule : ISlashCommandModule
         }
 
         BotLogger.Info(LogCategory.System,
-            $"[vampire_stedit][INPUT] user={command.User.Id} guild={guildId} " +
+            $"[v_stedit][INPUT] user={command.User.Id} guild={guildId} " +
             $"char={character.CharacterId} «{character.CharacterName}» " +
             $"поле='{fieldToken}' действие='{actionToken}' " +
             $"значение={(amountGiven ? amount.ToString() : "-")} " +

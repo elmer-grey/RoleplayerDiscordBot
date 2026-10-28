@@ -35,7 +35,7 @@ internal sealed class VampireSoakCommands
         if (resolvedGuildId == 0)
         {
             await component.RespondAsync(
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.",
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.",
                 ephemeral: true);
             return;
         }

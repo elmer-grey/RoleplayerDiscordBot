@@ -14,8 +14,8 @@ namespace RPBot;
 /// <remarks>
 /// <para>Сейчас обрабатываются команды привязки плееров:</para>
 /// <list type="bullet">
-/// <item><c>/vampire_bind &lt;name&gt; [user]</c> — назначить плеера персонажу (ST only).</item>
-/// <item><c>/vampire_unbind &lt;name&gt;</c> — снять привязку (ST only).</item>
+/// <item><c>/v_bind &lt;name&gt; [user]</c> — назначить плеера персонажу (ST only).</item>
+/// <item><c>/v_unbind &lt;name&gt;</c> — снять привязку (ST only).</item>
 /// </list>
 /// <para>ST-only права задаются на уровне регистрации команды
 /// (<see cref="SlashCommandProperties.DefaultMemberPermissions"/>).</para>
@@ -37,19 +37,19 @@ public sealed class VampireCommands
     private readonly VampireSheetButtonHandler _sheet = new();
 
     /// <summary>
-    /// <c>/vampire_bind &lt;name&gt; [user]</c>. Только рассказчик.
+    /// <c>/v_bind &lt;name&gt; [user]</c>. Только рассказчик.
     /// </summary>
     public Task HandleBindAsync(SocketSlashCommand command) => _characters.HandleBindAsync(command);
 
     /// <summary>
-    /// <c>/vampire_unbind &lt;name&gt;</c>. Только рассказчик.
+    /// <c>/v_unbind &lt;name&gt;</c>. Только рассказчик.
     /// </summary>
     public Task HandleUnbindAsync(SocketSlashCommand command) => _characters.HandleUnbindAsync(command);
 
     // ── Хелперы ─────────────────────────────────────────────────────────
 
     /// <summary>
-    /// <c>/vampire_show &lt;name|user&gt; [where]</c>. Доступно всем, кто видит команду.
+    /// <c>/v_show &lt;name|user&gt; [where]</c>. Доступно всем, кто видит команду.
     /// DM (default): лист с кнопками уходит получателю в личку; в канале — ephemeral «отправлено».
     /// Public: лист публикуется embed'ом в текущем канале (без кнопок).
     /// </summary>
@@ -60,7 +60,7 @@ public sealed class VampireCommands
     // ── Создание персонажа (визард, шаг 1) ─────────────────────────────
 
     /// <summary>
-    /// <c>/vampire_create</c>. Доступно всем — игрок создаёт своего персонажа
+    /// <c>/v_create</c>. Доступно всем — игрок создаёт своего персонажа
     /// (или ST — NPC).
     /// </summary>
     /// <remarks>
@@ -76,25 +76,25 @@ public sealed class VampireCommands
     public Task HandleCreateAsync(SocketSlashCommand command) => _characters.HandleCreateAsync(command);
 
     /// <summary>
-    /// /vampire_diablerie @attacker @victim gen:N hum:M [success:true|false]
+    /// /v_diablerie @attacker @victim gen:N hum:M [success:true|false]
     /// Справочный расчёт итогов диаблери по правилам V20.
     /// Не меняет листы — это решение рассказчика, который применяет результат вручную.
     /// </summary>
 
     /// <summary>
-    /// <c>/vampire_send &lt;name&gt; [user]</c>. Только рассказчик.
+    /// <c>/v_send &lt;name&gt; [user]</c>. Только рассказчик.
     /// Принудительно отправляет лист с кнопками конкретному игроку в ЛС.
     /// </summary>
     public Task HandleSendAsync(SocketSlashCommand command) => _characters.HandleSendAsync(command);
 
     /// <summary>
-    /// <c>/vampire_show &lt;name&gt;</c>. Публичный embed без кнопок в канале.
+    /// <c>/v_show &lt;name&gt;</c>. Публичный embed без кнопок в канале.
     /// </summary>
     public Task HandleShowPublicAsync(SocketSlashCommand command) => _characters.HandleShowPublicAsync(command);
 
         /// <summary>
-        /// <c>/vampire_list [prefix]</c>. Список всех персонажей на сервере (или фильтр по префиксу).
-        /// Альтернатива substring-поиску в <c>/vampire_show name</c>: мгновенно, детерминированно,
+        /// <c>/v_list [prefix]</c>. Список всех персонажей на сервере (или фильтр по префиксу).
+        /// Альтернатива substring-поиску в <c>/v_show name</c>: мгновенно, детерминированно,
         /// без таймаутов Discord autocomplete.
         /// </summary>
         public Task HandleListAsync(SocketSlashCommand command) => _characters.HandleListAsync(command);
@@ -220,7 +220,7 @@ public sealed class VampireCommands
         {
             await component.FollowupEphemeralAsync(
                 "❌ Сессия создания персонажа не найдена. " +
-                "Запустите `/vampire_create` в канале заново.",
+                "Запустите `/v_create` в канале заново.",
                 delaySeconds: 3);
             return;
         }
@@ -267,7 +267,7 @@ public sealed class VampireCommands
                     "которой он остаётся наедине с собой. Выбирается из списка архетипов V20 " +
                     "(стр. 92–101), например: «Автократ», «Бонвиван», «Борец», «Махинатор», " +
                     "«Мученик», «Подвижник», «Традиционалист». " +
-                    "**Полный список архетипов (42): /vampire_help.** " +
+                    "**Полный список архетипов (42): /v_help.** " +
                     "**Восстановление Воли происходит за Натуру** (V20 стр. 286): когда персонаж " +
                     "действует в соответствии со своей натурой, рассказчик может восстановить " +
                     "1–3 пункта Воли.");
@@ -279,7 +279,7 @@ public sealed class VampireCommands
                     "как он выглядит в обществе. Маска не обязана совпадать с натурой: именно расхождение " +
                     "между Маской и Натурой — главный источник внутреннего конфликта и драмы персонажа. " +
                     "Тоже из архетипов V20 (стр. 92–101), например: «Конформист», «Одиночка», «Око бури». " +
-                    "**Полный список архетипов (42): /vampire_help.**");
+                    "**Полный список архетипов (42): /v_help.**");
                 return;
 
             case VampireWizardAction.SetBio:
@@ -1888,7 +1888,7 @@ public sealed class VampireCommands
                             // визарды во ВСЕХ гильдиях, если у игрока их несколько.
                             var cancelRemoved = VampireWizardRegistry.Instance.Remove(session.GuildId, session.PlayerId);
                             // Сбрасываем sessions.json на диск, иначе после рестарта
-                            // бота сессия «восстановится» из файла и /vampire_create
+                            // бота сессия «восстановится» из файла и /v_create
                             // снова покажет черновик как активный (баг vtm-draft-not-finalized).
                             if (cancelRemoved)
                             {
@@ -1963,7 +1963,7 @@ public sealed class VampireCommands
                         {
                             await component.FollowupEphemeralAsync(
                                 "❌ Сессия создания персонажа не найдена. " +
-                                "Запустите `/vampire_create` в канале заново.",
+                                "Запустите `/v_create` в канале заново.",
                                 delaySeconds: 3);
                             return;
                         }
@@ -2935,7 +2935,7 @@ public sealed class VampireCommands
         {
             await component.RespondAsync(
                 "❌ Сессия создания персонажа не найдена. " +
-                "Запустите `/vampire_create` в канале заново.",
+                "Запустите `/v_create` в канале заново.",
                 ephemeral: true);
             return;
         }
@@ -2984,7 +2984,7 @@ public sealed class VampireCommands
         {
             await modal.RespondAsync(
                 "❌ Сессия создания персонажа не найдена. " +
-                "Запустите `/vampire_create` в канале заново.",
+                "Запустите `/v_create` в канале заново.",
                 ephemeral: true);
             return;
         }
@@ -3090,7 +3090,7 @@ public sealed class VampireCommands
         {
             await component.RespondAsync(
                 "❌ Сессия создания персонажа не найдена. " +
-                "Запустите `/vampire_create` в канале заново.",
+                "Запустите `/v_create` в канале заново.",
                 ephemeral: true);
             return;
         }
@@ -3247,12 +3247,12 @@ public sealed class VampireCommands
             await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку воли.");
             return;
         }
-        // Лист с кнопками публикуется и в DM (через /vampire_send).
+        // Лист с кнопками публикуется и в DM (через /v_send).
         // В DM component.GuildId == null — резолвим гильду через helper.
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
         if (resolvedGuildId == 0)
         {
-            await component.RespondEphemeralAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+            await component.RespondEphemeralAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
@@ -3349,7 +3349,7 @@ public sealed class VampireCommands
         if (resolvedGuildId == 0)
         {
             await SafeFollowup(component, deferred,
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /vampire_send.");
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
@@ -3646,7 +3646,7 @@ public sealed class VampireCommands
     }
 
     /// <summary>
-    /// Кнопки подтверждения заявки /vampire_stedit (блок D ST-инструментария).
+    /// Кнопки подтверждения заявки /v_stedit (блок D ST-инструментария).
     /// Подтверждение ПЕРЕСТРАИВАЕТ план на актуальном состоянии листа
     /// (состояние могло измениться с момента превью) и только потом применяет.
     /// </summary>
@@ -3664,7 +3664,7 @@ public sealed class VampireCommands
         if (component.User.Id != userId)
         {
             await component.RespondEphemeralAsync(
-                "⚠️ Это подтверждение чужой заявки — своя появится после /vampire_stedit.");
+                "⚠️ Это подтверждение чужой заявки — своя появится после /v_stedit.");
             return;
         }
 
@@ -3686,7 +3686,7 @@ public sealed class VampireCommands
         if (request == null)
         {
             await SafeFollowup(component, deferred,
-                "⌛ Заявка не найдена — истекли 15 минут или уже подтверждена. Наберите /vampire_stedit заново.");
+                "⌛ Заявка не найдена — истекли 15 минут или уже подтверждена. Наберите /v_stedit заново.");
             return;
         }
 
@@ -3749,7 +3749,7 @@ public static class VampireWizardCommands
         {
             var dm = await user.CreateDMChannelAsync();
                 // При финальной публикации лист сразу идёт с кнопками (как при
-                // /vampire_send): «Описание / Воля / Здоровье / Клан / Мораль»
+                // /v_send): «Описание / Воля / Здоровье / Клан / Мораль»
                 // и второй ряд «Опыт» + «Ярость». Так игрок сможет сразу
                 // взаимодействовать с листом — крутить волю, начислять опыт,
                 // открывать описание.
@@ -3794,7 +3794,7 @@ public static class VampireWizardCommands
             }
 
             // При финальной публикации лист сразу идёт с кнопками (как при
-            // /vampire_send): «Описание / Воля / Здоровье / Клан / Мораль»
+            // /v_send): «Описание / Воля / Здоровье / Клан / Мораль»
             // и второй ряд «Опыт» + «Ярость». Так игрок сможет сразу
             // взаимодействовать с листом — крутить волю, начислять опыт,
             // открывать описание.
@@ -3822,7 +3822,7 @@ public static class VampireWizardCommands
                 await displayIndex.SaveAsync();
 
                                 // Собрать HelpBundle и положить в HelpNotes draft'а
-                                // (это сработает для кнопки ℹ️ Справка и для /vampire_help).
+                                // (это сработает для кнопки ℹ️ Справка и для /v_help).
                                 // П.6 фидбека: перед сборкой HelpNotes и Upsert подтягиваем
                                 // запас воли к потолку (однократная инициализация через
                                 // Ensure) — иначе в справку пишется легаси-дефолт 5/7.
@@ -3898,7 +3898,7 @@ public static class VampireWizardCommands
                     session.DmMessageId = null;
                 }
 
-                // Удаляем тестовый лист от /vampire_start — финальная публикация
+                // Удаляем тестовый лист от /v_start — финальная публикация
                 // завершена, и подстреленный тестовый лист в DM больше не нужен.
                 await VampireStartService.TryDeleteTestSheetAsync(session.PlayerId, dm);
 
