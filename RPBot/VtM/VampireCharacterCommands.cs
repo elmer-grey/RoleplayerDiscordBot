@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
 using RPBot.SlashModules;
+using RPBot.Util;
 using RPBot.VtM;
 
 namespace RPBot;
@@ -370,7 +371,7 @@ internal sealed class VampireCharacterCommands
 
                 var lines = shown.Select(c =>
                 {
-                    var player = string.IsNullOrWhiteSpace(c.PlayerName) ? "_без игрока_" : c.PlayerName;
+                    var player = string.IsNullOrWhiteSpace(c.PlayerName) ? "_без игрока_" : DiscordMarkdown.EscapeText(c.PlayerName);
                     var clan = string.IsNullOrWhiteSpace(c.Clan) ? "" : $" ({c.Clan})";
                     return $"• **{c.CharacterName}**{clan} — {player}";
                 });

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Discord;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -95,7 +96,7 @@ public static class VampireTableEmbed
 
         var sb = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(c.PlayerName))
-            sb.Append("👤 ").AppendLine(c.PlayerName.Trim());
+            sb.Append("👤 ").AppendLine(DiscordMarkdown.EscapeText(c.PlayerName.Trim()));
 
         // Воля: текущий запас пунктов / постоянная Воля.
         // Знаменатель — вычисляемая Воля (Смелость + WillpowerBonus, кэп 1..10),

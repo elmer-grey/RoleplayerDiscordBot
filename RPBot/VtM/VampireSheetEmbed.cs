@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Discord;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -279,7 +280,7 @@ public static class VampireSheetEmbed
             // тогда будет «(не указан)», потому что имя игрока критично для листа.
             lines.Add(string.IsNullOrWhiteSpace(c.PlayerName)
                 ? "**Игрок:** _(не указан)_"
-                : $"**Игрок:** {c.PlayerName}");
+                : $"**Игрок:** {DiscordMarkdown.EscapeText(c.PlayerName)}");
             if (!string.IsNullOrWhiteSpace(c.Chronicle))
                 lines.Add($"**Хроника:** {c.Chronicle}");
             return MakeInlineField(string.IsNullOrWhiteSpace(c.CharacterName) ? "\u200B" : null, lines);
@@ -466,7 +467,7 @@ public static class VampireSheetEmbed
             {
                 if (shown >= 6) break;
                 int rank = Math.Clamp(VampireAdvantagesResolver.GetBackgroundRank(c, name), 1, 5);
-                sb.Append("• ").Append(name).Append(' ').Append(DotsString(rank, 5)).AppendLine();
+                sb.Append("• `").Append(name).Append("` ").Append(DotsString(rank, 5)).AppendLine();
                 shown++;
             }
         }
@@ -486,7 +487,9 @@ public static class VampireSheetEmbed
         return sb.ToString();
     }
 
-    /// <summary>Тело колонки «Добродетели»: Совесть/Решимость, Самоконтроль/Инстинкты, Смелость — по 5 ячеек. Без заголовка.</summary>
+    /// <summary>Тело колонки «Добродетели»: Совесть, Самоконтроль, Смелость — по 5 ячеек. Без заголовка.</summary>
+    /// <remarks>Альтернативы Путей (Решимость/Инстинкты) в отображении убраны;
+    /// значение по-прежнему берётся как max(Primary, Alt).</remarks>
     public static string BuildVirtuesColumnBody(VampireCharacter c)
     {
         var sb = new StringBuilder();
@@ -498,8 +501,10 @@ public static class VampireSheetEmbed
                 if (c.Virtues.TryGetValue(slot.Primary, out var p)) value = Math.Max(value, p);
                 if (!string.IsNullOrEmpty(slot.Alt) && c.Virtues.TryGetValue(slot.Alt, out var a)) value = Math.Max(value, a);
             }
-            string label = string.IsNullOrEmpty(slot.Alt) ? slot.Primary : $"{slot.Primary}/{slot.Alt}";
-            sb.Append("`").Append(PadRight(label, 18)).Append("` ");
+            // Имя без альтернативы («Совесть/Решимость» — имена для вставших
+            // на Путь, Пути в модуле нет). Паддинг 18 → 12: длинная метка
+            // заставляла точки уезжать на следующую строку узкой inline-колонки.
+            sb.Append("`").Append(PadRight(slot.Primary, 12)).Append("` ");
             // M8: для неинициализированных добродетелей (value=0) показываем
             // «—» вместо «○○○○○». Пустые точки визуально читаются как
             // «персонаж имеет 0/5», хотя по факту поле ещё не заполнено
@@ -539,18 +544,18 @@ public static class VampireSheetEmbed
         }
         if (hasMerits)
         {
-            sb.AppendLine("**Достоинства**");
+            sb.AppendLine("`Достоинства`");
             foreach (var kv in c.Merits!)
-                sb.Append("• ").Append(kv.Key).Append(" — ").Append(kv.Value).AppendLine();
+                sb.Append("• `").Append(kv.Key).Append("` — ").Append(kv.Value).AppendLine();
         }
         if (hasFlaws)
         {
-            sb.AppendLine("**Недостатки**");
+            sb.AppendLine("`Недостатки`");
             foreach (var kv in c.Flaws!)
             {
                 var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
                     && VampireMeritsFlawsResolver.AutoWeakBloodActive(c);
-                sb.Append("• ").Append(kv.Key).Append(" — ").Append(kv.Value);
+                sb.Append("• `").Append(kv.Key).Append("` — ").Append(kv.Value);
                 if (isAutoWeakBlood) sb.Append(" — авто (Шаг 1)");
                 sb.AppendLine();
             }
@@ -590,14 +595,13 @@ public static class VampireSheetEmbed
                 var pts = Math.Clamp(c.WillpowerPoints, 0, will);
                 willSpent = will - pts;
             }
-            // Трек одним инлайн-кодом: 15 моноширинных пробелов — офсет ровно до
-            // начала точек потолка (метка «`Воля         `» занимает 15 юнитов и
-            // пробел), затем квадраты. Пара бэктиков только с контентом — иначе
-            // Discord рисует пустую строку между точками и треком.
-            sb.Append("`").Append(new string(' ', 15))
-                .Append(new string('✕', willSpent))
-                .Append(new string('□', 10 - willSpent))
-                .AppendLine("`");
+            // Трек без код-выделения: репорт 2026-10-29 — инлайн-код вокруг
+            // квадратов воспринимается как лишняя подсветка. Глифы ✕/□ Discord
+            // рисует одинаковой ширины и без моноширинности, так что бэктики
+            // не нужны.
+            sb.Append(new string('✕', willSpent));
+            sb.Append(new string('□', 10 - willSpent));
+            sb.AppendLine();
             // Статус персонажа: показываем только если отличается от нормального.
             var status = VampireFinishingResolver.ComputeStatus(c);
             if (status != VampireFinishingResolver.CharacterStatus.Normal)
@@ -605,7 +609,9 @@ public static class VampireSheetEmbed
                 sb.Append("`").Append(PadRight("Статус", 13)).Append("` ");
                 sb.AppendLine(VampireFinishingResolver.DescribeStatus(status));
             }
-            sb.Append("`").Append(PadRight("Голод", 13)).Append("` ");
+            sb.Append("`").Append(PadRight("Голод", 13)).AppendLine("`");
+            // Точки Голод — отдельной строкой под ярлыком (репорт 2026-10-29):
+            // по аналогии с треком Воли.
             sb.AppendLine(DotsString(Math.Clamp(c.Hunger, 0, 5), 5));
         if (c.Hunger >= 5)
         {

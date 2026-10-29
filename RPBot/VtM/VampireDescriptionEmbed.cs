@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using Discord;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -66,7 +67,9 @@ public static class VampireDescriptionEmbed
         // Краткая шапка: игрок + клан/поколение.
         var headerParts = new StringBuilder();
         if (!string.IsNullOrEmpty(c.PlayerName))
-            headerParts.Append("**Игрок:** ").Append(c.PlayerName).Append('\n');
+            headerParts.Append("**Игрок:** ")
+                .Append(DiscordMarkdown.EscapeText(c.PlayerName))
+                .Append('\n');
         if (!string.IsNullOrWhiteSpace(c.Clan))
         {
             headerParts.Append("**Клан:** ").Append(c.Clan);

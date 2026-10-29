@@ -160,6 +160,34 @@ public class VampireSheetEmbedTests
     }
 
     [Fact]
+    public void Essence_WillpowerTrack_WithoutCodeHighlight()
+    {
+        // Репорт 2026-10-29: инлайн-код вокруг трека выглядел как лишнее
+        // выделение — трек выводится чистым текстом.
+        var c = NewCharacter();
+        c.WillpowerPointsInitialized = true;
+        c.WillpowerPoints = 2;
+        var essence = VampireSheetEmbed.BuildEssenceBlock(c);
+        Assert.DoesNotContain("`✕", essence);
+        Assert.DoesNotContain("□`", essence);
+    }
+
+    [Fact]
+    public void Essence_HungerDots_OnOwnLineUnderLabel()
+    {
+        // Репорт 2026-10-29: точки Голод — отдельной строкой под ярлыком.
+        var c = NewCharacter(); // Hunger = 2
+        var body = VampireSheetEmbed.BuildEssenceBlock(c);
+        var lines = body.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        var gi = lines.FindIndex(l => l.Contains("Голод"));
+        Assert.True(gi >= 0);
+        Assert.Equal("●●○○○", lines[gi + 1]);
+        // На самой строке ярлыка точек нет.
+        Assert.DoesNotContain("●", lines[gi]);
+        Assert.DoesNotContain("○", lines[gi]);
+    }
+
+    [Fact]
     public void Build_WithAvatar_NoThumbnail_InMainSheet()
     {
             // Баг №5: аватар из листа персонажа убран (уменьшал ширину embed),
@@ -246,6 +274,21 @@ public class VampireSheetEmbedTests
         Assert.Contains("Клан", allText);
         Assert.Contains("поколение", allText);
         Assert.Contains("Сир", allText);
+    }
+
+    [Fact]
+    public void Build_EmbedsUnderscoreInPlayerName()
+    {
+        // Ник с подчёркиванием не должен ломать markdown листа: «_» экранируется,
+        // Discord показывает «_» как обычный символ.
+        var c = NewCharacter();
+        c.PlayerName = "ke_kew";
+        var embed = VampireSheetEmbed.Build(c);
+        var playerField = embed.Fields
+            .Select(f => f.Value?.ToString() ?? "")
+            .FirstOrDefault(v => v.Contains("**Игрок:**"));
+        Assert.NotNull(playerField);
+        Assert.Contains("**Игрок:** ke\\_kew", playerField);
     }
 
     [Fact]
@@ -355,17 +398,37 @@ public class VampireSheetEmbedTests
             embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
         Assert.Contains("Старейшина", allText);
         Assert.Contains("Богатство", allText);
+        // Имена фонов — в инлайн-коде (решение владельца 2026-10-29).
+        Assert.Contains("`Богатство`", allText);
+        Assert.Contains("`Старейшина`", allText);
     }
 
     [Fact]
-    public void Build_Virtues_ShowsBothNames()
+    public void Build_Virtues_ShowsPrimaryNames_WithoutPathAlternates()
     {
+        // Решимость/Инстинкты — имена для вставших на Путь, Пути в модуле нет
+        // (решение владельца 2026-10-29): показываем только основные имена.
         var embed = VampireSheetEmbed.Build(NewCharacter());
         var allText = string.Join("\n",
             embed.Fields.Select(f => (f.Name ?? "") + "\n" + (f.Value?.ToString() ?? "")));
-        Assert.Contains("Совесть/Решимость", allText);
-        Assert.Contains("Самоконтроль/Инстинкты", allText);
+        Assert.Contains("Совесть", allText);
+        Assert.Contains("Самоконтроль", allText);
         Assert.Contains("Смелость", allText);
+        Assert.DoesNotContain("/Решимость", allText);
+        Assert.DoesNotContain("/Инстинкты", allText);
+    }
+
+    [Fact]
+    public void Build_Virtues_DotsOnSameLineAsName()
+    {
+        // Точки должны остаться на одной строке с ярлыком: паддинг укорочен,
+        // чтобы длинная метка не уводила точки на следующую строку.
+        var embed = VampireSheetEmbed.Build(NewCharacter());
+        var virtuesField = embed.Fields.First(f => f.Name.Contains("Добродетели"));
+        var lines = virtuesField.Value.ToString()!
+            .Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        var courage = lines.Single(l => l.Contains("Смелость"));
+        Assert.Contains("●●●●○", courage); // Смелость = 4
     }
 
     [Fact]
@@ -407,6 +470,11 @@ public class VampireSheetEmbedTests
         Assert.Contains("Острые чувства", body);
         Assert.Contains("Связи", body);
         Assert.Contains("Заразный укус", body);
+        // Подзаголовки и имена позиций — в инлайн-коде (решение владельца 2026-10-29).
+        Assert.Contains("`Достоинства`", body);
+        Assert.Contains("`Недостатки`", body);
+        Assert.Contains("`Острые чувства`", body);
+        Assert.Contains("`Заразный укус`", body);
     }
 
     [Fact]
