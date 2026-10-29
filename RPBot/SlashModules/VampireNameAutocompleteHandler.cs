@@ -24,8 +24,9 @@ namespace RPBot.SlashModules;
 /// </list>
 /// <para>Поэтому:</para>
 /// <list type="bullet">
-///   <item>Источник данных — in-memory кеш <see cref="VampireStorageCache"/>,
-///     никакого I/O на каждый keystroke.</item>
+///   <item>Источник данных — кеш <see cref="VampireStorageCache"/>: hits даются
+///     без I/O; единственная загрузка происходит на первом промахе (обычно
+///     первый keystroke после старта бота) и делится всеми ждущими.</item>
 ///   <item>Возвращаем до 25 имён, отсортированных по совпадению префикса
 ///     (то, что начнётся с ввода, идёт первым).</item>
 ///   <item>Если autocomplete не помогло — пользователь использует
@@ -87,19 +88,17 @@ public static class VampireNameAutocompleteHandler
     /// <param name="userInput">То, что пользователь набрал на момент вызова.</param>
     public static async Task<IReadOnlyList<AutocompleteResult>> SuggestAsync(ulong guildId, string? userInput)
     {
-        // Хранилище может быть ещё не загружено в кеш, но это редкий случай
-        // (первый вызов команды после старта бота). В этом случае возвращаем
-        // пустой список — пользователь увидит «нет подсказок» и попробует
-        // /v_list.
-        if (!_cacheContainsGuild(guildId))
-            return Array.Empty<AutocompleteResult>();
-
         VampireStorage? storage;
         try
         {
-            // Раньше: .GetAwaiter().GetResult() — синхронный wait блокировал
-            // пул потоков и приводил к таймаутам. Теперь настоящий async —
-            // если I/O случится (промах кеша), он не съест 3-секундный лимит.
+            // Хит кеша — микросекунды без I/O (Lazy уже загружен). Промах — одна
+            // асинхронная загрузка JSON: параллельные keystrokes делят ОДИН task
+            // (Lazy ExecutionAndPublication), так что 3-секундный лимит Discord
+            // не рвётся. Раньше тут была рефлексия с ранним выходом «нет в кеше →
+            // пустой список»: после рестарта автокомплит был первым касанием кеша
+            // и никогда его не прогревал — молча отдавал 0 подсказок, пока кеш
+            // не трогнет какая-нибудь полноценная команда
+            // (Cmd.log 2026-10-29 21:05, suggested=0 ×4).
             storage = await VampireStorageCache.GetAsync(guildId);
         }
         catch
@@ -265,37 +264,11 @@ public static class VampireNameAutocompleteHandler
         }
     }
 
-    // ─── Доступ к кешу через рефлексию, чтобы не светить внутренности ──
+    // ─── Прогрев кеша ────────────────────────────────────────────────
     //
-    // VampireStorageCache — internal static. Прямой доступ из этого
-    // файла невозможен (другая сборка). Используем минимальную рефлексию
-    // вокруг _byGuild — кеш устроен так:
-    //
-    //   internal static class VampireStorageCache {
-    //       private static readonly Dictionary<ulong, VampireStorage> _byGuild;
-    //       public static Task<VampireStorage> GetAsync(ulong) { ... }
-    //   }
-    //
-    // Нам нужен ТОЛЬКО in-memory кеш (без I/O). I/O в GetAsync может
-    // подвесить autocomplete дольше 3 сек, поэтому сначала проверяем
-    // наличие в кеше через рефлексию, и только потом вызываем GetAsync.
-
-    private static bool _cacheContainsGuild(ulong guildId)
-    {
-        var cache = _getCacheDict();
-        if (cache == null) return false;
-        return cache.Contains(guildId);
-    }
-
-    private static System.Collections.IDictionary? _getCacheDict()
-    {
-        // Кеш — internal static. Достаём поле через рефлексию ОДИН раз
-        // и кэшируем FieldInfo. Так быстрее, чем дёргать GetField каждый раз.
-        var field = _cacheField ??= typeof(VampireStorageCache).GetField(
-            "_byGuild",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        return field?.GetValue(null) as System.Collections.IDictionary;
-    }
-
-    private static System.Reflection.FieldInfo? _cacheField;
+    // Репозиторий-хранилище кешируется в internal static VampireStorageCache
+    // (Lazy<Task<>), а его загрузка происходит один раз на гильдию независимо
+    // от числа одновременных обращений. Отдельная проверка «есть ли гильдия
+    // в кеше» перед вызовом GetAsync не нужна и вредна: она превращает первый
+    // после старта автокомплит в вечный пустой ответ.
 }
