@@ -135,10 +135,12 @@ namespace RPBot.VtM
                     var freebieMigrated = VampireFreebieSplitMigration.Migrate(_characters);
                     var healthMigrated = EnsureHealthOnLoad(_characters);
                     var willpowerMigrated = EnsureWillpowerOnLoad(_characters);
+                    var disciplineKeyMigrated = VampireDisciplineKeyNormalization.Normalize(_characters);
 
                     RebuildPlayerIdIndex();
 
-                    var anyChange = migrated || charMigrated > 0 || freebieMigrated > 0 || healthMigrated > 0 || willpowerMigrated > 0;
+                    var anyChange = migrated || charMigrated > 0 || freebieMigrated > 0 || healthMigrated > 0 || willpowerMigrated > 0
+                                    || disciplineKeyMigrated > 0;
                     if (anyChange)
                     {
                         // Сохраняем, чтобы новый формат/UUID/здоровье попали на диск, а жили только в RAM.

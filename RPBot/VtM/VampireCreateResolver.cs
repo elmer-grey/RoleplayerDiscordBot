@@ -245,12 +245,20 @@ public static class VampireCreateResolver
     /// нового клана уже нет (баг 5). Фикс: чистим словарь дисциплин и
     /// сбрасываем freebie-бонус, если он вложен в дисциплины. Также
     /// чистим специальные клановые особенности (аутавизм у Гангрела и т.п.).
+    /// Дополнительно (форензика 29.10.2026) чистим хвосты переименований
+    /// Каитифа — они привязаны к прежнему клану и иначе переживают смену
+    /// клана призраками {Анимализм, Затмение} (история Армаделла).
     /// </remarks>
     internal static void ResetDisciplinesOnClanChange(VampireCharacter draft, string newClan)
     {
         if (draft == null) return;
+        var oldClan = draft.Clan;
         draft.Disciplines.Clear();
         draft.FreebieDisciplines.Clear();
+        draft.CaitiffHiddenCatalogSlots?.Clear();
+        draft.CaitiffDisciplineRenames?.Clear();
+        BotLogger.Info(LogCategory.VtM,
+            $"[Wizard] Clan change '{oldClan}'→'{newClan}' — дисциплины, freebie и каитиф-хвосты сброшены for {draft.PlayerName}#{draft.PlayerId}");
     }
 
     /// <summary>

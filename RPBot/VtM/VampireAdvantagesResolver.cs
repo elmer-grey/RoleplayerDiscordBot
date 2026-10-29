@@ -329,6 +329,8 @@ public static class VampireAdvantagesResolver
                     draft.CaitiffDisciplineRenames = new Dictionary<string, string>(StringComparer.Ordinal);
                 draft.CaitiffDisciplineRenames[oldName] = normalizedNew;
             }
+            BotLogger.Info(LogCategory.VtM,
+                $"[Wizard] Caitiff rename '{oldName}'→'{normalizedNew}' (новый слот, значение 1) for {draft.PlayerName}#{draft.PlayerId}");
             return Decision.Ok($"Слот «{oldName}» назван «{normalizedNew}» (значение 1, можно начислять дальше).");
         }
 
