@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using RPBot.SlashModules;
 using RPBot.VtM;
@@ -125,6 +126,45 @@ public class VampireCombatAutocompleteTests
             "v_damage", "оружие", "");
         Assert.NotEmpty(results);
         Assert.Contains(results, r => (string?)r.Value == "нож");
+    }
+
+    // ─── /v_roll · дисциплина: уровень на каждый пункт (2026-11-02) ──
+
+    [Fact]
+    public void Suggest_RollDiscipline_LevelPointPerLevel_WithHints()
+    {
+        // На каждый изученный уровень — отдельный пункт «Имя (ур. K)» с коротким
+        // описанием силы; дисциплины с 0 пт не предлагаются.
+        var results = VampireRollAutocompleteHandler.Suggest(
+            "v_roll", "дисциплина", "",
+            disciplineChoices: new List<KeyValuePair<string, int>>
+            {
+                new("Анимализм", 2),
+                new("Вне каталога", 0),
+            });
+
+        Assert.Equal(2, results.Count);
+        Assert.Contains(results, r =>
+            (string?)r.Value == "Анимализм (ур. 1)" && r.Name.Contains("Язык животных"));
+        Assert.Contains(results, r =>
+            (string?)r.Value == "Анимализм (ур. 2)" && r.Name.Contains("Зов"));
+    }
+
+    [Fact]
+    public void Suggest_RollDiscipline_BonusLevelHint_TakenBeforeDot()
+    {
+        // «Бонусные» формулировки («+2 кубика к проверкам Ловкости.») —
+        // короткое описание берётся до первой точки.
+        var results = VampireRollAutocompleteHandler.Suggest(
+            "v_roll", "дисциплина", "Стремительность",
+            disciplineChoices: new List<KeyValuePair<string, int>>
+            {
+                new("Стремительность", 2),
+            });
+
+        Assert.Contains(results, r =>
+            (string?)r.Value == "Стремительность (ур. 2)"
+            && r.Name.Contains("+2 кубика к проверкам Ловкости"));
     }
 
     // ─── Find* в каталоге (фоллбэк по русскому имени) ────────────────────

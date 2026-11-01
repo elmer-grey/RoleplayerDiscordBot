@@ -7,8 +7,9 @@ namespace RPBot.VtM
     /// <summary>
     /// Компоненты поиска по каталогу ДиН на Шаге 5.1 визарда (п.7 фидбека 2026-10-24):
     /// кнопка «🔍 Поиск» → модальное окно с запросом → ephemeral SelectMenu с
-    /// найденными Достоинствами/Недостатками → выбор добавляет через тот же
-    /// резолвер, что и каталог на Шаге 5.1.
+    /// найденными Достоинствами/Недостатками → выбор открывает ephemeral-карточку
+    /// с кнопкой «➕ Добавить» / «➖ Удалить» (решение владельца 2026-11-02) —
+    /// операция выполняется тем же резолвером, что и каталог на Шаге 5.1.
     /// </summary>
     /// <remarks>
     /// Кнопка НЕ входит в <see cref="VampireWizardAction"/> и имеет собственный
@@ -26,6 +27,12 @@ namespace RPBot.VtM
         public const string ModalSegment = "modal";
         /// <summary>Сегмент customId SelectMenu с результатами.</summary>
         public const string PickSegment = "pick";
+        /// <summary>Сегмент customId кнопок карточки выбранного пункта.</summary>
+        public const string CardSegment = "card";
+        /// <summary>Действие кнопки карточки: добавить пункт.</summary>
+        public const string CardAddAction = "add";
+        /// <summary>Действие кнопки карточки: удалить пункт.</summary>
+        public const string CardRemoveAction = "rem";
         /// <summary>CustomId текстового поля запроса внутри модалки.</summary>
         public const string QueryFieldId = "query";
 
@@ -44,6 +51,24 @@ namespace RPBot.VtM
         public static string BuildPickCustomId(Guid characterId)
             => $"{Prefix}:{PickSegment}:{characterId:N}";
 
+        /// <summary>
+        /// CustomId кнопки карточки выбранного пункта. Имя пункта НЕ вписывается
+        /// (лимит Discord 100 симв.) — вместо него 8 hex-символов хеша имени;
+        /// валидность сверяется с <c>VampireWizardSession.MfCardHash</c>.
+        /// </summary>
+        public static string BuildCardCustomId(Guid characterId, string action, string itemName)
+            => $"{Prefix}:{CardSegment}:{action}:{characterId:N}:{BuildItemHash(itemName)}";
+
+        /// <summary>Короткий хеш имени пункта: первые 8 hex-символов SHA-256.</summary>
+        public static string BuildItemHash(string itemName)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var bytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(itemName ?? string.Empty));
+            var sb = new System.Text.StringBuilder(8);
+            for (var i = 0; i < 4; i++) sb.Append(bytes[i].ToString("x2"));
+            return sb.ToString();
+        }
+
         /// <summary>Это наша кнопка (vtm_mfsearch:{charId}, ровно 2 части)?</summary>
         public static bool IsOurButton(string customId)
             => TryParseGuid(customId, out _);
@@ -55,6 +80,30 @@ namespace RPBot.VtM
         /// <summary>Это наше результат-меню (vtm_mfsearch:pick:{charId})?</summary>
         public static bool IsOurPick(string customId)
             => TryParseSegment(customId, PickSegment, out _);
+
+        /// <summary>Это наша карточка-кнопка (vtm_mfsearch:card:{action}:{charId}:{hash})?</summary>
+        public static bool IsOurCardButton(string customId)
+            => TryParseCard(customId, out _, out _, out _);
+
+        /// <summary>
+        /// Разобрать customId кнопки карточки → characterId, действие («add»/«rem») и хеш имени.
+        /// </summary>
+        public static bool TryParseCard(string customId, out Guid characterId, out string? action, out string? itemHash)
+        {
+            characterId = Guid.Empty;
+            action = null;
+            itemHash = null;
+            var parts = (customId ?? string.Empty).Split(':');
+            if (parts.Length != 5 || !string.Equals(parts[0], Prefix, StringComparison.Ordinal)
+                || !string.Equals(parts[1], CardSegment, StringComparison.Ordinal))
+                return false;
+            if (parts[2] != CardAddAction && parts[2] != CardRemoveAction) return false;
+            if (!Guid.TryParseExact(parts[3], "N", out characterId)) return false;
+            if (parts[4].Length != 8) return false;
+            action = parts[2];
+            itemHash = parts[4];
+            return true;
+        }
 
         /// <summary>Разобрать customId модалки/меню → characterId.</summary>
         public static bool TryParseSegment(string customId, string segment, out Guid characterId)

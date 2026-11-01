@@ -69,7 +69,7 @@ public class VampireHelpBundleTests : IsolatedDataTestBase
         {
             Assert.Contains(key, new[]
             {
-                "virtues", "willpower_health", "attributes",
+                "virtues", "willpower_health", "attributes", "blood_frenzy",
             });
         }
         // При этом в bundle не должно быть никаких других секций.

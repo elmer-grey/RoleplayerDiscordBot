@@ -492,6 +492,16 @@ public sealed class VampireCharacter
                 [JsonPropertyName("lastFrenzyRollSummary")]
                 public string? LastFrenzyRollSummary { get; set; }
 
+                /// <summary>
+                /// Флаг «персонаж в голодной ярости» (V5, стр. 208/220/222): провал
+                /// испытания Крови при Голоде 5 и провал проверки сдерживания
+                /// (<see cref="VampireHungerFrenzy"/>). Автоматически снимается,
+                /// когда Голод опускается до 1 — «состояние проходит, если вампир
+                /// утоляет Голод до 1»; вручную — правкой рассказчика.
+                /// </summary>
+                [JsonPropertyName("inFrenzy")]
+                public bool InFrenzy { get; set; }
+
     /// <summary>
     /// Сумма значений по всем ключам (для команды "/rollVH параметр1 параметр2 hunger=N").
     /// </summary>

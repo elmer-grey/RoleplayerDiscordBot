@@ -417,7 +417,8 @@ public static class VampireAttributesResolver
                 var addStr = added > 0 ? $" (+{added})" : "";
                             var spec = GetAttributeSpecialization(draft, name);
                             var specStr = string.IsNullOrEmpty(spec) ? "" : $", спец: {spec}";
-                            sb.AppendLine($"  - {name}: **{value}**{addStr}{specStr}");
+                            // Экранируем "-": иначе Discord рендерит маркер как маркер списка (вложенный список).
+                            sb.AppendLine($"\\- {name}: **{value}**{addStr}{specStr}");
                         }
                         sb.AppendLine();
         }

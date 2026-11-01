@@ -151,6 +151,7 @@ internal sealed class VampireMoralityCommands
             resolvedGuildId, charId, component.User.Id);
 
         var embed = VampireEmbeds.BuildConscienceCheckEmbed(character, poolSize, roll, conscienceResult, apply, applied);
+        var conscienceStrip = VampireDiceImageProvider.BuildStrip(roll.Dice, Array.Empty<int>());
 
         // Лист с кнопками публикуется в DM, поэтому у component нет
         // GuildId. VampireRollChannelPublisher.PublishAsync сам по себе
@@ -159,14 +160,22 @@ internal sealed class VampireMoralityCommands
         // публичный канал бросков). Прокидываем guildId явно через
         // SetPendingGuildId.
         VampireRollChannelPublisher.SetPendingGuildId(resolvedGuildId);
-        var published = await VampireRollChannelPublisher.PublishAsync(component, embed);
+        var published = await VampireRollChannelPublisher.PublishAsync(
+            component, embed, null, conscienceStrip is FileAttachment sf ? new[] { sf } : null);
 
         // Политика вызова с листа: статический эмбед уходит в канал бросков,
         // а игроку в личку — ephemeral-дубликат того же эмбеда (всегда,
         // независимо от успеха публикации).
         try
         {
-            if (deferred)
+            if (conscienceStrip is FileAttachment stripFile)
+            {
+                if (deferred)
+                    await component.FollowupWithFileAsync(stripFile, embed: embed, ephemeral: component.IsDmInteraction());
+                else
+                    await component.RespondWithFileAsync(stripFile, embed: embed, ephemeral: component.IsDmInteraction());
+            }
+            else if (deferred)
                 await component.FollowupAsync(embed: embed, ephemeral: component.IsDmInteraction());
             else
                 await component.RespondAsync(embed: embed, ephemeral: component.IsDmInteraction());

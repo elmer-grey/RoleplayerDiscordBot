@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -144,17 +145,28 @@ internal sealed class VampireSoakCommands
         // ephemeral-дубликат того же эмбеда.
         // Поглощение не мутирует лист: занесение остатка — вручную кнопками здоровья.
         var embed = BuildResultEmbed(result, note);
-        var published = await VampireRollChannelPublisher.PublishForGuildAsync(guildId, embed);
+        IReadOnlyList<FileAttachment>? soakAttachments = null;
+        var soakStrip = VampireDiceImageProvider.BuildStrip(
+            result.RollRegular(), result.RollHunger());
+        if (soakStrip is FileAttachment soakStripFile)
+        {
+            soakAttachments = new FileAttachment[] { soakStripFile };
+        }
+        var published = await VampireRollChannelPublisher.PublishForGuildAsync(
+            guildId, embed, null, soakAttachments);
         if (published)
         {
-            await modal.RespondAsync(embed: embed, ephemeral: modal.IsDmInteraction());
+            if (soakStrip is FileAttachment stripFile)
+                await modal.RespondWithFileAsync(stripFile, embed: embed, ephemeral: modal.IsDmInteraction());
+            else
+                await modal.RespondAsync(embed: embed, ephemeral: modal.IsDmInteraction());
             return;
         }
 
-        await modal.RespondAsync(
+        await modal.RespondTransientAsync(
             "⚠️ Канал не настроен. Установите vtm_roll_channel " +
             "(BotUI или /set_server_property key:vtm_roll_channel).",
-            ephemeral: modal.IsDmInteraction());
+            delaySeconds: 5);
     }
 
     /// <summary>
@@ -171,8 +183,10 @@ internal sealed class VampireSoakCommands
             eb.WithDescription(r.NotSoakableReason ?? "Броска не было (пул пуст или тип несовместим).");
             return eb.Build();
         }
+        var soakStrip = VampireDiceImageProvider.BuildStrip(r.RollRegular(), r.RollHunger());
+        if (soakStrip is FileAttachment stripFile)
+            eb.WithImageUrl("attachment://" + stripFile.FileName);
         var lines = new System.Text.StringBuilder()
-            .AppendLine($"Кубы: {r.DiceText}")
             .AppendLine($"Пул: {r.PoolSize} → обычных {r.RollRegular().Count}, голодных {r.HungerCubes}")
             .AppendLine($"Сложность: {r.Difficulty}")
             .AppendLine($"Нейтрализовано: **{r.Neutralized}** из **{r.RawDamage}**");

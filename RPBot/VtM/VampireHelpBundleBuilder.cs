@@ -109,6 +109,16 @@ public static class VampireHelpBundleBuilder
         if (wlLines.Count > 0)
             result["willpower_health"] = "Состояние:\n" + string.Join("\n", wlLines);
 
+        // Кровь и ярость (V5): общесистемная механика — испытание Крови есть у
+        // любого вампира, а Голод и флаг ярости — персональный статус.
+        var hungerClamped = c.Hunger < 0 ? 0 : (c.Hunger > 5 ? 5 : c.Hunger);
+        var bloodLines = new List<string> { $"• Голод: {hungerClamped}/5" };
+        if (c.InFrenzy)
+            bloodLines.Add("• 🔥 Персонаж в голодной ярости — уйдёт при Голоде ≤ 1.");
+        bloodLines.Add("• Сдерживание ярости: проверка воли, сложность 4, пул — текущие пункты Воли.");
+        result[VampireHelpBloodFrenzyCatalog.SectionKey] =
+            "Кровь и ярость:\n" + string.Join("\n", bloodLines);
+
         return result;
     }
 
@@ -361,9 +371,8 @@ public static class VampireHelpBundleBuilder
         foreach (var kv in c.Flaws ?? new Dictionary<string, int>())
         {
             if (kv.Value <= 0) continue;
-            var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
-                && VampireMeritsFlawsResolver.AutoWeakBloodActive(c);
-            lines.Add($"− {kv.Key} ({kv.Value})" + (isAutoWeakBlood ? " [авто]" : ""));
+            var isAutoGenFlaw = VampireMeritsFlawsResolver.AutoWeakBloodFlawName(c) == kv.Key;
+            lines.Add($"− {kv.Key} ({kv.Value})" + (isAutoGenFlaw ? " [авто]" : ""));
         }
         return lines;
     }
@@ -380,7 +389,7 @@ public static class VampireHelpBundleBuilder
             return key switch
             {
                 VampireParameterCatalog.VirtueConscience => "Совесть",
-                VampireParameterCatalog.VirtueSelfControl => "Самообладание",
+                VampireParameterCatalog.VirtueSelfControl => "Самоконтроль",
                 VampireParameterCatalog.VirtueCourage => "Смелость",
                 _ => key ?? "",
             };

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Discord;
@@ -81,7 +82,8 @@ internal sealed class VampireSheetButtonHandler
                 await DmBlockToggle.TryToggleAsync(
                     component, storage, character, charId, DmBlockKind.Description,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
-                        (VampireDescriptionEmbed.Build(character), null)));
+                        (VampireDescriptionEmbed.Build(character),
+                         VampireDescriptionComponents.Build(character))));
                 return;
             }
             case VampireSheetAction.Willpower:
@@ -138,6 +140,17 @@ internal sealed class VampireSheetButtonHandler
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireFrenzyEmbed.Build(character),
                          VampireFrenzyComponents.Build(character))));
+                return;
+            }
+            case VampireSheetAction.Blush:
+            {
+                // Авторизация: испытание меняет лист (Голод) — только владелец.
+                if (character.PlayerId != component.User.Id)
+                {
+                    await SafeFollowupAsync(component, deferred, "⛔ Это не твой персонаж.");
+                    return;
+                }
+                await HandleBlushAsync(component, storage, character, charId, deferred);
                 return;
             }
             case VampireSheetAction.ToggleActive:
@@ -199,6 +212,106 @@ internal sealed class VampireSheetButtonHandler
                 await SafeFollowupAsync(component, deferred, "⚠️ Неизвестное действие кнопки.");
                 return;
         }
+    }
+
+    /// <summary>
+    /// Кнопка «🫀 Искра жизни» (V5 стр. 218-219): испытание Крови 1d10 ≥ 6;
+    /// провал — Голод +1. Провал испытания при Голоде 5 триггерит автоматическую
+    /// проверку сдерживания голодной ярости (V5 стр. 208/220/222). Бросок с
+    /// листа — уходит в канал бросков, игроку в личку — ephemeral-дубликат
+    /// (политика совести, см. HandleConscienceAsync).
+    /// </summary>
+    private static async Task HandleBlushAsync(
+        SocketMessageComponent component,
+        VampireStorage storage,
+        VampireCharacter character,
+        Guid charId,
+        bool deferred)
+    {
+        var guildId = storage.GuildId;
+        var rouse = VampireRouseCheck.Roll(character.Hunger, new SystemRandomAdapter());
+        BotLogger.Info(LogCategory.System,
+            $"[vtm_blush] user={component.User.Id} char={charId:N} die={rouse.Die} " +
+            $"success={rouse.Success} hunger={rouse.HungerBefore}->{rouse.HungerAfter}");
+
+        // Провал испытания при Голоде 5 → проверка сдерживания голодной ярости.
+        var triggeredFrenzy = VampireHungerFrenzy.ShouldTriggerRage(rouse);
+        VampireHungerFrenzy.FrenzyResistanceResult? resistance = null;
+        var willpowerPool = 0;
+        if (triggeredFrenzy)
+        {
+            willpowerPool = VampireHungerFrenzy.ResistancePoolSize(character);
+            var dice = VampireHungerFrenzy.RollResistance(willpowerPool, new SystemRandomAdapter());
+            resistance = VampireHungerFrenzy.Resolve(dice);
+            if (!resistance.Held) character.InFrenzy = true;
+        }
+
+        if (rouse.HungerChanged) character.Hunger = rouse.HungerAfter;
+        bool sheetChanged = rouse.HungerChanged || (resistance != null && !resistance.Held);
+        if (sheetChanged)
+        {
+            await storage.UpsertAsync(character);
+            // В DM component.GuildId == null — резолвим через storage (как совесть).
+            await VampireSyncHelper.RequestImmediateSyncAsync(guildId, charId, component.User.Id);
+        }
+
+        var blushEmbed = VampireHungerFrenzy.BuildBlushEmbed(rouse);
+        var blushStrip = VampireDiceImageProvider.BuildStrip(new[] { rouse.Die }, Array.Empty<int>());
+
+        Embed? frenzyEmbed = null;
+        FileAttachment? frenzyStrip = null;
+        if (resistance != null)
+        {
+            frenzyEmbed = VampireHungerFrenzy.BuildEmbed(willpowerPool, resistance);
+            frenzyStrip = VampireDiceImageProvider.BuildStrip(resistance.Dice, Array.Empty<int>());
+        }
+
+        // Канал бросков: испытание (и, при триггере, отдельным постом — сдерживание).
+        VampireRollChannelPublisher.SetPendingGuildId(guildId);
+        var published = await VampireRollChannelPublisher.PublishAsync(
+            component, blushEmbed, null,
+            blushStrip is FileAttachment blushFile ? new[] { blushFile } : null);
+        if (frenzyEmbed != null)
+        {
+            VampireRollChannelPublisher.SetPendingGuildId(guildId);
+            published &= await VampireRollChannelPublisher.PublishAsync(
+                component, frenzyEmbed, null,
+                frenzyStrip is FileAttachment frenzyFile ? new[] { frenzyFile } : null);
+        }
+
+        // Эфемерные дубликаты в личку — всегда, независимо от публикации
+        // (политика совести: игрок видит результат своих бросков лично).
+        try
+        {
+            if (blushStrip is FileAttachment blushDmFile)
+            {
+                if (deferred)
+                    await component.FollowupWithFileAsync(blushDmFile, embed: blushEmbed, ephemeral: true);
+                else
+                    await component.RespondWithFileAsync(blushDmFile, embed: blushEmbed, ephemeral: true);
+            }
+            else if (deferred)
+                await component.FollowupAsync(embed: blushEmbed, ephemeral: true);
+            else
+                await component.RespondAsync(embed: blushEmbed, ephemeral: true);
+
+            if (frenzyEmbed != null)
+            {
+                if (frenzyStrip is FileAttachment frenzyDmFile)
+                    await component.FollowupWithFileAsync(frenzyDmFile, embed: frenzyEmbed, ephemeral: true);
+                else
+                    await component.FollowupAsync(embed: frenzyEmbed, ephemeral: true);
+            }
+        }
+        catch { /* token expired */ }
+
+        if (published)
+            return;
+
+        // Публикация не удалась (канал не настроен и т.п.) — сообщаем об этом.
+        await SafeFollowupAsync(component, deferred,
+            "⚠️ Канал не настроен. Установите vtm_roll_channel " +
+            "(BotUI или /set_server_property key:vtm_roll_channel).");
     }
 
     private static async Task ToggleActiveAsync(

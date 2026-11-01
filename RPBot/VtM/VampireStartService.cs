@@ -496,17 +496,9 @@ public static class VampireStartService
                 $"Итог: **{hybrid.Label()}** — {hybrid.Total} успехов.",
         };
 
-        // Кубики обычные.
-        eb.AddField(
-            "⚪ Обычные кубики",
-            FormatDice(regularDice),
-            inline: false);
-
-        // Кубики голода.
-        eb.AddField(
-            "🩸 Голодные кубики",
-            FormatDice(hungerDice),
-            inline: false);
+        // Значения кубов видны на картинке-стрипе (ниже) — текстовые поля
+        // «Кубики» убраны (решение владельца 2026-11-02: значения только
+        // картинками).
 
         // Пошаговый разбор по эталону files/hybrid-roll-v20v5-v2.md:
         // сырые → кровавая проверка → специализация → отмены → ступени.
@@ -558,25 +550,5 @@ public static class VampireStartService
         }
 
         return (eb.Build(), attachments);
-    }
-
-    /// <summary>
-    /// Отформатировать массив кубиков в строку вида «1, 6, 10»,
-    /// выделяя жирным успехи (6–9 и 10).
-    /// </summary>
-    private static string FormatDice(int[] dice)
-    {
-        if (dice == null || dice.Length == 0) return "—";
-        var sb = new StringBuilder();
-        for (int i = 0; i < dice.Length; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            var d = dice[i];
-            bool isSuccess = d >= VampireDicePool.SuccessThreshold;
-            if (isSuccess) sb.Append("**");
-            sb.Append(d);
-            if (isSuccess) sb.Append("**");
-        }
-        return sb.ToString();
     }
 }

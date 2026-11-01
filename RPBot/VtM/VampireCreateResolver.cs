@@ -173,13 +173,13 @@ public static class VampireCreateResolver
                             var genSyncError = VampireAdvantagesResolver.ValidateGenerationBackgroundChange(draft, gen);
                             if (genSyncError != null)
                                 return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, genSyncError);
-                            // Авто-недостаток «Слабая кровь» (gen 14–15): проверяем перерасход до мутации.
-                            var weakBloodError = VampireMeritsFlawsResolver.ValidateWeakBloodFlawChange(draft, gen);
-                            if (weakBloodError != null)
-                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, weakBloodError);
+                            // Поколенческий авто-недостаток (gen 14/15): проверяем перерасход до мутации.
+                            var autoGenFlawError = VampireMeritsFlawsResolver.ValidateAutoGenerationFlawChange(draft, gen);
+                            if (autoGenFlawError != null)
+                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, autoGenFlawError);
                             draft.Generation = gen;
                             VampireAdvantagesResolver.SyncGenerationBackground(draft);
-                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(draft);
+                            VampireMeritsFlawsResolver.SyncAutoGenerationFlaw(draft);
                             break;
 
                         default:
@@ -209,13 +209,13 @@ public static class VampireCreateResolver
                         case "sire":    draft.Sire = ""; break;
                         case "generation":
                             // Возврат к дефолту 13: авт-факт «Поколение» пересчитывается (удаляется при gen >= 13),
-                            // авто-недостаток «Слабая кровь» снимается. При перерасходе — отказ без мутации.
-                            var wbClearError = VampireMeritsFlawsResolver.ValidateWeakBloodFlawChange(draft, 13);
-                            if (wbClearError != null)
-                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, wbClearError);
+                            // поколенческий авто-недостаток снимается. При перерасходе — отказ без мутации.
+                            var autoGenClearError = VampireMeritsFlawsResolver.ValidateAutoGenerationFlawChange(draft, 13);
+                            if (autoGenClearError != null)
+                                return Fail(draft, VampireCreateConceptFailure.GenerationOutOfRange, autoGenClearError);
                             draft.Generation = 13;
                             VampireAdvantagesResolver.SyncGenerationBackground(draft);
-                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(draft);
+                            VampireMeritsFlawsResolver.SyncAutoGenerationFlaw(draft);
                             break;
                         default:
                             return Fail(draft, VampireCreateConceptFailure.UnknownField,
@@ -273,6 +273,8 @@ public static class VampireCreateResolver
         sb.AppendLine();
         sb.AppendLine("Заполните 4 обязательных поля (амплуа, клан, натура, маска). Описание — опционально.");
         sb.AppendLine();
+        sb.AppendLine("Имя персонажа здесь не вводится — оно вводится в конце создания, после нажатия «Сохранить» (Шаг 5.2).");
+        sb.AppendLine();
 
         AppendFieldStatus(sb, "Амплуа (concept)", draft.Concept);
         AppendFieldStatus(sb, "Клан (clan)",     draft.Clan);
@@ -309,9 +311,18 @@ public static class VampireCreateResolver
         var rank = VampireAdvantagesResolver.GenerationBackgroundRankFor(generation);
         if (rank == 0)
         {
-            var weakBloodNote = generation >= VampireMeritsFlawsResolver.AutoWeakBloodMinGeneration
-                ? $"; недостаток «{VampireMeritsFlawsResolver.WeakBloodFlawName}» [4 пт] назначается автоматически и добавит +4 к пулу Шага 5.2"
-                : "";
+            string weakBloodNote;
+            if (generation >= VampireMeritsFlawsResolver.AutoWeakBloodMinGeneration)
+            {
+                var autoName = generation == 14
+                    ? VampireMeritsFlawsResolver.FourteenthGenerationFlawName
+                    : VampireMeritsFlawsResolver.FifteenthGenerationFlawName;
+                var autoCost = VampireMeritsFlawsCatalog.FindFlaw(autoName)?.Cost
+                               ?? VampireMeritsFlawsResolver.AutoWeakBloodFlawCost(autoName);
+                weakBloodNote = $"; недостаток «{autoName}» [{autoCost} пт] назначается автоматически и добавит +{autoCost} к пулу Шага 5.2";
+            }
+            else
+                weakBloodNote = "";
             return $"_(авт-факт «{VampireAdvantagesCatalog.GenerationBackgroundName}» не создаётся — все {pool} очков фактов свободны{weakBloodNote})_";
         }
         if (rank >= pool)

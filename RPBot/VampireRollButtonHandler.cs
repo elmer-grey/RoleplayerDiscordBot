@@ -396,12 +396,6 @@ public sealed class VampireRollButtonHandler
         // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24).
         if (strip != null)
             eb.WithImageUrl("attachment://v_roll_strip.png");
-        var regularStr = newRegular.Length == 0 ? "—" : string.Join(", ", newRegular);
-        var hungerStr = hungerDice == null || hungerDice.Length == 0 ? "—" : string.Join(", ", hungerDice);
-        eb.AddField(
-            "Кубы (обычные — обновлены)",
-            $"Обычные ({newRegular.Length}): {regularStr}\nГолодные ({hungerDice?.Length ?? 0}): {hungerStr}",
-            inline: false);
         eb.AddField("Переброшено", $"{rerolledCount} худших обычных {labelSuffix}", inline: true);
         eb.AddField("Воли осталось", willpowerPoints.ToString(), inline: true);
 
@@ -523,8 +517,6 @@ public sealed class VampireRollButtonHandler
         // V20+V5 v2: пересчёт через EvaluateHybrid (regular + hunger раздельно).
         var hybridRepeat = VampireDicePool.EvaluateHybrid(
             repeat.NewRegularDice, repeat.NewHungerDice, snapshot.Specialization);
-        var regStr = repeat.NewRegularDice.Length == 0 ? "—" : string.Join(", ", repeat.NewRegularDice);
-        var hunStr = repeat.NewHungerDice.Length == 0 ? "—" : string.Join(", ", repeat.NewHungerDice);
         var eb = new EmbedBuilder
         {
             Title = "🔁 Повторная попытка (сложность +1)",
@@ -537,14 +529,6 @@ public sealed class VampireRollButtonHandler
         eb.WithImageUrl("attachment://v_roll_strip.png");
         eb.AddField("Сложность", $"{snapshot.Difficulty} → {repeat.NewDifficulty}", inline: true);
         eb.AddField("Пул", $"{snapshot.PoolSize} (не изменился)", inline: true);
-        eb.AddField(
-            "Кубы (обычные)",
-            $"{repeat.NewRegularDice.Length}: {regStr}",
-            inline: false);
-        eb.AddField(
-            "Кубы (голодные)",
-            $"{repeat.NewHungerDice.Length}: {hunStr}",
-            inline: false);
         var specLineRepeat = VampireRollOutcomeFormatter.SpecializationLine(
             snapshot.Specialization, repeat.NewRegularDice);
         if (specLineRepeat != null)

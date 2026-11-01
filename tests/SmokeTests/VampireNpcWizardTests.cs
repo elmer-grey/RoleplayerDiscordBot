@@ -194,7 +194,7 @@ public class VampireNpcWizardTests
         var parsed = new VampireNpcParsedState();
         VampireNpcWizardParser.ParseState(
             "воля 6\nточки воли 3\nголод 2\nчеловечность 5\nопыт 12\n" +
-            "совесть 2\nсамообладание 4\nсмелость 3", parsed);
+            "совесть 2\nсамоконтроль 4\nсмелость 3", parsed);
         Assert.False(parsed.HasErrors);
         Assert.Equal(6, parsed.Willpower);
         Assert.Equal(3, parsed.WillpowerPoints);

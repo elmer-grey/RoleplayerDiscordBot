@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -323,7 +323,7 @@ public sealed class VampireCommands
                             await AskAndStoreAsync(component, session, "generation",
                                 "Введите **поколение** персонажа (число от 8 до 15). По умолчанию 13 — к нему принадлежит большинство современных Сородичей. " +
                                 "Авт-факт «Поколение» займёт ранг = 13 − поколение и съест столько же очков пула фактов Шага 4.2: 8-е → 5 (весь пул), 12-е → 1, при 13-м и выше факт не создаётся. " +
-                                "При поколении 14–15 (слабокровные) автоматически назначается недостаток «Слабая кровь» [4 пт Физ]: +4 к пулу Шага 5.2 (книжно — удвоенная трата крови, нельзя связывать узами крови, Становление удаётся 1 из 5).");
+                                "При 14-м поколении автоматически назначается недостаток «Четырнадцатое поколение» [2 пт], при 15-м — «Пятнадцатое поколение» [4 пт]: цена прибавляется к пулу Шага 5.2 (вне лимита 7 пт за добровольные недостатки). «Слабая кровь» — добровольный недостаток для любого поколения.");
                             return;
 
                         case VampireWizardAction.ResetGeneration:
@@ -350,7 +350,7 @@ public sealed class VampireCommands
                                             if (!VampireAbilitiesResolver.IsAbilitiesComplete(session.Draft))
                                 {
                                     await component.FollowupEphemeralAsync(
-                                                    "❌ Шаг 3 ещё не завершён. Распределите все 27 пунктов по приоритету 13/9/5.");
+                                                    "❌ Шаг 3 ещё не завершён. Распределите все 27 пунктов по приоритету 13/9/5.", delaySeconds: 5);
                                     return;
                                 }
                                             await CommitDraftAsync(component, session);
@@ -370,7 +370,7 @@ public sealed class VampireCommands
                                             if (!VampireAttributesResolver.IsAttributesComplete(session.Draft))
                                             {
                                                 await component.FollowupEphemeralAsync(
-                                                    "❌ Шаг 2 ещё не завершён. Распределите все 15 пунктов по приоритету 7/5/3.");
+                                                    "❌ Шаг 2 ещё не завершён. Распределите все 15 пунктов по приоритету 7/5/3.", delaySeconds: 5);
                                                 return;
                                             }
                                             await CommitDraftAsync(component, session);
@@ -396,7 +396,7 @@ public sealed class VampireCommands
                                 if (string.IsNullOrWhiteSpace(d.Nature))   missing.Add("Натура");
                                 if (string.IsNullOrWhiteSpace(d.Demeanor)) missing.Add("Маска");
                                 await component.FollowupEphemeralAsync(
-                                    "❌ Концепция ещё не заполнена. Не хватает: " + string.Join(", ", missing) + ".");
+                                    "❌ Концепция ещё не заполнена. Не хватает: " + string.Join(", ", missing) + ".", delaySeconds: 5);
                                 return;
                             }
                             // Переход 1 → 2: рендерим Шаг 2 в DM.
@@ -413,7 +413,7 @@ public sealed class VampireCommands
                             return;
 
                         case VampireWizardAction.BackToConcept:
-                            await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 1 (Концепция).");
+                            await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 1 (Концепция).", delaySeconds: 3);
                             try
                             {
                                 var dm = await component.User.CreateDMChannelAsync();
@@ -426,7 +426,7 @@ public sealed class VampireCommands
                             return;
 
                                                 case VampireWizardAction.BackToAttributes:
-                                                    await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 2 (характеристики).");
+                                                    await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 2 (характеристики).", delaySeconds: 3);
                                                     try
                                                     {
                                                         var dm = await component.User.CreateDMChannelAsync();
@@ -516,7 +516,7 @@ public sealed class VampireCommands
                                                         // до отказа и есть максимум.
                                                         if (string.IsNullOrEmpty(session.AbilitySelected))
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сначала выберите способность в выпадающем меню выше.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сначала выберите способность в выпадающем меню выше.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireAbilitiesCatalog.FindGroup(session.AbilitySelected).HasValue)
@@ -524,7 +524,7 @@ public sealed class VampireCommands
                                                             // Способность больше не в каталоге (крайний
                                                             // случай) — сбрасываем выбор и перерисовываем.
                                                             lock (session.Gate) { session.AbilitySelected = null; }
-                                                            await component.FollowupEphemeralAsync("⚠️ Выбранная способность больше не доступна. Выберите другую в меню.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Выбранная способность больше не доступна. Выберите другую в меню.", delaySeconds: 5);
                                                             await ModifyCurrentWizardStepAsync(component, session);
                                                             return;
                                                         }
@@ -551,8 +551,6 @@ public sealed class VampireCommands
                                                             return;
                                                         }
                                                         await ModifyCurrentWizardStepAsync(component, session);
-                                                        await component.FollowupEphemeralAsync(
-                                                            $"⏫ Максимум: {session.AbilitySelected} +{abilityApplied}.", delaySeconds: 4);
                                                         return;
                                                     }
 
@@ -562,12 +560,12 @@ public sealed class VampireCommands
                                                         // Кнопка −/+ (без arg) — берём способность и группу из сессии.
                                                         if (string.IsNullOrEmpty(session.AbilitySelected))
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сначала выберите способность в выпадающем меню выше.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сначала выберите способность в выпадающем меню выше.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireAbilitiesCatalog.FindGroup(session.AbilitySelected).HasValue)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Выбранная способность больше не доступна. Выберите другую в меню.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Выбранная способность больше не доступна. Выберите другую в меню.", delaySeconds: 5);
                                                             lock (session.Gate) { session.AbilitySelected = null; }
                                                             await ModifyCurrentWizardStepAsync(component, session);
                                                             return;
@@ -591,7 +589,7 @@ public sealed class VampireCommands
                                                                                                                 }
                                                                                                                 if (!dec.IsSuccess)
                                                                                                                 {
-                                                                                                                    await component.FollowupEphemeralAsync("❌ " + dec.Message);
+                                                                                                                    await component.FollowupEphemeralAsync("❌ " + dec.Message, delaySeconds: 5);
                                                                                                                     return;
                                                                                                                 }
 
@@ -631,7 +629,7 @@ public sealed class VampireCommands
                                                 case VampireWizardAction.VirtueDec:
                                                     {
                                                         // Эти actions несут аргументы и обрабатываются отдельным selectmenu-entry-point.
-                                                        await component.FollowupEphemeralAsync("⚠️ Внутренняя ошибка визарда (adv без аргумента).");
+                                                        await component.FollowupEphemeralAsync("⚠️ Внутренняя ошибка визарда (adv без аргумента).", delaySeconds: 5);
                                                         return;
                                                     }
 
@@ -724,7 +722,7 @@ public sealed class VampireCommands
                                                         var ask = await channel.SendMessageAsync(
                                                             "✏️ Введите имя нового факта биографии " +
                                                             "(например, `Стадо`, `Богатство`, `Союзники`):\n\n" +
-                                                            "_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
+                                                            "_(Ответьте текстом в этом же ЛС — я подставлю значение в черновик.)_");
                                                         lock (session.Gate)
                                                         {
                                                             session.PendingAskMessageId = ask.Id;
@@ -738,7 +736,7 @@ public sealed class VampireCommands
                                                         // (эта ветка недостижима: customId с arg парсится
                                                         // TryParseWithArg раньше).
                                                         await component.FollowupEphemeralAsync(
-                                                            "⚠️ Переименование дисциплин Каитифа обрабатывается в arg-ветке.");
+                                                            "⚠️ Переименование дисциплин Каитифа обрабатывается в arg-ветке.", delaySeconds: 5);
                                                         return;
                                                     }
 
@@ -748,7 +746,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.Advantages)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сброс экрана доступен только на Шаге 4.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сброс экрана доступен только на Шаге 4.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (action == VampireWizardAction.ResetAdvDisciplines)
@@ -758,7 +756,7 @@ public sealed class VampireCommands
                                                                 VampireAdvantagesResolver.ResetDisciplines(session.Draft);
                                                                 session.DisciplineSelected = null;
                                                             }
-                                                            await component.FollowupEphemeralAsync("🧹 Дисциплины сброшены (значения = 0).");
+                                                            await component.FollowupEphemeralAsync("🧹 Дисциплины сброшены (значения = 0).", delaySeconds: 3);
                                                         }
                                                         else if (action == VampireWizardAction.ResetAdvBackgrounds)
                                                         {
@@ -767,7 +765,7 @@ public sealed class VampireCommands
                                                                 VampireAdvantagesResolver.ResetBackgrounds(session.Draft);
                                                                 session.BackgroundSelected = null;
                                                             }
-                                                            await component.FollowupEphemeralAsync("🧹 Факты биографии удалены.");
+                                                            await component.FollowupEphemeralAsync("🧹 Факты биографии удалены.", delaySeconds: 3);
                                                         }
                                                         else
                                                         {
@@ -776,7 +774,7 @@ public sealed class VampireCommands
                                                                 VampireAdvantagesResolver.ResetVirtues(session.Draft);
                                                                 session.VirtueSelected = null;
                                                             }
-                                                            await component.FollowupEphemeralAsync("🧹 Добродетели сброшены к 1/1/1.");
+                                                            await component.FollowupEphemeralAsync("🧹 Добродетели сброшены к 1/1/1.", delaySeconds: 3);
                                                         }
                                                         // ModifyAsync in-place: локальная правка внутри шага,
                                                         // НЕ пересоздаём сообщение.
@@ -789,7 +787,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.Advantages)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сброс доступен только на Шаге 4.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сброс доступен только на Шаге 4.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // «Сбросить всё» — необратимая операция, требуем
@@ -818,7 +816,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.Advantages)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сброс доступен только на Шаге 4.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сброс доступен только на Шаге 4.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         lock (session.Gate)
@@ -876,7 +874,7 @@ public sealed class VampireCommands
 
                                                 case VampireWizardAction.BackToAbilities:
                                                     {
-                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 3 (способности).");
+                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 3 (способности).", delaySeconds: 3);
                                                         try
                                                         {
                                                             var dm = await component.User.CreateDMChannelAsync();
@@ -893,10 +891,10 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.Advantages)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат на 4.1 доступен только с под-экранов Шага 4.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Возврат на 4.1 доступен только с под-экранов Шага 4.", delaySeconds: 5);
                                                             return;
                                                         }
-                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 4.1 (дисциплины).");
+                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 4.1 (дисциплины).", delaySeconds: 3);
                                                         try
                                                         {
                                                             var dm = await component.User.CreateDMChannelAsync();
@@ -914,10 +912,10 @@ public sealed class VampireCommands
                                                         if (session.Step != VampireWizardStep.Advantages
                                                             || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Virtues)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат на 4.2 доступен только с Шага 4.3.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Возврат на 4.2 доступен только с Шага 4.3.", delaySeconds: 5);
                                                             return;
                                                         }
-                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 4.2 (факты).");
+                                                        await component.FollowupEphemeralAsync("⬅ Возврат на Шаг 4.2 (факты).", delaySeconds: 3);
                                                         try
                                                         {
                                                             var dm = await component.User.CreateDMChannelAsync();
@@ -935,13 +933,13 @@ public sealed class VampireCommands
                                                         if (session.Step != VampireWizardStep.Advantages
                                                             || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Disciplines)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.1.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.1.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireAdvantagesResolver.IsDisciplinesComplete(session.Draft))
                                                         {
                                                             await component.FollowupEphemeralAsync(
-                                                                $"❌ Шаг 4.1 ещё не завершён. Осталось {VampireAdvantagesResolver.RemainingDisciplinePool(session.Draft)} очков дисциплин.");
+                                                                $"❌ Шаг 4.1 ещё не завершён. Осталось {VampireAdvantagesResolver.RemainingDisciplinePool(session.Draft)} очков дисциплин.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         await CommitDraftAsync(component, session);
@@ -967,7 +965,7 @@ public sealed class VampireCommands
                                                         if (session.Step != VampireWizardStep.Advantages
                                                             || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Backgrounds)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.2.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.2.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireAdvantagesResolver.IsBackgroundsComplete(session.Draft))
@@ -1014,7 +1012,7 @@ public sealed class VampireCommands
                                                         if (session.Step != VampireWizardStep.Advantages
                                                             || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Virtues)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.3.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Этот переход доступен только с Шага 4.3.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireAdvantagesResolver.IsVirtuesComplete(session.Draft))
@@ -1066,7 +1064,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сброс Шага 5 доступен только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сброс Шага 5 доступен только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // Диалог подтверждения: ephemeral с кнопками, само
@@ -1138,7 +1136,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сброс Шага 5 доступен только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сброс Шага 5 доступен только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // DeferAsync ДОЛЖЕН быть первым async-вызовом — иначе
@@ -1156,9 +1154,9 @@ public sealed class VampireCommands
                                                             // дезинформация.
                                                             VampireMeritsFlawsResolver.RemoveAllMerits(session.Draft);
                                                             VampireMeritsFlawsResolver.RemoveAllFlaws(session.Draft);
-                                                            // Авто-недостаток «Слабая кровь» восстанавливается:
+                                                            // Поколенческий авто-недостаток восстанавливается:
                                                             // он определяется поколением (Шаг 1), а не игроком.
-                                                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(session.Draft);
+                                                            VampireMeritsFlawsResolver.SyncAutoGenerationFlaw(session.Draft);
                                                             session.MfSelectedKind = null;
                                                             session.MfSelectedForRemoval = null;
                                                             session.MfPage = 0;
@@ -1347,13 +1345,13 @@ public sealed class VampireCommands
                                                                                                         {
                                                                                                             // Полная очистка Шага 5.1. После этого
                                                                                                             // EffectiveFreebiePool снова станет 15
-                                                                                                            // (19 при поколении 14–15 — авто-флаа
-                                                                                                            // «Слабая кровь» восстанавливается).
+                                                                                                            // (плюс цена поколенческого авто-флаа
+                                                                                                            // при ген 14–15 — восстанавливается).
                                                                                                             VampireMeritsFlawsResolver.RemoveAllMerits(session.Draft);
                                                                                                             VampireMeritsFlawsResolver.RemoveAllFlaws(session.Draft);
-                                                                                                            // Авто-недостаток «Слабая кровь» восстанавливается:
+                                                                                                            // Поколенческий авто-недостаток восстанавливается:
                                                                                                             // он определяется поколением (Шаг 1), а не игроком.
-                                                                                                            VampireMeritsFlawsResolver.SyncWeakBloodFlaw(session.Draft);
+                                                                                                            VampireMeritsFlawsResolver.SyncAutoGenerationFlaw(session.Draft);
                                                                                                             session.MfSelectedKind = null;
                                                                                                             session.MfSelectedForRemoval = null;
                                                                                                         }
@@ -1470,7 +1468,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Завершение Шага 5 доступно только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Завершение Шага 5 доступно только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         if (!VampireFinishingResolver.IsFinishingComplete(session.Draft))
@@ -1478,7 +1476,7 @@ public sealed class VampireCommands
                                                             var remaining = VampireFinishingResolver.RemainingFreebies(session.Draft);
                                                             await component.FollowupEphemeralAsync(
                                                                 $"❌ Шаг 5 ещё не завершён. Осталось {remaining} свободных пунктов. " +
-                                                                "Сначала потратьте их или подтвердите завершение через «⚠ Подтвердить и заморозить».");
+                                                                "Сначала потратьте их или подтвердите завершение через «⚠ Подтвердить и заморозить».", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // Пункт 19: защита от преждевременного завершения —
@@ -1489,7 +1487,7 @@ public sealed class VampireCommands
                                                             await component.FollowupEphemeralAsync(
                                                                 $"❌ Сначала распределите все свободные пункты.\n" +
                                                                 $"Не задано специализаций: {missingSpecs}. " +
-                                                                "Выберите параметр через меню специализаций выше и введите специализацию.");
+                                                                "Выберите параметр через меню специализаций выше и введите специализацию.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         await CommitDraftAsync(component, session);
@@ -1514,7 +1512,8 @@ public sealed class VampireCommands
                                                                 catch { /* 404 — уже удалено, не критично */ }
                                                             }
                                                             var header = "📜 **Черновой лист персонажа**\n" +
-                                                                "_Это превью — финальная версия появится после «Сохранить»._\n\n";
+                                                                "_Это превью — финальная версия появится после «Сохранить»; " +
+                                                                "там же будет доступен ввод имени персонажа._\n\n";
                                                             var preview = await dm.SendMessageAsync(
                                                                 header,
                                                                 embed: VampireSheetEmbed.Build(session.Draft),
@@ -1539,7 +1538,7 @@ public sealed class VampireCommands
                                                         // спрашиваем аватарку (если пусто), иначе публикуем.
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Сохранение доступна только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Сохранение доступна только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // Гард от двойного «💾»: второй клик до завершения
@@ -1595,7 +1594,7 @@ public sealed class VampireCommands
                                                         // Шаг 1. Draft сохранён, потери данных нет.
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к редактированию доступен только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к редактированию доступен только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // DeferAsync первым — иначе CreateDMChannelAsync +
@@ -1627,7 +1626,7 @@ public sealed class VampireCommands
                                                                                                     {
                                                                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                                                                         {
-                                                                                                            await component.FollowupEphemeralAsync("⚠️ Подтверждение Шага 5 доступно только из Шага 5.");
+                                                                                                            await component.FollowupEphemeralAsync("⚠️ Подтверждение Шага 5 доступно только из Шага 5.", delaySeconds: 5);
                                                                                                             return;
                                                                                                         }
                                                                                                         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
@@ -1660,7 +1659,7 @@ public sealed class VampireCommands
                                                                                                         if (session.Step != VampireWizardStep.FinishingTouches
                                                                                                             && session.Step != VampireWizardStep.MeritsFlaws)
                                                                                                         {
-                                                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.");
+                                                                                            await component.FollowupEphemeralAsync("⚠️ Возврат к 4.3 доступен только из Шага 5.", delaySeconds: 5);
                                                                                             return;
                                                                                         }
                                                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
@@ -1699,7 +1698,7 @@ public sealed class VampireCommands
                                                                                         }
                                                                                         // Через FollowupEphemeralAsync — иначе сообщение «↩️ Возврат»
                                                                                         // остаётся в DM до ручного удаления (см. WizardMessageCleaner).
-                                                                                        await component.FollowupEphemeralAsync("↩️ Возврат к Шагу 4.3 (добродетели).");
+                                                                                        await component.FollowupEphemeralAsync("↩️ Возврат к Шагу 4.3 (добродетели).", delaySeconds: 3);
                                                                                         return;
                                                                                     }
 
@@ -1707,7 +1706,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат в каскаде Шага 5 доступен только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Возврат в каскаде Шага 5 доступен только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
@@ -1734,7 +1733,7 @@ public sealed class VampireCommands
                                                     {
                                                         if (session.Step != VampireWizardStep.FinishingTouches)
                                                         {
-                                                            await component.FollowupEphemeralAsync("⚠️ Возврат в каскаде Шага 5 доступен только из Шага 5.");
+                                                            await component.FollowupEphemeralAsync("⚠️ Возврат в каскаде Шага 5 доступен только из Шага 5.", delaySeconds: 5);
                                                             return;
                                                         }
                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
@@ -1770,7 +1769,7 @@ public sealed class VampireCommands
                                                 case VampireWizardAction.FinishingInc:
                                                     {
                                                         // Шаг 5 — SelectMenu; основная обработка идёт в HandleWizardSelectAsync.
-                                                        await component.FollowupEphemeralAsync("⚠️ Шаг 5 работает через меню выбора, а не через кнопки.");
+                                                        await component.FollowupEphemeralAsync("⚠️ Шаг 5 работает через меню выбора, а не через кнопки.", delaySeconds: 5);
                                                         return;
                                                     }
 
@@ -1783,7 +1782,7 @@ public sealed class VampireCommands
                                                         // значит, кто-то подделал customId.
                                                         BotLogger.Warn(LogCategory.Discord,
                                                             $"Неожиданный action {action} как кнопка (customId={component.Data.CustomId}).");
-                                                        await component.FollowupEphemeralAsync("⚠️ Этот action ожидается из меню, а не из кнопки.");
+                                                        await component.FollowupEphemeralAsync("⚠️ Этот action ожидается из меню, а не из кнопки.", delaySeconds: 5);
                                                         return;
                                                     }
 
@@ -1873,7 +1872,7 @@ public sealed class VampireCommands
                             {
                                 // Эти actions на Шаге 2 несут имя атрибута в customId-arg.
                                 // Парсинг и обработка делаются через отдельный entry-point из HandleWizardButtonWithArgAsync.
-                                await component.FollowupEphemeralAsync("⚠️ Внутренняя ошибка визарда (attr без аргумента).");
+                                await component.FollowupEphemeralAsync("⚠️ Внутренняя ошибка визарда (attr без аргумента).", delaySeconds: 5);
                                 return;
                             }
 
@@ -1938,7 +1937,7 @@ public sealed class VampireCommands
                                 await dmConfirm.SendMessageAsync(VampireWizardDmHandler.BuildCancelledMessage());
                             }
                             catch { /* swallow — главное что сессия снята */ }
-                            await component.FollowupEphemeralAsync("❌ Визард отменён. Все введённые данные сброшены.");
+                            await component.FollowupEphemeralAsync("❌ Визард отменён. Все введённые данные сброшены.", delaySeconds: 6);
                             return;
 
                         case VampireWizardAction.ResumeWizard:
@@ -1948,7 +1947,7 @@ public sealed class VampireCommands
                             return;
 
             default:
-                await component.FollowupEphemeralAsync("⚠️ Неизвестное действие визарда.");
+                await component.FollowupEphemeralAsync("⚠️ Неизвестное действие визарда.", delaySeconds: 5);
                 return;
         }
     }
@@ -2094,7 +2093,6 @@ public sealed class VampireCommands
                                         return;
                                     }
                                     await ModifyCurrentWizardStepAsync(component, session);
-                                    await component.FollowupEphemeralAsync($"⏫ Максимум: {arg} +{attrApplied}.", delaySeconds: 4);
                                     return;
                                 }
                             case VampireWizardAction.AttrGroupSelect:
@@ -2234,7 +2232,7 @@ public sealed class VampireCommands
                                         var askRename = await dmRename.SendMessageAsync(
                                             $"✏️ Введите новое имя для дисциплины «{disciplineName}» " +
                                             $"(например, `Анимализм`, `Прорицание`, `Воздействие`):\n\n" +
-                                            "_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
+                                            "_(Ответьте текстом в этом же ЛС — я подставлю значение в черновик.)_");
                                         lock (session.Gate) { session.PendingAskMessageId = askRename.Id; }
                                     }
                                     catch (Exception ex)
@@ -2328,7 +2326,7 @@ public sealed class VampireCommands
                     var dmRename = await session.GetOrCreateDmChannelAsync(component.User);
                     var askRename = await dmRename.SendMessageAsync(
                         $"✏️ Введите новое имя для факта «{arg}»:\n\n" +
-                        "_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
+                        "_(Ответьте текстом в этом же ЛС — я подставлю значение в черновик.)_");
                     lock (session.Gate) { session.PendingAskMessageId = askRename.Id; }
                 }
                 catch (Exception ex)
@@ -2359,9 +2357,6 @@ public sealed class VampireCommands
                     // до первого отказа резолвера (весь бюджет и потолки
                     // кодированы в нём); неудачный Increment НЕ меняет draft —
                     // накопленное до отказа и есть максимум.
-                    string advLabel = action == VampireWizardAction.DisciplineMax ? "Дисциплина"
-                        : action == VampireWizardAction.BackgroundMax ? "Факт"
-                        : "Добродетель";
                     int advApplied = 0;
                     string? advFail = null;
                     lock (session.Gate)
@@ -2392,8 +2387,6 @@ public sealed class VampireCommands
                     if (action == VampireWizardAction.DisciplineMax)
                         session.DisciplineSelected = arg;
                     await ModifyCurrentWizardStepAsync(component, session);
-                    await component.FollowupEphemeralAsync(
-                        $"⏫ Максимум: {advLabel} «{arg}» +{advApplied}.", delaySeconds: 4);
                     return null;
                 }
 
@@ -2489,7 +2482,7 @@ public sealed class VampireCommands
         // TryDeleteAskMessageAsync). Если игрок нажмёт другую кнопку
         // раньше — следующий вызов AskAndStoreAsync перезапишет это сообщение.
         var ask = await channel.SendMessageAsync(
-            prompt + "\n\n_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
+            prompt + "\n\n_(Ответьте текстом в этом же ЛС — я подставлю значение в черновик.)_");
         session.PendingAskMessageId = ask.Id;
     }
 
@@ -2952,36 +2945,36 @@ public sealed class VampireCommands
         await Task.Yield();
         if (!VampireMfSearchComponents.TryParseGuid(component.Data.CustomId, out var charId))
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать кнопку поиска ДиН.", ephemeral: component.IsDmInteraction());
+            await component.RespondEphemeralAsync("⚠️ Не удалось разобрать кнопку поиска ДиН.", delaySeconds: 5);
             return;
         }
 
         var session = FindActiveSessionForUser(component.User.Id, charId);
         if (session == null)
         {
-            await component.RespondAsync(
+            await component.RespondEphemeralAsync(
                 "❌ Сессия создания персонажа не найдена. " +
                 "Запустите `/v_create` в канале заново.",
-                ephemeral: component.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
         if (session.PendingField != null)
         {
-            await component.RespondAsync(
+            await component.RespondEphemeralAsync(
                 $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
-                ephemeral: component.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
         if (session.Step != VampireWizardStep.MeritsFlaws)
         {
-            await component.RespondAsync("⚠️ Поиск ДиН доступен только на Шаге 5.1.", ephemeral: component.IsDmInteraction());
+            await component.RespondEphemeralAsync("⚠️ Поиск ДиН доступен только на Шаге 5.1.", delaySeconds: 5);
             return;
         }
         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
         {
-            await component.RespondAsync(
+            await component.RespondEphemeralAsync(
                 "🔒 Шаг 5 заморожен. Сначала вернись в редактирование листа («✏ Изменить» в черновике).",
-                ephemeral: component.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
 
@@ -3001,45 +2994,47 @@ public sealed class VampireCommands
         if (!VampireMfSearchComponents.TryParseSegment(
                 modal.Data.CustomId, VampireMfSearchComponents.ModalSegment, out var charId))
         {
-            await modal.RespondAsync("⚠️ Не удалось разобрать модалку поиска ДиН.", ephemeral: modal.IsDmInteraction());
+            await modal.RespondTransientAsync("⚠️ Не удалось разобрать модалку поиска ДиН.", delaySeconds: 5);
             return;
         }
 
         var session = FindActiveSessionForUser(modal.User.Id, charId);
         if (session == null)
         {
-            await modal.RespondAsync(
+            await modal.RespondTransientAsync(
                 "❌ Сессия создания персонажа не найдена. " +
                 "Запустите `/v_create` в канале заново.",
-                ephemeral: modal.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
         if (session.PendingField != null)
         {
-            await modal.RespondAsync(
+            await modal.RespondTransientAsync(
                 $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
-                ephemeral: modal.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
         if (session.Step != VampireWizardStep.MeritsFlaws)
         {
-            await modal.RespondAsync("⚠️ Поиск ДиН доступен только на Шаге 5.1.", ephemeral: modal.IsDmInteraction());
+            await modal.RespondTransientAsync(
+                "⚠️ Поиск ДиН доступен только на Шаге 5.1.",
+                delaySeconds: 5);
             return;
         }
         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
         {
-            await modal.RespondAsync(
+            await modal.RespondTransientAsync(
                 "🔒 Шаг 5 заморожен. Сначала вернись в редактирование листа («✏ Изменить» в черновике).",
-                ephemeral: modal.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
 
         var query = VampireMfSearchComponents.ReadQuery(modal);
         if (string.IsNullOrWhiteSpace(query))
         {
-            await modal.RespondAsync(
+            await modal.RespondTransientAsync(
                 "🔍 Пустой запрос — введи слово (например: «хакер», «Здоровье», «Обаяние»).",
-                ephemeral: modal.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
 
@@ -3061,9 +3056,9 @@ public sealed class VampireCommands
 
         if (matches.Count == 0)
         {
-            await modal.RespondAsync(
+            await modal.RespondTransientAsync(
                 $"🔍 По запросу «{query}» ничего не найдено в каталоге ДиН. Попробуй другое слово.",
-                ephemeral: modal.IsDmInteraction());
+                delaySeconds: 5);
             return;
         }
 
@@ -3090,57 +3085,69 @@ public sealed class VampireCommands
         }
 
         var components = new ComponentBuilder().WithSelectMenu(menu).Build();
+        // Результат поиска ДиН: всегда ephemeral и БЕЗ таймера автоудаления —
+        // игрок сам его закроет (решение владельца 2026-11-02). В гильдии
+        // ephemeral не мешает остальным, а меню остаётся активным, пока игрок
+        // не выберет пункт.
         await modal.RespondAsync(
             $"🔍 «{query}» — найдено {ordered.Count}. Выбери пункт — добавлю в ДиН:",
             components: components,
-            ephemeral: modal.IsDmInteraction());
+            ephemeral: true);
     }
 
     /// <summary>
-    /// Выбор пункта из результатов поиска ДиН: добавляет Достоинство/Недостаток
-    /// в draft тем же резолвером, что <c>FinishingAddMerit/FinishingAddFlaw</c>,
-    /// и перерисовывает Шаг 5.1.
+    /// Выбор пункта из результатов поиска ДиН: показывает ephemeral-карточку
+    /// («что это такое») с ОДНОЙ из двух кнопок — «➕ Добавить» (если пункта нет
+    /// в персонаже) или «➖ Удалить» (если есть); для поколенческого авто-недостатка
+    /// кнопок нет. Саму операцию выполняет кнопка карточки
+    /// (<see cref="HandleMfSearchCardButtonAsync"/>) тем же резолвером, что и каталок
+    /// Шага 5.1. Решение владельца 2026-11-02.
     /// </summary>
+    /// <remarks>
+    /// Карточка — ephemeral-ответ БЕЗ таймера автоудаления (игрок закроет сам).
+    /// Пункт карточки фиксируется в сессии (<c>MfCardHash/MfCardKind/MfCardName</c>):
+    /// кнопка карточки валидна, пока не открыта другая.
+    /// </remarks>
     public async Task HandleMeritFlawsSearchPickAsync(SocketMessageComponent component)
     {
         await Task.Yield();
         if (!VampireMfSearchComponents.TryParseSegment(
                 component.Data.CustomId, VampireMfSearchComponents.PickSegment, out var charId))
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать меню результата поиска ДиН.", ephemeral: component.IsDmInteraction());
+            await AckPickAsync(component, "⚠️ Не удалось разобрать меню результата поиска ДиН.");
             return;
         }
 
         var session = FindActiveSessionForUser(component.User.Id, charId);
         if (session == null)
         {
-            await component.RespondAsync(
+            await AckPickAsync(
+                component,
                 "❌ Сессия создания персонажа не найдена. " +
-                "Запустите `/v_create` в канале заново.",
-                ephemeral: component.IsDmInteraction());
+                "Запустите `/v_create` в канале заново.");
             return;
         }
         if (session.PendingField != null)
         {
-            await component.RespondAsync(
-                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».",
-                ephemeral: component.IsDmInteraction());
+            await AckPickAsync(
+                component,
+                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».");
             return;
         }
         if (session.Step != VampireWizardStep.MeritsFlaws)
         {
-            await component.RespondAsync("⚠️ Добавление ДиН доступно только на Шаге 5.1.", ephemeral: component.IsDmInteraction());
+            await AckPickAsync(component, "⚠️ Добавление ДиН доступно только на Шаге 5.1.");
             return;
         }
         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
         {
-            await component.RespondAsync(
-                "🔒 Шаг 5 уже заморожен. Сначала вернитесь в редактирование листа (через «✏ Изменить» в черновике).",
-                ephemeral: component.IsDmInteraction());
+            await AckPickAsync(
+                component,
+                "🔒 Шаг 5 уже заморожен. Сначала вернитесь в редактирование листа (через «✏ Изменить» в черновике).");
             return;
         }
 
-        // Тихий ack: дальше всё через FollowupEphemeralAsync (по образцу
+        // Тихий ack: дальше всё через FollowupAsync (по образцу
         // HandleVampireWizardFinishingAddMfAsync — двойной defer запрещён Discord).
         bool interactionAlive = component.HasResponded;
         if (!interactionAlive)
@@ -3166,41 +3173,301 @@ public sealed class VampireCommands
         var picked = component.Data.Values?.FirstOrDefault();
         if (string.IsNullOrEmpty(picked))
         {
-            await component.FollowupEphemeralAsync("⚠️ Пункт не выбран.", delaySeconds: 3);
+            await AckPickAsync(component, "⚠️ Пункт не выбран.");
             return;
         }
         var sep = picked.IndexOf(':');
         if (sep <= 0)
         {
-            await component.FollowupEphemeralAsync(
-                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.",
-                delaySeconds: 4);
+            await AckPickAsync(
+                component,
+                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.");
             return;
         }
         var kind = picked[..sep];
         var name = picked[(sep + 1)..];
         if (kind != "merit" && kind != "flaw")
         {
-            await component.FollowupEphemeralAsync(
-                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.",
-                delaySeconds: 4);
+            await AckPickAsync(
+                component,
+                "⚠️ Не удалось определить тип пункта (Достоинство/Недостаток). Попробуй поиск заново.");
             return;
         }
 
+        // Каноническое имя и запись каталога (для цены/категории/описания карточки).
+        string canonical;
+        if (kind == "merit")
+            canonical = VampireMeritsFlawsCatalog.FindMerit(name)?.Name ?? string.Empty;
+        else
+            canonical = VampireMeritsFlawsCatalog.FindFlaw(name)?.Name ?? string.Empty;
+        if (string.IsNullOrEmpty(canonical))
+        {
+            await AckPickAsync(component, $"⚠️ «{name}» не найдено в каталоге ДиН. Попробуй поиск заново.");
+            return;
+        }
+
+        bool isAuto;
+        bool has;
+        lock (session.Gate)
+        {
+            isAuto = kind == "flaw"
+                     && VampireMeritsFlawsResolver.AutoWeakBloodFlawName(session.Draft) == canonical;
+            has = kind == "merit"
+                ? (session.Draft.Merits?.ContainsKey(canonical) ?? false)
+                : (session.Draft.Flaws?.ContainsKey(canonical) ?? false);
+            // Карточка фиксируется в сессии: кнопка валидна, пока не открыта другая.
+            session.MfCardHash = VampireMfSearchComponents.BuildItemHash(canonical);
+            session.MfCardKind = kind;
+            session.MfCardName = canonical;
+        }
+
+        var status = isAuto
+            ? "назначено автоматически полем «Поколение» (Шаг 1) — снимается/заменяется сменой поколения"
+            : has ? "уже есть в персонаже" : "пока нет в персонаже";
+
+        var eb = BuildMfSearchCardEmbed(kind, canonical, status);
+        ComponentBuilder? cb = null;
+        if (!isAuto)
+        {
+            cb = new ComponentBuilder();
+            if (has)
+            {
+                cb.WithButton("➖ Удалить",
+                    VampireMfSearchComponents.BuildCardCustomId(
+                        charId, VampireMfSearchComponents.CardRemoveAction, canonical),
+                    ButtonStyle.Danger);
+            }
+            else
+            {
+                cb.WithButton("➕ Добавить",
+                    VampireMfSearchComponents.BuildCardCustomId(
+                        charId, VampireMfSearchComponents.CardAddAction, canonical),
+                    ButtonStyle.Success);
+            }
+        }
+
+        await AckCardAsync(component, eb.Build(), cb?.Build());
+    }
+
+    /// <summary>
+    /// Кнопка на карточке mfsearch («➕ Добавить» / «➖ Удалить»): выполняет операцию
+    /// тем же резолвером, что и каталог Шага 5.1, снимает кнопки с карточки, ставит
+    /// итог в её статус и перерисовывает Шаг 5.1. Отказ резолвера — ephemeral-сообщение
+    /// без таймера; карточка остаётся с кнопками (можно поправить и повторить).
+    /// </summary>
+    public async Task HandleMfSearchCardButtonAsync(SocketMessageComponent component)
+    {
+        await Task.Yield();
+        if (!VampireMfSearchComponents.TryParseCard(
+                component.Data.CustomId, out var charId, out var action, out var itemHash))
+        {
+            await AckPickAsync(component, "⚠️ Не удалось разобрать кнопку карточки ДиН.");
+            return;
+        }
+
+        var session = FindActiveSessionForUser(component.User.Id, charId);
+        if (session == null)
+        {
+            await AckPickAsync(
+                component,
+                "❌ Сессия создания персонажа не найдена. " +
+                "Запустите `/v_create` в канале заново.");
+            return;
+        }
+        if (session.PendingField != null)
+        {
+            await AckPickAsync(
+                component,
+                $"⏳ Сначала введи значение для «{HumanFieldName(session.PendingField)}».");
+            return;
+        }
+        if (session.Step != VampireWizardStep.MeritsFlaws)
+        {
+            await AckPickAsync(component, "⚠️ Изменение ДиН доступно только на Шаге 5.1.");
+            return;
+        }
+        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
+        {
+            await AckPickAsync(
+                component,
+                "🔒 Шаг 5 уже заморожен. Сначала вернитесь в редактирование листа (через «✏ Изменить» в черновике).");
+            return;
+        }
+
+        string? kind;
+        string? name;
+        bool stale;
+        lock (session.Gate)
+        {
+            stale = session.MfCardHash == null
+                    || !string.Equals(session.MfCardHash, itemHash, StringComparison.Ordinal);
+            kind = session.MfCardKind;
+            name = session.MfCardName;
+        }
+        if (stale)
+        {
+            await AckPickAsync(
+                component,
+                "⚠️ Карточка устарела — пункт уже был изменён или открыта другая карточка. Повторите поиск.");
+            return;
+        }
+        if (kind == null || name == null)
+        {
+            await AckPickAsync(component, "⚠️ Пункт карточки не определён. Повторите поиск.");
+            return;
+        }
+
+        bool add = action == VampireMfSearchComponents.CardAddAction;
         VampireMeritsFlawsResolver.Decision mfDec;
         lock (session.Gate)
         {
             mfDec = kind == "merit"
-                ? VampireMeritsFlawsResolver.AddMeritFromCatalog(session.Draft, name)
-                : VampireMeritsFlawsResolver.AddFlawFromCatalog(session.Draft, name);
+                ? (add
+                    ? VampireMeritsFlawsResolver.AddMeritFromCatalog(session.Draft, name)
+                    : VampireMeritsFlawsResolver.RemoveMerit(session.Draft, name))
+                : (add
+                    ? VampireMeritsFlawsResolver.AddFlawFromCatalog(session.Draft, name)
+                    : VampireMeritsFlawsResolver.RemoveFlaw(session.Draft, name));
         }
         if (!mfDec.IsSuccess)
         {
-            await component.FollowupEphemeralAsync("❌ " + mfDec.Message, delaySeconds: 4);
+            await AckPickAsync(component, "❌ " + mfDec.Message);
             return;
         }
 
+        // Успех: обновляем карточку — снимаем кнопки, итог в поле «Статус».
+        // UpdateAsync и есть ответ interaction'а (defer не нужен).
+        string status = (add ? "✅ " : "🗑 ") + mfDec.Message;
+        try
+        {
+            await component.UpdateAsync(m =>
+            {
+                m.Embed = BuildMfSearchCardEmbed(kind, name!, status).Build();
+                m.Components = new ComponentBuilder().Build();
+            });
+        }
+        catch (System.TimeoutException)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                "[MfSearchCard] UpdateAsync тайм-аут (>3s) — карточка не обновлена.");
+        }
+        catch (Discord.Net.HttpException dex)
+        {
+            BotLogger.Warn(LogCategory.Discord,
+                $"[MfSearchCard] UpdateAsync упал ({dex.HttpCode} {dex.Message}).");
+        }
         await ModifyCurrentWizardStepAsync(component, session);
+    }
+
+    /// <summary>
+    /// Отправить ephemeral-карточку ДиН (БЕЗ таймера автоудаления — игрок закроет сам).
+    /// FollowupAsync после defer, RespondAsync до; протухший interaction — тихий пропуск.
+    /// </summary>
+    private static async Task AckCardAsync(
+        SocketMessageComponent component, Embed embed, MessageComponent? components)
+    {
+        try
+        {
+            if (component.HasResponded)
+                await component.FollowupAsync(embed: embed, components: components, ephemeral: true);
+            else
+                await component.RespondAsync(embed: embed, components: components, ephemeral: true);
+        }
+        catch (System.TimeoutException)
+        {
+            BotLogger.Warn(LogCategory.System,
+                "[MfSearchPick] AckCardAsync: тайм-аут Discord (>3s) — карточка не отправлена.");
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
+                  || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[MfSearchPick] AckCardAsync: взаимодействие истекло ({dex.HttpCode}) — карточка не отправлена.");
+        }
+        catch (System.InvalidOperationException ioEx)
+        {
+            // FollowupAsync после неудавшегося Defer — тихо пропускаем.
+            BotLogger.Warn(LogCategory.System,
+                $"[MfSearchPick] AckCardAsync: {ioEx.GetType().Name}: {ioEx.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Embed карточки выбранного в mfsearch пункта: имя в заголовке, тип/цена в
+    /// полях, описание каталога телом, статус — последним полем.
+    /// </summary>
+    private static EmbedBuilder BuildMfSearchCardEmbed(string kind, string canonicalName, string status)
+    {
+        string typeName, category, description, priceLine;
+        int cost;
+        if (kind == "merit")
+        {
+            var e = VampireMeritsFlawsCatalog.FindMerit(canonicalName);
+            typeName = "Достоинство";
+            category = e?.Category ?? "—";
+            cost = e?.Cost ?? 0;
+            priceLine = $"{cost} б.п. (тратятся свободные пункты Шага 5.2)";
+            description = e?.Description ?? "Описание отсутствует в каталоге.";
+        }
+        else
+        {
+            var e = VampireMeritsFlawsCatalog.FindFlaw(canonicalName);
+            typeName = "Недостаток";
+            category = e?.Category ?? "—";
+            cost = e?.Cost ?? 0;
+            priceLine = $"+{cost} б.п. (возврат к пулу свободных пунктов Шага 5.2)";
+            description = e?.Description ?? "Описание отсутствует в каталоге.";
+        }
+        if (description.Length > 1500) description = description[..1497] + "…";
+        return new EmbedBuilder()
+            .WithTitle(canonicalName)
+            .WithColor(kind == "merit" ? Discord.Color.Green : Discord.Color.DarkRed)
+            .WithDescription(description)
+            .AddField("Тип", $"{typeName} · {category}", inline: true)
+            .AddField("Цена", priceLine, inline: true)
+            .AddField("Статус", status, inline: false)
+            .WithFooter("Поиск ДиН · Шаг 5.1");
+    }
+
+    /// <summary>
+    /// Ответ на выбор пункта в меню результатов поиска ДиН: всегда ephemeral
+    /// и БЕЗ таймера автоудаления — игрок сам его закроет (решение владельца
+    /// 2026-11-02). Если взаимодействие уже протухло (Defer упал) — тихо
+    /// пропускаем: шаг всё равно перерисован через DM, а «висячего» ответа
+    /// не будет.
+    /// </summary>
+    private static async Task AckPickAsync(SocketMessageComponent component, string text)
+    {
+        try
+        {
+            if (component.HasResponded)
+            {
+                await component.FollowupAsync(text, ephemeral: true);
+            }
+            else
+            {
+                await component.RespondAsync(text, ephemeral: true);
+            }
+        }
+        catch (System.TimeoutException)
+        {
+            BotLogger.Warn(LogCategory.System,
+                "[MfSearchPick] AckPickAsync: тайм-аут Discord (>3s) — ответ не отправлен.");
+        }
+        catch (Discord.Net.HttpException dex)
+            when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
+                  || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[MfSearchPick] AckPickAsync: взаимодействие истекло ({dex.HttpCode}) — ответ не отправлен.");
+        }
+        catch (System.InvalidOperationException ioEx)
+        {
+            // FollowupAsync после неудавшегося Defer — тихо пропускаем.
+            BotLogger.Warn(LogCategory.System,
+                $"[MfSearchPick] AckPickAsync: {ioEx.GetType().Name}: {ioEx.Message}");
+        }
     }
 
     /// <summary>
@@ -3323,14 +3590,14 @@ public sealed class VampireCommands
                 await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
                 await component.FollowupEphemeralAsync(
-                    $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.");
+                    $"✅ Потрачен 1 пункт воли. Остаток: **{character.WillpowerPoints}** / {ceiling}.", delaySeconds: 3);
                 return;
 
             case WillpowerAction.RestoreOne:
                 if (current >= ceiling)
                 {
                     await component.FollowupEphemeralAsync(
-                        $"ℹ️ Запас воли уже полный: {current} / {ceiling}.");
+                        $"ℹ️ Запас воли уже полный: {current} / {ceiling}.", delaySeconds: 3);
                     return;
                 }
                 if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
@@ -3339,7 +3606,7 @@ public sealed class VampireCommands
                 await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
                 await component.FollowupEphemeralAsync(
-                    $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.");
+                    $"✅ Восстановлен 1 пункт воли. Запас: **{character.WillpowerPoints}** / {ceiling}.", delaySeconds: 3);
                 return;
 
             default:
@@ -3675,6 +3942,12 @@ public sealed class VampireCommands
     /// Кнопки подтверждения заявки /v_stedit (блок D ST-инструментария).
     /// Подтверждение ПЕРЕСТРАИВАЕТ план на актуальном состоянии листа
     /// (состояние могло измениться с момента превью) и только потом применяет.
+    /// <para>Результат (решение владельца 2026-10-29) редактирует НА МЕСТЕ это
+    /// же ephemeral-сообщение: первое нажатие снимает кнопки (однократность),
+    /// превью становится «⏳ Применяю…», а затем переписывается текстом
+    /// результата «✅ …». Отдельных висящих сообщений с кнопками не остаётся.
+    /// Механика — как в ephemeral-пагинации v_help (UpdateAsync →
+    /// ModifyOriginalResponseAsync, проверено в проде).</para>
     /// </summary>
     public async Task HandleStEditButtonAsync(SocketMessageComponent component)
     {
@@ -3694,16 +3967,16 @@ public sealed class VampireCommands
             return;
         }
 
-        // DeferAsync первым делом (см. HandleHealthButtonAsync):
-        // иначе сетевые паузы дают «Приложение не отвечает».
-        bool deferred = false;
-        try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
-        catch { deferred = false; }
-
         if (action == "cancel")
         {
             VampireStEditPendingStore.Clear(component.User.Id);
-            await SafeFollowup(component, deferred, "Отменено — заявка снята.");
+            if (!await TrySettleAsync(component, "Отменено — заявка снята."))
+            {
+                bool deferred = false;
+                try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
+                catch { deferred = false; }
+                await SafeFollowup(component, deferred, "Отменено — заявка снята.");
+            }
             return;
         }
 
@@ -3711,30 +3984,105 @@ public sealed class VampireCommands
         var request = VampireStEditPendingStore.Take(component.User.Id, charId);
         if (request == null)
         {
-            await SafeFollowup(component, deferred,
-                "⌛ Заявка не найдена — истекли 15 минут или уже подтверждена. Наберите /v_stedit заново.");
+            const string notFound =
+                "⌛ Заявка не найдена — истекли 15 минут или уже подтверждена. Наберите /v_stedit заново.";
+            if (!await TrySettleAsync(component, notFound))
+            {
+                bool deferred = false;
+                try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
+                catch { deferred = false; }
+                await SafeFollowup(component, deferred, notFound);
+            }
             return;
+        }
+
+        // Первый ACK правкой на месте: к моменту нажатия кнопки уже сняты и
+        // превью временно превращается в «⏳ Применяю…». Дальше медленная
+        // работа (GetAsync/ApplyAsync может длиться > 3 с) не рискует лимитом
+        // Discord, а это же сообщение спокойно переписывается результатом.
+        bool settled = await TrySettleAsync(component, "⏳ Применяю правку…");
+        bool deferredFallback = false;
+        if (!settled)
+        {
+            // Фолбэк (ephemeral-правка не прошла): старый путь — defer +
+            // результат отдельным сообщением.
+            try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferredFallback = true; }
+            catch { deferredFallback = false; }
         }
 
         var storage = await VampireStorageCache.GetAsync(request.GuildId);
         var character = storage?.GetByCharacterId(request.CharacterId);
         if (storage == null || character == null)
         {
-            await SafeFollowup(component, deferred, "❌ Чарник не найден (удалён?).");
+            await FinishAsync(component, settled, deferredFallback,
+                "❌ Чарник не найден (удалён?).");
             return;
         }
 
         var error = VampireStEditService.Plan(request, character, out var plan);
         if (error != null || plan == null)
         {
-            await SafeFollowup(component, deferred,
+            await FinishAsync(component, settled, deferredFallback,
                 "⚠️ Состояние листа изменилось, правка больше не проходит:\n" + error);
             return;
         }
 
         var result = await VampireStEditService.ApplyAsync(
             request, component.User.Id, plan);
-        await SafeFollowup(component, deferred, result ?? "❌ Чарник не найден при применении.");
+        await FinishAsync(component, settled, deferredFallback,
+            result ?? "❌ Чарник не найден при применении.");
+    }
+
+    /// <summary>
+    /// Переписать сообщение с кнопками на месте (ephemeral сохраняется):
+    /// текст результата, embed превью снят, кнопки убраны. UpdateAsync
+    /// заодно ACK-ит взаимодействие. false — не удалось (например, сообщение
+    /// удалено) → вызывающий уходит в defer + followup.
+    /// </summary>
+    private static async Task<bool> TrySettleAsync(SocketMessageComponent component, string text)
+    {
+        try
+        {
+            await component.UpdateAsync(m =>
+            {
+                m.Content = text;
+                m.Embed = null;
+                m.Components = new ComponentBuilder().Build();
+            });
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Финальный текст результата: обычно — правка на месте
+    /// (ModifyOriginalResponseAsync после UpdateAsync-ACK);
+    /// в фолбэке — отдельное сообщение после defer (как раньше).
+    /// </summary>
+    private static async Task FinishAsync(
+        SocketMessageComponent component, bool settled, bool deferredFallback, string text)
+    {
+        if (!settled)
+        {
+            await SafeFollowup(component, deferredFallback, text);
+            return;
+        }
+        try
+        {
+            await component.ModifyOriginalResponseAsync(m =>
+            {
+                m.Content = text;
+                m.Embed = null;
+                m.Components = new ComponentBuilder().Build();
+            });
+        }
+        catch
+        {
+            // Редкий фолбэк: @original недоступен (сообщение удалено) —
+            // отдельным сообщением: лучше так, чем потерять результат.
+            try { await component.FollowupAsync(text, ephemeral: component.IsDmInteraction()); }
+            catch { /* и это не прошло — взаимодействие уже ACK-нуто */ }
+        }
     }
 }
 
@@ -3834,6 +4182,7 @@ public static class VampireWizardCommands
                     isActive: isActive,
                     showExperienceButton: true,
                     showFrenzyButton: true,
+                    showBlushButton: true,
                     guildId: session.GuildId));
 
                 // Регистрируем лист в displayIndex — чтобы при будущих нажатиях
@@ -3977,7 +4326,7 @@ public static class VampireWizardCommands
 
                 session.PendingField = field;
                 var ask = await dm.SendMessageAsync(
-                    prompt + "\n\n_(Ответьте текстом в этом же ЛС — я подставлю значение в draft.)_");
+                    prompt + "\n\n_(Ответьте текстом в этом же ЛС — я подставлю значение в черновик.)_");
                 session.PendingAskMessageId = ask.Id;
             }
 

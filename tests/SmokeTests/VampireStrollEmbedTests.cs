@@ -82,8 +82,11 @@ public class VampireStrollEmbedTests
 
         var list = embed.Fields.First(f => f.Name == "Итог по броскам").Value;
         Assert.Contains("Сложность: **6**", list);
-        Assert.Contains("#1 [", list);
-        Assert.Contains("#3 [", list);
+        // Картинка strip-строк вытеснила сырые значения: список компактный
+        // «#N → итог: исход» (сырые кубы видны только на PNG).
+        Assert.Contains("#1 →", list);
+        Assert.Contains("#3 →", list);
+        Assert.DoesNotContain("[", list);
 
         var summary = embed.Fields.First(f => f.Name == "Сводка").Value;
         Assert.Contains("Бросков: **3**", summary);

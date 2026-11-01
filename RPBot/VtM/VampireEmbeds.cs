@@ -20,7 +20,8 @@ internal static class VampireEmbeds
         V20RollResult roll,
         ConscienceRollResult conscience,
         ConscienceApplyResult apply,
-        VampireMoralityResolver.MoralityApplyOutcome applied)
+        VampireMoralityResolver.MoralityApplyOutcome applied,
+        FileAttachment? strip = null)
     {
         var sb = new System.Text.StringBuilder();
         sb.Append("🎲 **Пул:** ").Append(poolSize).Append(" кубов");
@@ -28,16 +29,6 @@ internal static class VampireEmbeds
             sb.Append(" (Путь «").Append(character.Path).Append("» = ").Append(character.PathRating).Append(")");
         sb.Append('\n');
         sb.Append("🎯 **Сложность:** ").Append(conscience.Difficulty).Append('\n');
-        sb.Append("🔢 **Кубики:** ");
-        for (int i = 0; i < roll.Dice.Length; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            var d = roll.Dice[i];
-            sb.Append(d >= conscience.Difficulty ? "**" : "")
-              .Append(d)
-              .Append(d >= conscience.Difficulty ? "**" : "");
-        }
-        sb.Append('\n');
         sb.Append("✅ **Успехов:** ").Append(conscience.Successes).Append('\n');
 
         string outcomeTitle = conscience.Outcome switch
@@ -102,6 +93,9 @@ internal static class VampireEmbeds
                 VampireConscienceResolver.ConscienceRollOutcome.Botch   => Color.Red,
                 _ => Color.Default,
             });
+        if (strip is FileAttachment conscienceStrip)
+            eb.WithImageUrl("attachment://" + conscienceStrip.FileName);
+
         return eb.Build();
     }
 

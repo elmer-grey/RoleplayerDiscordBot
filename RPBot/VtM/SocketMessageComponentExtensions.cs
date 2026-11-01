@@ -36,6 +36,36 @@ public static class SocketMessageComponentExtensions
     public static bool IsDmInteraction(this SocketModal modal) =>
         modal.GuildId is null;
 
+    /// <summary>
+    /// Ответить на модалку с автосборкой сообщения.
+    /// <para>В ЛС ответ отправляется обычным сообщением (ephemeral в DM
+    /// исчезает при закрытии чата), которое планируется к удалению через
+    /// <paramref name="delaySeconds"/> секунд; в гильдии — ephemeral, Discord
+    /// убирает его сам, и отдельная очистка не нужна.</para>
+    /// </summary>
+    /// <remarks>У <see cref="SocketModal.RespondAsync"/> нет параметра
+    /// задержки: захватываем отправленное сообщение через
+    /// <c>GetOriginalResponseAsync</c> и планируем удаление.</remarks>
+    public static async Task RespondTransientAsync(
+        this SocketModal modal,
+        string text,
+        int delaySeconds = DefaultEphemeralDelaySeconds)
+    {
+        bool dm = modal.IsDmInteraction();
+        await modal.RespondAsync(text, ephemeral: !dm);
+        if (!dm) return;
+        try
+        {
+            var sent = await modal.GetOriginalResponseAsync().ConfigureAwait(false);
+            if (sent != null) WizardMessageCleaner.ScheduleAsync(sent, delaySeconds);
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[WizardCleaner] RespondTransientAsync(modal): не удалось захватить ответ: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     public static bool IsDmInteraction(this SocketSlashCommand command) =>
         command.GuildId is null || command.Channel is IDMChannel;
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -272,7 +272,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private async Task<bool> HandleStrollAsync(SocketSlashCommand command)
     {
-        // Канал бросков / админ — как у /v_roll.
+        // Гейт: любой канал сервера, не DM - как у /v_roll.
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
@@ -338,10 +338,10 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         }
         if (hunger > pool)
         {
-            await command.RespondAsync(
-                $"Голод ({hunger}) не может превышать размер пула ({pool}).",
-                ephemeral: true);
-            return true;
+            // Кламп по решению владельца (2026-11-02): голод не отвергает
+            // бросок, а ограничивается размером пула — все кубы пула
+            // становятся голодными.
+            hunger = pool;
         }
         if (count < 1 || count > StrollMaxRolls)
         {
@@ -373,13 +373,14 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             $"итоги=[{string.Join(",", rolls.Select(r => r.Hybrid.Total))}] " +
             $"исходы=[{string.Join(",", rolls.Select(r => r.Hybrid.Outcome))}]");
 
-        // PNG-полоса имеет смысл только для одиночного броска: для толпы
-        // ограничиваемся текстовым перечнем.
+        // PNG: одиночный бросок — горизонтальная полоса; толпа — вертикальная
+        // раскладка, по строке на бросок (картинки вместо текстовых значений,
+        // решение владельца 2026-11-02).
         var strip = count == 1
             ? VampireDiceImageProvider.BuildStrip(
                 rolls[0].Result.RegularDice ?? Array.Empty<int>(),
                 rolls[0].Result.HungerDice ?? Array.Empty<int>())
-            : null;
+            : BuildStrollRowsStrip(rolls);
 
         var eb = BuildStrollEmbed(rolls, pool, hunger, difficulty, spec, label, strip != null);
 
@@ -498,32 +499,30 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             or HybridOutcome.Unconditional or HybridOutcome.Exceptional
             or HybridOutcome.Phenomenal or HybridOutcome.MessyTriumph;
 
-    private static string FormatStrollDice(IReadOnlyList<int> dice) =>
-        string.Join("·", dice);
+    private static FileAttachment? BuildStrollRowsStrip(
+        List<(V5RollResult Result, HybridRollResult Hybrid)> rolls)
+    {
+        var rows = new List<(IReadOnlyList<int> Regular, IReadOnlyList<int> Hunger)>(rolls.Count);
+        foreach (var (result, _) in rolls)
+        {
+            rows.Add((result.RegularDice ?? Array.Empty<int>(),
+                      result.HungerDice ?? Array.Empty<int>()));
+        }
+        return VampireDiceImageProvider.BuildStripRows(rows);
+    }
 
     private static string BuildStrollRollList(
         List<(V5RollResult Result, HybridRollResult Hybrid)> rolls)
     {
-        var detailed = new List<string>(rolls.Count);
+        // Значения кубов не печатаются — они видны на картинке-стрипе
+        // (BuildStrollRowsStrip); список держит только итоги и исходы.
+        var lines = new List<string>(rolls.Count);
         for (var i = 0; i < rolls.Count; i++)
         {
-            var (result, hybrid) = rolls[i];
-            var line = $"#{i + 1} [{FormatStrollDice(result.RegularDice ?? Array.Empty<int>())}]";
-            if ((result.HungerDice?.Length ?? 0) > 0)
-                line += $", гол [{FormatStrollDice(result.HungerDice ?? Array.Empty<int>())}]";
-            line += $" → {hybrid.Total}: {ShortStrollOutcome(hybrid.Outcome)}";
-            detailed.Add(line);
+            var (_, hybrid) = rolls[i];
+            lines.Add($"#{i + 1} → {hybrid.Total}: {ShortStrollOutcome(hybrid.Outcome)}");
         }
-        var text = string.Join("\n", detailed);
-        if (text.Length <= 1000) return text;
-
-        // Встраиваемое поле ограничено 1024 символами — при переполнении
-        // переходим на компактный формат без значений кубов.
-        var compact = new List<string>(rolls.Count);
-        for (var i = 0; i < rolls.Count; i++)
-            compact.Add(
-                $"#{i + 1} → {rolls[i].Hybrid.Total}: {ShortStrollOutcome(rolls[i].Hybrid.Outcome)}");
-        return string.Join("\n", compact);
+        return string.Join("\n", lines);
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -726,8 +725,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
     private async Task<bool> HandleRollAsync(SocketSlashCommand command)
     {
-        // Броски VtM выполняются только в канале VtM-бросков (администраторам
-        // — из любого канала); иначе ephemeral-отказ и завершение.
+        // Бросок можно выполнить в любом канале сервера (пост — в канале
+        // вызова); DM запрещён — модуль серверный. Гейт это и проверяет.
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
@@ -848,12 +847,31 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                 ephemeral: true);
             return true;
         }
-        if (build.Hunger > build.PoolSize)
+        var rollBuild = build;
+
+        // Rouse Check (V5) перед броском с дисциплиной (решение владельца
+        // 2026-11-02): активация дисциплины сначала «будит» кровь — d10 ≥ 6,
+        // провал повышает Голод на 1 (с сохранением листа). Испытание публикуется
+        // первым сообщением ответа команды, пост броска идёт следующим.
+        // Возвращает null только если публикация не удалась (токен истёк) —
+        // дальше отвечать нечем.
+        if (!string.IsNullOrWhiteSpace(build.DisciplineName))
         {
-            await command.RespondAsync(
-                $"Голод ({build.Hunger}) не может превышать размер пула ({build.PoolSize}).",
-                ephemeral: true);
-            return true;
+            var rouseHunger = await TryRouseCheckAsync(
+                command, active, build.Hunger, build.DisciplineName);
+            if (rouseHunger == null)
+                return true;
+            rollBuild = build with { Hunger = rouseHunger.Value };
+        }
+
+        if (rollBuild.Hunger > rollBuild.PoolSize)
+        {
+            // Кламп по решению владельца (2026-11-02): голод не отвергает
+            // бросок, а ограничивается размером пула — все кубы пула
+            // становятся голодными. Свойство init-only, поэтому копируем
+            // через `with`. Кламп выполняется ПОСЛЕ Rouse Check: провал
+            // испытания мог поднять Голод выше размера пула.
+            rollBuild = rollBuild with { Hunger = rollBuild.PoolSize };
         }
 
         V5RollResult result;
@@ -862,7 +880,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             // Гибрид V20 + V5: V5-разбиение regular/hunger (голодные кубы),
             // V20-специализация действует на regular кубы (см. CountSuccessesHybrid).
             result = VampireDicePool.RollV5(
-                build.PoolSize, build.Hunger, new SystemRandomAdapter());
+                rollBuild.PoolSize, rollBuild.Hunger, new SystemRandomAdapter());
         }
         catch (ArgumentException ex)
         {
@@ -873,8 +891,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // ── Диагностика: что выпало — отдельной строкой, чтобы при
         // подозрении на «куб 11» можно было сразу увидеть значения.
         BotLogger.Info(LogCategory.System,
-            $"[v_roll][ROLLED] user={command.User.Id} pool={build.PoolSize} " +
-            $"hunger={build.Hunger} сложность={build.Difficulty} спец='{build.Specialization}' " +
+            $"[v_roll][ROLLED] user={command.User.Id} pool={rollBuild.PoolSize} " +
+            $"hunger={rollBuild.Hunger} сложность={rollBuild.Difficulty} спец='{rollBuild.Specialization}' " +
             $"regular=[{string.Join(",", result.RegularDice ?? Array.Empty<int>())}] " +
             $"hungerDice=[{string.Join(",", result.HungerDice ?? Array.Empty<int>())}]");
 
@@ -894,7 +912,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             result.RegularDice ?? Array.Empty<int>(),
             result.HungerDice ?? Array.Empty<int>());
 
-        var eb = BuildRollEmbed(result, build, label, hybrid, strip);
+        var eb = BuildRollEmbed(result, rollBuild, label, hybrid, strip);
         // При кровавом исходе (🩸 Messy Triumph / Messy Failure) переброс за
         // волю и повторная попытка запрещены (по согласованию с пользователем
         // 2026-09-30): кровавый исход фиксируется сразу и не пересматривается.
@@ -921,9 +939,12 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         // Раньше здесь был эфемерный defer — из-за этого пост с результатом
         // виден только вызвавшему. Публикация (REST multipart) — самая долгая
         // часть пути, её и защищает дефер в 3-секундном окне.
+        // При Rouse Check дефер не нужен: первый ответ уже отправлен
+        // (сообщение испытания), пост броска уходит followup'ом.
         try
         {
-            await command.DeferAsync();
+            if (!command.HasResponded)
+                await command.DeferAsync();
         }
         catch (Discord.Net.HttpException dex)
             when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
@@ -967,6 +988,145 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         ScheduleButtonExpiry(botMessage, command.User.Id);
 
         return true;
+    }
+
+    /// <summary>
+    /// Испытание Крови (Rouse Check, V5) перед броском, в котором задействована
+    /// дисциплина (решение владельца 2026-11-02): d10 ≥ 6 — успех, кровь пробуждена;
+    /// 1–5 — провал, Голод +1 (кламп по максимуму 5) с сохранением листа и
+    /// дебаунс-синхронизацией блоков. Выросший Голод увеличивает число голодных
+    /// кубов в основном броске (см. files/hybrid-roll-v20v5-v2.md).
+    /// <para>Испытание публикуется ПЕРВЫМ сообщением-ответом команды: основной пост
+    /// броска после него уходит followup'ом (в канале вызова). Возвращает новый
+    /// Голод после возможного роста или null, если ответить не удалось (токен истёк).</para>
+    /// </summary>
+    private static async Task<int?> TryRouseCheckAsync(
+        SocketSlashCommand command,
+        VampireActiveContext active,
+        int hungerBefore,
+        string disciplineName)
+    {
+        var rouse = VampireRouseCheck.Roll(hungerBefore, new SystemRandomAdapter());
+        BotLogger.Info(LogCategory.System,
+            $"[v_roll][ROUSE] user={command.User.Id} guild={command.GuildId} " +
+            $"дисциплина='{disciplineName}' куб={rouse.Die} успех={rouse.Success} " +
+            $"голод={rouse.HungerBefore}→{rouse.HungerAfter}");
+
+        // Провал поднимает Голод на 1: сохраняем лист так же, как это делают
+        // кнопки здоровья/ярости (Upsert + дебаунс-синхронизация блоков).
+        if (rouse.HungerChanged)
+        {
+            active.Character.Hunger = rouse.HungerAfter;
+            await active.Storage.UpsertAsync(active.Character);
+            if (command.GuildId is { } guildId && active.Character.CharacterId != Guid.Empty)
+                _ = VampireSyncHelper.RequestDebounceAsync(
+                    guildId, active.Character.CharacterId, command.User.Id);
+        }
+
+        // Кубик испытания рисуем той же картинкой, что и в основном броске —
+        // значения просто числом в сообщении-броске не используются (п.10 фидбека).
+        var strip = VampireDiceImageProvider.BuildStrip(
+            new[] { rouse.Die }, Array.Empty<int>());
+        var embed = VampireRouseCheck.BuildEmbed(disciplineName, rouse);
+        try
+        {
+            if (command.HasResponded)
+            {
+                if (strip is FileAttachment followupStrip)
+                    await command.FollowupWithFileAsync(
+                        followupStrip, embeds: new[] { embed }, ephemeral: false);
+                else
+                    await command.FollowupAsync(
+                        embeds: new[] { embed }, ephemeral: false);
+            }
+            else if (strip is FileAttachment firstStrip)
+            {
+                await command.RespondWithFileAsync(
+                    firstStrip, embeds: new[] { embed }, ephemeral: false);
+            }
+            else
+            {
+                await command.RespondAsync(
+                    embeds: new[] { embed }, ephemeral: false);
+            }
+        }
+        catch (Discord.Net.HttpException ex)
+            when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Токен истёк — дальше (followup основного броска) ответить нечем.
+            BotLogger.Warn(LogCategory.System,
+                $"[v_roll][ROUSE] user={command.User.Id} — токен истёк, " +
+                "пост испытания не ушёл.");
+            return null;
+        }
+        await TryPostHungerFrenzyAsync(command, active, rouse);
+        return rouse.HungerAfter;
+    }
+
+    /// <summary>
+    /// Автоматическая проверка сдерживания голодной ярости (V5 стр. 208/220/222):
+    /// испытание Крови провалено при Голоде 5 → проверка воли со сложностью 4
+    /// (пул = текущие пункты Воли, голодные кости не участвуют). Пост уходит
+    /// публикой между испытанием и основным броском (стр. 220: испытание не
+    /// отменяет способность). При провале сдерживания — флаг InFrenzy +
+    /// синхронизация листов; снимается автоправкой при Голоде ≤ 1.
+    /// </summary>
+    private static async Task TryPostHungerFrenzyAsync(
+        SocketSlashCommand command,
+        VampireActiveContext active,
+        VampireRouseCheck.RouseOutcome rouse)
+    {
+        if (!VampireHungerFrenzy.ShouldTriggerRage(rouse))
+            return;
+        var character = active.Character;
+        var poolSize = VampireHungerFrenzy.ResistancePoolSize(character);
+        var dice = VampireHungerFrenzy.RollResistance(poolSize, new SystemRandomAdapter());
+        var result = VampireHungerFrenzy.Resolve(dice);
+        BotLogger.Info(LogCategory.System,
+            $"[v_roll][FRENZY] user={command.User.Id} guild={command.GuildId} " +
+            $"кубы={string.Join(',', dice)} успехи={result.Successes}/" +
+            $"{VampireHungerFrenzy.SustainDifficulty} сдержался={result.Held}");
+
+        if (!result.Held)
+        {
+            character.InFrenzy = true;
+            await active.Storage.UpsertAsync(character);
+            if (command.GuildId is { } guildId && character.CharacterId != Guid.Empty)
+                _ = VampireSyncHelper.RequestDebounceAsync(
+                    guildId, character.CharacterId, command.User.Id);
+        }
+
+        var strip = VampireDiceImageProvider.BuildStrip(result.Dice, Array.Empty<int>());
+        var embed = VampireHungerFrenzy.BuildEmbed(poolSize, result);
+        try
+        {
+            if (command.HasResponded)
+            {
+                if (strip is FileAttachment followupStrip)
+                    await command.FollowupWithFileAsync(
+                        followupStrip, embeds: new[] { embed }, ephemeral: false);
+                else
+                    await command.FollowupAsync(
+                        embeds: new[] { embed }, ephemeral: false);
+            }
+            else if (strip is FileAttachment firstStrip)
+            {
+                await command.RespondWithFileAsync(
+                    firstStrip, embeds: new[] { embed }, ephemeral: false);
+            }
+            else
+            {
+                await command.RespondAsync(
+                    embeds: new[] { embed }, ephemeral: false);
+            }
+        }
+        catch (Discord.Net.HttpException ex)
+            when (ex.HttpCode == System.Net.HttpStatusCode.NotFound)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[v_roll][FRENZY] user={command.User.Id} — токен истёк, " +
+                "пост проверки сдерживания не ушёл.");
+        }
     }
 
     /// <summary>
@@ -1388,18 +1548,37 @@ public static class RollContext
         // Дисциплина: значение берётся по правилам листа (Шаг 4.1 + freebie) через
         // VampireAdvantagesResolver.GetDisciplineValue — прямое чтение character.Disciplines
         // игнорировало бы дисциплины, купленные на freebie (Шаг 5).
-        // Кубики в пул идут только у книжно прописанных пар:
-        // Стремительность → Ловкость, Мощь → Сила (см. VampireRollModifierResolver).
+        // value автокомплита может нести суффикс «(ур. K)»: в пуле используются
+        // K кубиков дисциплины, но не больше изученного уровня (решение владельца 2026-11-02).
         int disciplineValue = 0;
         int disciplinePoolBonus = 0;
         string? disciplineResolvedName = null;
         string? disciplineNote = null;
         if (!string.IsNullOrWhiteSpace(disciplineName))
         {
-            disciplineResolvedName = disciplineName.Trim();
+            var (nameWithoutLevel, requestedLevel) = SplitDisciplineLevelSuffix(disciplineName);
+            if (requestedLevel.HasValue
+                && VampireAdvantagesResolver.GetDisciplineValue(character, nameWithoutLevel) <= 0
+                && VampireAdvantagesResolver.GetDisciplineValue(character, disciplineName.Trim()) > 0)
+            {
+                // Имя листа само содержит «(ур. …)» — это часть названия, а не суффикс уровня.
+                nameWithoutLevel = disciplineName.Trim();
+                requestedLevel = null;
+            }
+            disciplineResolvedName = nameWithoutLevel;
+            if (requestedLevel.HasValue)
+            {
+                var sheetLevel = VampireAdvantagesResolver.GetDisciplineValue(character, disciplineResolvedName);
+                if (sheetLevel <= 0)
+                    throw new ArgumentException(
+                        $"Дисциплина «{disciplineResolvedName}» не изучена персонажем.");
+                if (requestedLevel.Value > sheetLevel)
+                    throw new ArgumentException(
+                        $"«{disciplineResolvedName}» изучена до уровня {sheetLevel} — «(ур. {requestedLevel.Value})» в броске недоступно.");
+            }
             (disciplineValue, disciplinePoolBonus, disciplineNote) =
                 VampireRollModifierResolver.ResolveDiscipline(
-                    character, disciplineResolvedName, characteristicNameNorm);
+                    character, disciplineResolvedName, characteristicNameNorm, requestedLevel);
             if (disciplineValue <= 0)
                 throw new ArgumentException(
                     $"Дисциплина «{disciplineResolvedName}» не изучена персонажем.");
@@ -1476,6 +1655,25 @@ public static class RollContext
             Modifiers: modifiers,
             ConditionalHints: conditionalHints,
             DisciplineNote: disciplineNote);
+    }
+
+    /// <summary>
+    /// Разобрать суффикс уровня « (ур. K)» из value автокомплита /v_roll:
+    /// возвращает имя без суффикса и запрошенный уровень (null, если суффикса
+    /// нет — например, при ручном вводе имени дисциплины).
+    /// </summary>
+    private static (string Name, int? RequestedLevel) SplitDisciplineLevelSuffix(string raw)
+    {
+        var s = raw.Trim();
+        if (!s.EndsWith(")", StringComparison.Ordinal)) return (s, null);
+        var open = s.LastIndexOf('(');
+        if (open <= 0) return (s, null);
+        var inner = s[(open + 1)..^1].Trim();
+        if (!inner.StartsWith("ур", StringComparison.Ordinal)) return (s, null);
+        var digits = inner["ур".Length..].TrimStart('.', ' ');
+        if (int.TryParse(digits, out var lvl) && lvl >= 1)
+            return (s[..open].TrimEnd(), lvl);
+        return (s, null);
     }
 
     /// <summary>

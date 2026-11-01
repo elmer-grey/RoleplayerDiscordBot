@@ -37,17 +37,27 @@ public static class VampireRollModifierResolver
 
     /// <summary>
     /// Значение дисциплины с точки зрения броска. <c>Value</c> — уровень из листа
-    /// (Шаг 4.1 + freebie); <c>PoolBonus</c> — сколько из них реально идёт в пул
+    /// (Шаг 4.1 + freebie), либо запрошенный уровень «Имя (ур. K)», если он ниже
+    /// изученного; <c>PoolBonus</c> — сколько из них реально идёт в пул
     /// (положительно только для книжно прописанных пар);
     /// <c>Note</c> — пояснение для embed (null, если в добавке нет смысла).
     /// </summary>
+    /// <param name="requestedLevel">
+    /// Запрошенный уровень K из суффикса «(ур. K)» автокомплита /v_roll —
+    /// кубики дисциплины в пуле ограничиваются K (K ≤ изученного; требование
+    /// владельца 2026-11-02). Проверка K > изученного — на вызывающей стороне
+    /// (см. RollContext.BuildPool); здесь только кламп вниз.
+    /// </param>
     public static (int Value, int PoolBonus, string? Note) ResolveDiscipline(
-        VampireCharacter character, string disciplineName, string characteristic)
+        VampireCharacter character, string disciplineName, string characteristic,
+        int? requestedLevel = null)
     {
         if (character == null || string.IsNullOrWhiteSpace(disciplineName))
             return (0, 0, null);
 
         var value = VampireAdvantagesResolver.GetDisciplineValue(character, disciplineName);
+        if (requestedLevel.HasValue && requestedLevel.Value < value)
+            value = requestedLevel.Value;
         if (value <= 0)
             return (0, 0, null); // не изучена — вызывающий решает (ошибка пула)
 

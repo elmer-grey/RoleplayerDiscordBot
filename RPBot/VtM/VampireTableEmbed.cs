@@ -153,6 +153,8 @@ public static class VampireTableEmbed
             sb.Append(" — ").Append(row.Name).Append(' ')
               .Append(row.Penalty.ToString("+#;-#;0"));
         }
+        if (!health.IsDead && c?.InFrenzy == true)
+            sb.Append(" · 🔥 *Ярость*");
         return sb.ToString();
     }
 

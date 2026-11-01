@@ -179,6 +179,96 @@ public static class VampireDiceImageProvider
         return new FileAttachment(ms, "v_roll_strip.png");
     }
 
+    /// <summary>
+    /// Склеить несколько бросков в вертикальный PNG: по строке на бросок,
+    /// внутри строки — regular-кубы, затем hunger-кубы. Используется
+    /// мульти-броском <c>/v_stroll</c>: вместо текстовых значений кубов
+    /// («[3·5·6], гол [...]») рисуются картинки (фидбек владельца 2026-11-02).
+    /// </summary>
+    /// <param name="rows">Строки бросков: (regular, hunger) значения.</param>
+    /// <param name="maxRows">Лимит строк (защита от гигантского PNG).</param>
+    /// <param name="numbersDir">Корень с подпапками d10_regular/d10_hunger.</param>
+    /// <returns>PNG-стрип или <c>null</c>, если ни один куб не удалось собрать.</returns>
+    public static FileAttachment? BuildStripRows(
+        IReadOnlyList<(IReadOnlyList<int> Regular, IReadOnlyList<int> Hunger)> rows,
+        int maxRows = 20,
+        string? numbersDir = null)
+    {
+        if (rows == null || rows.Count == 0) return null;
+        var root = numbersDir
+            ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "RPBot", "Data", "Numbers");
+
+        const int die = StripDieSize;
+        const int gap = StripGap;
+        const int pad = StripPadding;
+        var rendered = rows.Take(maxRows).ToList();
+
+        // Ячейки каждой строки (value, подпапка) — regular слева, hunger справа.
+        var rowCells = new List<List<(int Value, string Folder)>>(rendered.Count);
+        foreach (var row in rendered)
+        {
+            var cells = new List<(int Value, string Folder)>();
+            CollectCells(row.Regular, Path.Combine(root, RegularFolder), cells);
+            CollectCells(row.Hunger, Path.Combine(root, HungerFolder), cells);
+            rowCells.Add(cells);
+        }
+        if (rowCells.All(c => c.Count == 0)) return null;
+
+        int maxCols = rowCells.Max(c => c.Count);
+        int width = pad * 2 + maxCols * die + Math.Max(0, maxCols - 1) * gap;
+        int height = pad * 2 + rendered.Count * die + (rendered.Count - 1) * gap;
+
+        using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(System.Drawing.Color.Transparent);
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            for (int r = 0; r < rowCells.Count; r++)
+            {
+                int y = pad + r * (die + gap);
+                for (int i = 0; i < rowCells[r].Count; i++)
+                {
+                    var cell = rowCells[r][i];
+                    var path = Path.Combine(root, cell.Folder, $"{cell.Value}.png");
+                    if (!File.Exists(path)) continue;
+                    using var src = System.Drawing.Image.FromFile(path);
+                    g.DrawImage(src, pad + i * (die + gap), y, die, die);
+                }
+            }
+        }
+
+        // Пишем в MemoryStream → вложение.
+        var ms = new MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        ms.Position = 0;
+        return new FileAttachment(ms, "v_roll_strip.png");
+    }
+
+    /// <summary>
+    /// Тот же сбор значений, что <see cref="CollectItems"/> (regular/hunger),
+    /// но без списка пропущенных: строка мульти-броска рисуется только
+    /// по найденным файлам.
+    /// </summary>
+    private static void CollectCells(
+        IReadOnlyList<int>? dice, string folder,
+        List<(int Value, string Folder)> items)
+    {
+        if (dice == null || dice.Count == 0) return;
+        var name = Path.GetFileName(folder);
+        foreach (var value in dice)
+        {
+            if (value < 1 || value > 10) continue;
+            if (!File.Exists(Path.Combine(folder, $"{value}.png"))) continue;
+            items.Add((value, name));
+        }
+    }
+
     private static void CollectItems(
         IReadOnlyList<int>? dice, string folder,
         List<(int Value, string Folder)> items, List<int> missing)

@@ -23,6 +23,8 @@ namespace RPBot.VtM
         Experience,
         /// <summary>Открыть блок «Ярость» (проверка сопротивления ярости V20 стр. 322-325, #42).</summary>
         Frenzy,
+        /// <summary>Искра жизни (Blush of Life, V5 стр. 218-219): имитация живого облика до рассвета.</summary>
+        Blush,
         /// <summary>Переключить «активность» персонажа для бросков (только если у игрока несколько чарников).</summary>
         ToggleActive,
         /// <summary>Открыть справку по этому персонажу (HelpBundle) в личке.</summary>
@@ -51,6 +53,7 @@ namespace RPBot.VtM
         private const string ButtonLabelMorality    = "Мораль";
         private const string ButtonLabelExperience  = "Опыт";
         private const string ButtonLabelFrenzy      = "🔥 Ярость";
+        private const string ButtonLabelBlush       = "🫀 Искра жизни";
         private const string ButtonLabelActive      = "✅ Активный";
         private const string ButtonLabelInactive    = "❌ Неактивный";
         private const string ButtonLabelHelp        = "ℹ️ Справка";
@@ -73,12 +76,17 @@ namespace RPBot.VtM
             /// <param name="showFrenzyButton">
             /// true — добавить кнопку «🔥 Ярость» во второй ряд (#42 «Зверь в ярости»).
             /// </param>
+            /// <param name="showBlushButton">
+            /// true — добавить кнопку «🫀 Искра жизни» во второй ряд
+            /// (V5 стр. 218-219, имитация живого облика до рассвета).
+            /// </param>
             public static MessageComponent Build(
                 VampireCharacter character,
                 bool showActiveToggle = false,
                 bool isActive = true,
                 bool showExperienceButton = false,
                 bool showFrenzyButton = false,
+                bool showBlushButton = false,
                 ulong guildId = 0)
             {
                 if (character == null) throw new ArgumentNullException(nameof(character));
@@ -108,10 +116,10 @@ namespace RPBot.VtM
                         disabled: isActive);
                 }
 
-                if (showExperienceButton || showFrenzyButton)
+                if (showExperienceButton || showFrenzyButton || showBlushButton)
                 {
-                    // Второй ряд: «Опыт» и/или «Ярость». Discord разрешает до 5 кнопок в ряду,
-                    // пока оставляем в отдельном ActionRow для чистоты.
+                    // Второй ряд: «Опыт», «Ярость» и/или «Искра жизни». Discord разрешает
+                    // до 5 кнопок в ряду, пока оставляем в отдельном ActionRow для чистоты.
                     if (showExperienceButton)
                     {
                         cb.WithButton(ButtonLabelExperience,
@@ -123,6 +131,12 @@ namespace RPBot.VtM
                         cb.WithButton(ButtonLabelFrenzy,
                             BuildCustomId(VampireSheetAction.Frenzy, character.CharacterId, guildId),
                             ButtonStyle.Danger, row: 1);
+                    }
+                    if (showBlushButton)
+                    {
+                        cb.WithButton(ButtonLabelBlush,
+                            BuildCustomId(VampireSheetAction.Blush, character.CharacterId, guildId),
+                            ButtonStyle.Secondary, row: 1);
                     }
                 }
 
@@ -205,6 +219,7 @@ namespace RPBot.VtM
             VampireSheetAction.Morality     => "moral",
             VampireSheetAction.Experience   => "xp",
             VampireSheetAction.Frenzy       => "frenzy",
+            VampireSheetAction.Blush        => "blush",
             VampireSheetAction.ToggleActive => "active",
             VampireSheetAction.Help         => "help",
             _ => throw new InvalidEnumArgumentException(nameof(action), (int)action, typeof(VampireSheetAction)),
@@ -221,6 +236,7 @@ namespace RPBot.VtM
                 case "moral":  action = VampireSheetAction.Morality;     return true;
                 case "xp":     action = VampireSheetAction.Experience;   return true;
                 case "frenzy": action = VampireSheetAction.Frenzy;       return true;
+                case "blush":  action = VampireSheetAction.Blush;        return true;
                 case "active": action = VampireSheetAction.ToggleActive; return true;
                 case "help":   action = VampireSheetAction.Help;         return true;
                 default:       action = default;                          return false;

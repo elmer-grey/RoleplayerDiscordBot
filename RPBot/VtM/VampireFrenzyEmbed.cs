@@ -77,6 +77,8 @@ namespace RPBot.VtM
             sb.AppendLine("• иначе — сдерживать на N успехов ходов;");
             sb.AppendLine("• провал — Зверь вырывается.");
             sb.AppendLine();
+            sb.AppendLine("ℹ️ Помимо этой карточки, голодная ярость по V5 срабатывает автоматически: провал испытания Крови при Голоде 5 → проверка воли (сложность 4). Подробности: /v_help section: «Кровь и ярость».");
+            sb.AppendLine();
             sb.Append($"Клан: **{character.Clan ?? "—"}**");
             return sb.ToString();
         }

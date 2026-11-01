@@ -323,7 +323,16 @@ namespace RPBot.VtM
                         if (clamped) return "Голод — от 1 до 5.";
                         lines.Add($"Голод: **{cur}** → **{@new}**");
                         var value = @new;
-                        plan = new StEditPlan { Lines = lines, Apply = ch => ch.Hunger = value };
+                        plan = new StEditPlan
+                        {
+                            Lines = lines,
+                            Apply = ch =>
+                            {
+                                ch.Hunger = value;
+                                // Ярость V5 уходит при Голоде ≤ 1 (насытился).
+                                VampireHungerFrenzy.SweepFrenzyState(ch);
+                            },
+                        };
                         return null;
                     }
 

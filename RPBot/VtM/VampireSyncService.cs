@@ -157,6 +157,7 @@ public class VampireSyncService
             isActive: isActive,
             showExperienceButton: true,
             showFrenzyButton: true,
+            showBlushButton: true,
             guildId: storage.GuildId);
     }
 

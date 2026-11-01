@@ -81,6 +81,52 @@ public class VampireRollSlashModuleTests
     }
 
     [Fact]
+    public void BuildPool_Discipline_LevelSuffix_LimitsPoolDice()
+    {
+        // value автокомплита «Стремительность (ур. 2)» при изученном 3-м:
+        // в пул идут только 2 кубика дисциплины (K ≤ изученного).
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 2, ["Драка"] = 2 },
+            disciplines: new() { ["Стремительность"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Драка", "Стремительность (ур. 2)", 0, 6);
+
+        Assert.Equal(6, r.PoolSize);                       // 2 + 2 + 2 (K, а не 3)
+        Assert.Equal("Стремительность", r.DisciplineName); // суффикс снят
+        Assert.Equal(2, r.DisciplineValue);
+        Assert.Null(r.DisciplineNote);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_LevelSuffix_AboveSheetLevel_Throws()
+    {
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 2, ["Драка"] = 2 },
+            disciplines: new() { ["Стремительность"] = 2 },
+            hunger: 1);
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            RollContext.BuildPool(c, "Ловкость", "Драка", "Стремительность (ур. 3)", 0, 6));
+        Assert.Contains("изучена до уровня 2", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildPool_Discipline_PureNames_Unaffected()
+    {
+        // Ручной ввод без суффикса «(ур. …)» — прежнее поведение (полный уровень).
+        var c = MakeCharacter(
+            attributes: new() { ["Ловкость"] = 2, ["Драка"] = 2 },
+            disciplines: new() { ["Стремительность"] = 3 },
+            hunger: 1);
+
+        var r = RollContext.BuildPool(c, "Ловкость", "Драка", "Стремительность", 0, 6);
+
+        Assert.Equal(7, r.PoolSize);                       // 2 + 2 + 3
+        Assert.Equal(3, r.DisciplineValue);
+    }
+
+    [Fact]
     public void BuildPool_Discipline_Potence_AddsToStrengthPools()
     {
         var c = MakeCharacter(

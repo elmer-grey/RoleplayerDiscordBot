@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -193,8 +193,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
     private static async Task<bool> HandleDamageAsync(SocketSlashCommand command)
     {
-        // Броски VtM выполняются только в канале VtM-бросков (администраторам
-        // — из любого канала); иначе ephemeral-отказ и завершение.
+        // Бросок можно выполнить в любом канале сервера (пост — в канале
+        // вызова); DM запрещён — модуль серверный. Гейт это и проверяет.
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
@@ -450,10 +450,15 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
 
         eb.AddField("Доп. успехи", pool.ExcessSuccesses.ToString(), inline: true);
 
-        var diceStr = dice.Length == 0
-            ? "—"
-            : string.Join(", ", dice);
-        eb.AddField("🎲 Пул урона", $"Бросок: {diceStr}\nСложность 6 → **{successes}** успех(ов)", inline: false);
+        eb.AddField("🎲 Пул урона", $"Сложность 6 → **{successes}** успех(ов)", inline: false);
+
+        var strip = VampireDiceImageProvider.BuildStrip(dice, Array.Empty<int>());
+        var damageImages = new List<FileAttachment>();
+        if (strip is FileAttachment damageStrip)
+        {
+            eb.WithImageUrl("attachment://" + damageStrip.FileName);
+            damageImages.Add(damageStrip);
+        }
 
         var typeText = resolvedDamageTypeKey switch
         {
@@ -481,7 +486,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             // Токен истёк — PublishAsync вернёт null и залогирует.
         }
 
-        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
+        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build(), null, damageImages) == null)
             return true;
         return true;
     }
@@ -613,8 +618,8 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     /// </summary>
     private static async Task<bool> HandleSoakAsync(SocketSlashCommand command)
     {
-        // Броски VtM выполняются только в канале VtM-бросков (администраторам
-        // — из любого канала); иначе ephemeral-отказ и завершение.
+        // Бросок можно выполнить в любом канале сервера (пост — в канале
+        // вызова); DM запрещён — модуль серверный. Гейт это и проверяет.
         if (!await VampireRollChannelPublisher.GateSlashChannelAsync(command))
             return true;
 
@@ -692,9 +697,16 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
                 : "—", inline: true);
         eb.AddField("Сложность", VampireSoakResolver.SoakDifficulty.ToString(), inline: true);
 
+        var soakImages = new List<FileAttachment>();
         if (result.Roll != null && result.Evaluation != null)
         {
-            eb.AddField("🎲 Кубы", result.DiceText, inline: false);
+            var soakStrip = VampireDiceImageProvider.BuildStrip(
+                result.RollRegular(), result.RollHunger());
+            if (soakStrip is FileAttachment soakStripFile)
+            {
+                eb.WithImageUrl("attachment://" + soakStripFile.FileName);
+                soakImages.Add(soakStripFile);
+            }
             var outcomeLine = result.Evaluation.Outcome switch
             {
                 HybridOutcome.MessyTriumph => "🩸 Кровавый триумф — нейтрализованы все сырые успехи",
@@ -732,7 +744,7 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
             // Токен истёк — PublishAsync вернёт null и залогирует.
         }
 
-        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build()) == null)
+        if (await VampireRollChannelPublisher.PublishAsync(command, eb.Build(), null, soakImages) == null)
             return true;
         return true;
     }

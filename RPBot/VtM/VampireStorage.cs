@@ -924,6 +924,8 @@ namespace RPBot.VtM
                 if (!_characters.TryGetValue(characterId, out var ch))
                     return false;
                 ch.Hunger = hunger;
+                // Ярость V5 уходит при Голоде ≤ 1 (насытился).
+                VampireHungerFrenzy.SweepFrenzyState(ch);
                 await SaveCoreAsync(ct).ConfigureAwait(false);
                 return true;
             }

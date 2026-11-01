@@ -509,15 +509,18 @@ public class VampireWizardTests : IsolatedDataTestBase
     [Fact]
     public void StepHelpEmbed_DisciplinesBlock_ShowsLevelsAndMissingHint()
     {
-        // Каитиф без выбранных дисциплин — подсказка о переименовании слота.
+        // Каитиф без выбранных дисциплин — подсказка о переименовании слота
+        // и отсылка к серверной справке /v_help.
         var caitiff = NewDraft();
         caitiff.Clan = "Каитиф";
         var empty = VampireWizardStepHelp.BuildStepHelpEmbed(
             VampireWizardStep.Advantages, draft: caitiff,
             advSub: VampireWizardAdvantagesSubStep.Disciplines);
         Assert.Contains("пока ничего не выбрано", empty!.Description, StringComparison.Ordinal);
+        Assert.Contains("Полный справочник дисциплин", empty.Description, StringComparison.Ordinal);
 
-        // Клан: в справке сразу все клановые дисциплины с уровнями прокачки 1–3.
+        // Клан: все клановые дисциплины со справочными описаниями уровней 1–3
+        // (у Гангрел 3×3 = 9 строк), независимо от вложенных очков.
         var clan = NewDraft();
         clan.Clan = "Гангрел";
         var clanEmb = VampireWizardStepHelp.BuildStepHelpEmbed(
@@ -526,17 +529,29 @@ public class VampireWizardTests : IsolatedDataTestBase
         Assert.Contains("**Анимализм**", clanEmb!.Description, StringComparison.Ordinal);
         Assert.Contains("**Стойкость**", clanEmb.Description, StringComparison.Ordinal);
         Assert.Contains("**Метаморфозы**", clanEmb.Description, StringComparison.Ordinal);
-        // Уровень 1 из каталога присутствует (текст совпадает с JSON-справкой).
+        // Слот без вложенных очков — только имя, без пометки уровня.
+        Assert.DoesNotContain("**Анимализм** — уровень", clanEmb.Description, StringComparison.Ordinal);
         Assert.Contains("Язык животных", clanEmb.Description, StringComparison.Ordinal);
-        // Пометки об открытости уровней больше не используются.
-        Assert.DoesNotContain("(не открыт)", clanEmb.Description, StringComparison.Ordinal);
+        Assert.Contains("Зов", clanEmb.Description, StringComparison.Ordinal);
+        Assert.Contains("Усмирение Зверя", clanEmb.Description, StringComparison.Ordinal);
 
-        // У выбранной дисциплины показывается её текущий уровень.
+        // У выбранной дисциплины — фактический уровень из листа; описания уровней
+        // остаются статичными 1–3 (не кумулятивные 1..N).
         clan.Disciplines["Анимализм"] = 2;
         var emb = VampireWizardStepHelp.BuildStepHelpEmbed(
             VampireWizardStep.Advantages, draft: clan,
             advSub: VampireWizardAdvantagesSubStep.Disciplines);
         Assert.Contains("**Анимализм** — уровень 2/5", emb!.Description, StringComparison.Ordinal);
+
+        // Каитиф с выбранной дисциплиной: только выбранная + пометка про остальные в /v_help.
+        var caitiff2 = NewDraft();
+        caitiff2.Clan = "Каитиф";
+        caitiff2.Disciplines["Анимализм"] = 1;
+        var caitiffEmb = VampireWizardStepHelp.BuildStepHelpEmbed(
+            VampireWizardStep.Advantages, draft: caitiff2,
+            advSub: VampireWizardAdvantagesSubStep.Disciplines);
+        Assert.Contains("**Анимализм** — уровень 1/5", caitiffEmb!.Description, StringComparison.Ordinal);
+        Assert.Contains("Остальные дисциплины", caitiffEmb.Description, StringComparison.Ordinal);
 
         // Справка 5.1/5.2/4.2/4.3 не содержит блока дисциплин.
         var mf = VampireWizardStepHelp.BuildStepHelpEmbed(VampireWizardStep.MeritsFlaws);

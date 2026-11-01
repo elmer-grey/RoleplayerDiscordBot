@@ -324,6 +324,20 @@ public sealed class VampireWizardSession
         public VampireMfKind? MfSelectedKind { get; set; }
 
         /// <summary>
+        /// Шаг 5.1 (mfsearch): хеш имени пункта последней открытой карточки поиска
+        /// (8 hex-символов SHA-256 вместе с customId кнопки). Кнопка карточки валидна,
+        /// пока не открыта другая карточка. <b>Session-only</b>: после рестарта
+        /// карточки не восстанавливаются — хеш-проверка «fail-closed».
+        /// </summary>
+        public string? MfCardHash { get; set; }
+
+        /// <summary>Шаг 5.1 (mfsearch): тип пункта последней карточки («merit»/«flaw»). Session-only.</summary>
+        public string? MfCardKind { get; set; }
+
+        /// <summary>Шаг 5.1 (mfsearch): каноническое имя пункта последней карточки. Session-only.</summary>
+        public string? MfCardName { get; set; }
+
+        /// <summary>
         /// Флаг «публикация финального листа уже запущена». Защита от
         /// двойного нажатия «💾 Сохранить» (двойной лист в DM). Сбрасывается,
         /// если публикация не началась (нет имени/аватарки — flow уходит

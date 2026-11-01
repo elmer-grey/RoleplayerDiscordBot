@@ -1,4 +1,4 @@
-﻿using Discord;
+using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
@@ -5071,6 +5071,11 @@ await Task.CompletedTask;
                                             var vampire = _vampireCommands ??= new VampireCommands();
                                             await vampire.HandleMeritFlawsSearchPickAsync(component);
                                         }
+                                        else if (VampireMfSearchComponents.IsOurCardButton(cid))
+                                        {
+                                            var vampire = _vampireCommands ??= new VampireCommands();
+                                            await vampire.HandleMfSearchCardButtonAsync(component);
+                                        }
                         else if (cid.StartsWith("vtm_wiz:attr_priority:"))
                             await HandleVampireWizardPriorityAsync(component);
                                         else if (cid.StartsWith("vtm_wiz:attr_select:"))
@@ -7852,6 +7857,9 @@ await Task.CompletedTask;
                         cid.StartsWith(VampireRollComponents.DoneAction, StringComparison.Ordinal))
                     {
                         await _vampireRollButtonHandler!.HandleAsync(component);
+                        // Переброс за волю списывает WP — синхронизируем все блоки
+                        // листа (debounce), как после кнопок листа (2026-11-02).
+                        await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
                     if (_musicCommands is not null &&
@@ -8274,6 +8282,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                         isActive: isActiveFlag,
                         showExperienceButton: true,
                         showFrenzyButton: true,
+                        showBlushButton: true,
                         guildId: guildId);
                     var sent = await dm.SendMessageAsync(embed: embed, components: components);
                     BotLogger.Info(LogCategory.VtM,

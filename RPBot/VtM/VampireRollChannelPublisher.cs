@@ -97,15 +97,15 @@ public static class VampireRollChannelPublisher
     }
 
     /// <summary>
-    /// Гейт канала для slash-бросков VtM: команда разрешена только в канале
-    /// <c>VtMRollChannelID</c>; администраторам сервера — из любого канала.
+    /// Гейт канала для slash-бросков VtM: бросать можно в ЛЮБОМ канале
+    /// сервера — пост-ответ публикуется в канале вызова (решение владельца
+    /// 2026-11-02). Осталась единственная проверка: модуль серверный.
     /// </summary>
     /// <remarks>
-    /// Возвращает true, когда бросок разрешён. false — публикация запрещена:
-    /// метод уже ответил ephemeral-ошибкой, и вызывающий обязан завершить
-    /// обработку. С «варианта 4» (решение владельца 2026-10-17) отдельного
-    /// поста-публикации больше нет — сам ответ slash-команды и есть статический
-    /// пост, поэтому гейт решает только «можно / нельзя».
+    /// Публикация в канал VtM-бросов требуется только «кнопочным» броскам
+    /// с листа персонажа (например, проверка совести) — они идут через
+    /// <see cref="PublishAsync(SocketMessageComponent, Embed, MessageComponent?, IReadOnlyList{FileAttachment}?)"/>,
+    /// который сам резолвит канал по guildId.
     /// </remarks>
     public static async Task<bool> GateSlashChannelAsync(SocketSlashCommand command)
     {
@@ -115,35 +115,8 @@ public static class VampireRollChannelPublisher
             return false;
         }
 
-        var cfg = ConfigGetter(command.GuildId.Value);
-        if (cfg == null || cfg.VtMRollChannelID == 0UL)
-        {
-            await RespondOrFollowupAsync(command,
-                "⚠️ Канал не настроен. Установите vtm_roll_channel " +
-                "(BotUI или /set_server_property key:vtm_roll_channel).");
-            return false;
-        }
-
-        var userIsAdministrator =
-            command.User is SocketGuildUser { GuildPermissions.Administrator: true };
-
-        if (!MayRollFromChannel(command.Channel.Id, cfg.VtMRollChannelID, userIsAdministrator))
-        {
-            await RespondOrFollowupAsync(command,
-                "❌ Этот канал не предназначен для модуля Vampire" +
-                $" — броски публикуются в <#{cfg.VtMRollChannelID}>.");
-            return false;
-        }
-
         return true;
     }
-
-    /// <summary>
-    /// Политика канала вызова: не-администратор может бросать только в канале
-    /// VtM-бросков; администратору — из любого канала сервера.
-    /// </summary>
-    public static bool MayRollFromChannel(ulong callerChannelId, ulong rollChannelId, bool isAdministrator)
-        => callerChannelId == rollChannelId || isAdministrator;
 
     /// <summary>
     /// Публикация статического embed в канал VtM-бросков по guildId —
@@ -153,7 +126,8 @@ public static class VampireRollChannelPublisher
     /// что показать игроку.
     /// </summary>
     public static async Task<bool> PublishForGuildAsync(
-        ulong guildId, Embed embed, MessageComponent? components = null)
+        ulong guildId, Embed embed, MessageComponent? components = null,
+        IReadOnlyList<FileAttachment>? extraAttachments = null)
     {
         var cfg = ConfigGetter(guildId);
         if (cfg == null || cfg.VtMRollChannelID == 0UL) return false;
@@ -163,7 +137,7 @@ public static class VampireRollChannelPublisher
 
         try
         {
-            await channel.SendMessageAsync(embed: embed, components: components);
+            await channel.SendFilesAsync(extraAttachments ?? Array.Empty<FileAttachment>(), embed: embed, components: components);
             return true;
         }
         catch
@@ -277,8 +251,8 @@ public static class VampireRollChannelPublisher
     /// 2026-10-17): статическое сообщение с эмбедом, (опц.) PNG-стрипа кубов
     /// и (опц.) кнопками. Никаких отдельных публикаций и эфемерных
     /// подтверждений; кнопки живут прямо под постом-ответом.
-    /// <para>Гейт <see cref="GateSlashChannelAsync"/> уже гарантирует, что
-    /// команда выполнена в канале VtM-бросков (либо вызвана администратором).</para>
+    /// <para>Slash-бросок выполняется в любом канале сервера — пост
+    /// остаётся в канале вызова (решение владельца 2026-11-02).</para>
     /// <para>Возвращает сообщение-ответ (его ID записывается в реестр
     /// перебросов) или null, если ответить не удалось (токен истёк).</para>
     /// </summary>
@@ -372,7 +346,8 @@ public static class VampireRollChannelPublisher
     public static async Task<bool> PublishAsync(
         SocketMessageComponent component,
         Embed embed,
-        MessageComponent? components = null)
+        MessageComponent? components = null,
+        IReadOnlyList<FileAttachment>? extraAttachments = null)
     {
         // Лист с кнопками публикуется В DM (через /v_send), а не на
         // сервере. component.GuildId у таких нажатий == null, поэтому раньше
@@ -392,7 +367,7 @@ public static class VampireRollChannelPublisher
         var channel = ChannelGetter(cfg.VtMRollChannelID);
         if (channel == null) return false;
 
-        await channel.SendMessageAsync(embed: embed, components: components);
+        await channel.SendFilesAsync(extraAttachments ?? Array.Empty<FileAttachment>(), embed: embed, components: components);
         return true;
     }
 

@@ -2080,9 +2080,8 @@ public static class VampireWizardComponents
         if (draft.Flaws != null)
             foreach (var kv in draft.Flaws)
             {
-                var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
-                    && VampireMeritsFlawsResolver.AutoWeakBloodActive(draft);
-                var label = $"Недостаток: {kv.Key} ({kv.Value})" + (isAutoWeakBlood ? " [авто]" : "");
+                var isAutoGenFlaw = VampireMeritsFlawsResolver.AutoWeakBloodFlawName(draft) == kv.Key;
+                var label = $"Недостаток: {kv.Key} ({kv.Value})" + (isAutoGenFlaw ? " [авто]" : "");
                 if (label.Length > 100) label = label.Substring(0, 99) + "…";
                 myMenu.AddOption(label, "flaw:" + kv.Key);
                 added++;
@@ -2155,8 +2154,8 @@ public static class VampireWizardComponents
                 "По правилам V20 стр. 86:\n" +
                 "• Достоинства — без ограничений.\n" +
                 "• Недостатки — сумма цен не более 7 пунктов.\n" +
-                (VampireMeritsFlawsResolver.AutoWeakBloodActive(draft)
-                    ? $"• Авто-недостаток «{VampireMeritsFlawsResolver.WeakBloodFlawName}» (поколение {draft.Generation}, Шаг 1) добавлен вне лимита и не удаляется вручную.\n"
+                (VampireMeritsFlawsResolver.AutoWeakBloodFlawName(draft) is { } autoGenFlaw
+                    ? $"• Авто-недостаток «{autoGenFlaw}» (поколение {draft.Generation}, Шаг 1) добавлен вне лимита и не удаляется вручную.\n"
                     : "") +
                 "Достоинства уменьшают свободные пункты Шага 5.2, Недостатки их увеличивают.");
 
@@ -2174,11 +2173,7 @@ public static class VampireWizardComponents
         {
             sb.AppendLine($"**Недостатки** ({fCount} шт., сумма +{flawsSum}):");
             foreach (var kv in draft.Flaws!)
-            {
-                var isAutoWeakBlood = kv.Key == VampireMeritsFlawsResolver.WeakBloodFlawName
-                    && VampireMeritsFlawsResolver.AutoWeakBloodActive(draft);
-                sb.AppendLine($"  • {kv.Key} ({kv.Value}){(isAutoWeakBlood ? " — авто (Шаг 1)" : "")}");
-            }
+                sb.AppendLine($"  • {kv.Key} ({kv.Value})");
         }
         if (mCount == 0 && fCount == 0)
             sb.AppendLine("Пока ничего не выбрано.");

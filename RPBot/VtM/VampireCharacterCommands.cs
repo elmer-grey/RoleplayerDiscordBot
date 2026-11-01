@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -714,7 +714,7 @@ internal sealed class VampireCharacterCommands
 
         await RespondOrFollowupAsync(command, deferSucceeded,
             "📨 Продолжение создания персонажа — в личных сообщениях с ботом.",
-            ephemeral: command.IsDmInteraction());
+            ephemeral: true);
     }
 
     /// <summary>
@@ -1028,6 +1028,7 @@ internal sealed class VampireCharacterCommands
                     isActive: isActive,
                     showExperienceButton: true,
                     showFrenzyButton: true,
+                    showBlushButton: true,
                     guildId: guildId));
         }
         catch (Exception ex)
@@ -1076,6 +1077,6 @@ internal sealed class VampireCharacterCommands
             SheetMessageKind.PublicSheet);
         await displayIndex.SaveAsync();
 
-        await command.RespondAsync($"📜 Лист «{character.CharacterName}» опубликован.", ephemeral: command.IsDmInteraction());
+        await command.RespondAsync($"📜 Лист «{character.CharacterName}» опубликован.", ephemeral: true);
     }
 }

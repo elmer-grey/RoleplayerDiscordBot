@@ -43,7 +43,7 @@ public static class VampireRollAutocompleteHandler
     /// и т. п.), а пользователь видит в подсказках человекочитаемое имя.
     /// </remarks>
     /// <param name="disciplineChoices">
-    /// Изученные дисциплины активного чарника (имя → уровень). <c>null</c> — активного
+    /// Изученные дисциплины активного чарника (имя → макс. уровень). <c>null</c> — активного
     /// чарника нет: подсказок дисциплин не будет (предлагать только реально
     /// изученные дисциплины — требование владельца 2026-10-20).
     /// </param>
@@ -200,8 +200,12 @@ public static class VampireRollAutocompleteHandler
     /// Подсказки для поля «дисциплина»: ТОЛЬКО реально изученные дисциплины
     /// активного листа (требование владельца 2026-10-20). Каталог здесь не
     /// подмешивается — предлагать неизученное нельзя.
-    /// <para>label = «Имя (ур. N)», value = имя как в листе (для Каитифа —
-    /// переименованное имя). Активного чарника нет — подсказок не будет.</para>
+    /// <para>По требованию владельца 2026-11-02: отдельный пункт НЕ «на дисциплину»,
+    /// а на каждый изученный уровень 1..N — «Тауматургия (ур. 1)», «Тауматургия (ур. 2)» —
+    /// и рядом короткое описание силы этого уровня из каталога дисциплин.
+    /// value = «Имя (ур. K)»; уровень K парсится в RollContext.BuildPool и
+    /// ограничивает кубики дисциплины в пуле (K ≤ изученного).
+    /// Активного чарника нет — подсказок не будет.</para>
     /// </summary>
     private static IReadOnlyList<ChoiceCandidate> WrapDisciplines(
         IReadOnlyList<KeyValuePair<string, int>>? disciplineChoices)
@@ -209,16 +213,37 @@ public static class VampireRollAutocompleteHandler
         if (disciplineChoices == null || disciplineChoices.Count == 0)
             return Array.Empty<ChoiceCandidate>();
 
-        return disciplineChoices
-            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv =>
+        var results = new List<ChoiceCandidate>();
+        foreach (var kv in disciplineChoices.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (kv.Value <= 0) continue; // неизученные не предлагаем (2026-11-02)
+            for (var lvl = 1; lvl <= kv.Value; lvl++)
             {
-                var label = kv.Value > 0
-                    ? $"{kv.Key} (ур. {kv.Value})"
-                    : kv.Key;
-                return new ChoiceCandidate(Truncate(label, 100), kv.Key);
-            })
-            .ToList();
+                var value = $"{kv.Key} (ур. {lvl})";
+                var hint = TryGetLevelHint(kv.Key, lvl);
+                var label = hint == null ? value : $"{value} — {hint}";
+                results.Add(new ChoiceCandidate(Truncate(label, 100), Truncate(value, 100)));
+            }
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// Короткое описание одного уровня дисциплины для пункта автокомплита:
+    /// для формулировки «Язык животных — общаться с животными…» берётся часть
+    /// до «—»; для прочих («+2 кубика к проверкам Ловкости.») — до первой точки.
+    /// </summary>
+    private static string? TryGetLevelHint(string disciplineName, int level)
+    {
+        var entry = VampireHelpDisciplinesCatalog.FindByName(disciplineName);
+        if (entry?.Levels == null || !entry.Levels.TryGetValue(level, out var desc)
+            || string.IsNullOrWhiteSpace(desc))
+            return null;
+        desc = desc.Trim();
+        var dash = desc.IndexOf('—');
+        if (dash > 0) return desc.Substring(0, dash).Trim();
+        var dot = desc.IndexOf('.');
+        return dot > 0 ? desc.Substring(0, dot).Trim() : desc;
     }
 
     /// <summary>
@@ -459,6 +484,8 @@ public static class VampireRollAutocompleteHandler
     /// <summary>
     /// Реально изученные дисциплины активного чарника (имя → уровень,
     /// Шаг 4.1 + freebie). Каитиф-переименования учитываются выборкой слотов.
+    /// Неизученные (0 пт) НЕ возвращаются — предложение не изученного
+    /// недопустимо (требование владельца 2026-11-02).
     /// <c>null</c> — активного чарника нет (предлагать неизученное нельзя).
     /// </summary>
     private static IReadOnlyList<KeyValuePair<string, int>>? TryResolveActiveDisciplineChoices(
@@ -475,6 +502,7 @@ public static class VampireRollAutocompleteHandler
         return slots
             .Select(name => new KeyValuePair<string, int>(
                 name, VampireAdvantagesResolver.GetDisciplineValue(character, name)))
+            .Where(kv => kv.Value > 0)
             .ToList();
     }
 
