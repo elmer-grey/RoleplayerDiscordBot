@@ -296,7 +296,7 @@ public sealed class VampireCommands
 
             case VampireWizardAction.SetBio:
                 await AskAndStoreAsync(component, session, "bio",
-                    "Введите **описание** персонажа — свободный текст до 4000 символов (предыстория, заметки, важные детали). Можно пропустить.");
+                    "Введите **описание** персонажа — свободный текст до 2000 знаков (предыстория, заметки, важные детали). Можно пропустить.");
                 return;
 
                         case VampireWizardAction.SetSire:
@@ -3100,7 +3100,7 @@ public sealed class VampireCommands
     /// («что это такое») с ОДНОЙ из двух кнопок — «➕ Добавить» (если пункта нет
     /// в персонаже) или «➖ Удалить» (если есть); для поколенческого авто-недостатка
     /// кнопок нет. Саму операцию выполняет кнопка карточки
-    /// (<see cref="HandleMfSearchCardButtonAsync"/>) тем же резолвером, что и каталок
+    /// (<see cref="HandleMfSearchCardButtonAsync"/>) тем же резолвером, что и каталог
     /// Шага 5.1. Решение владельца 2026-11-02.
     /// </summary>
     /// <remarks>
@@ -4195,6 +4195,36 @@ public static class VampireWizardCommands
                     msg.Id,
                     SheetMessageKind.DmSheetWithButtons);
                 await displayIndex.SaveAsync();
+
+                // «Канал листов персонажей» (vtm_sheet_channel): при финализации
+                // публичная копия листа (без кнопок) публикуется в отдельный канал
+                // и регистрируется как PublicSheet — глобальная синхронизация
+                // дальше поддерживает её актуальной вместе с DM-копией.
+                // Отказ канала листов не должен ломать финализацию.
+                if (session.GuildId != 0)
+                {
+                    try
+                    {
+                        var publishedSheet = await VampireSheetChannelPublisher.PublishAsync(
+                            session.GuildId, VampireSheetEmbed.Build(session.Draft));
+                        if (publishedSheet.HasValue)
+                        {
+                            await displayIndex.RegisterAsync(
+                                session.Draft.CharacterId.ToString("N"),
+                                publishedSheet.Value.ChannelId,
+                                publishedSheet.Value.MessageId,
+                                SheetMessageKind.PublicSheet);
+                            await displayIndex.SaveAsync();
+                            BotLogger.Info(LogCategory.VtM,
+                                $"[vtm-sheet-channel] Лист {session.Draft.CharacterId.ToString("N")} «{session.Draft.CharacterName}» опубликован в канале {publishedSheet.Value.ChannelId} (сообщение {publishedSheet.Value.MessageId}).");
+                        }
+                    }
+                    catch (Exception sheetPubEx)
+                    {
+                        BotLogger.Warn(LogCategory.VtM,
+                            $"PublishFinalSheetAsync: публикация в канал листов не удалась (не критично): {sheetPubEx.Message}");
+                    }
+                }
 
                                 // Собрать HelpBundle и положить в HelpNotes draft'а
                                 // (это сработает для кнопки ℹ️ Справка и для /v_help).

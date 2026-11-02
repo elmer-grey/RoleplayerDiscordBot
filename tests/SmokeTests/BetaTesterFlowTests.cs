@@ -122,11 +122,43 @@ public sealed class BetaTesterFlowTests : IDisposable
         // поэтому тест делаем «по месту»: подкладываем фейк через реальную функцию и затем удаляем.
         // Просто проверяем, что placeholder-шаблон имеет правильную структуру.
         var t = BetaTesterFlow.CreatePlaceholderTemplate();
-        Assert.Equal(7, t.Blocks!.Count);
+        Assert.Equal(BetaTesterFlow.ExpectedBlocksCount, t.Blocks!.Count);
         Assert.All(t.Blocks, b => Assert.NotNull(b.Tasks));
         Assert.All(t.Blocks, b => Assert.NotEmpty(b.Tasks!));
         Assert.NotNull(t.Welcome);
         Assert.Contains("{username}", t.Welcome!.Description);
+    }
+
+    [Fact]
+    public void SplitTasks_KeepsEveryChunkUnderDiscordLimit()
+    {
+        var tasks = new List<string>();
+        for (int i = 0; i < 30; i++)
+        {
+            tasks.Add(new string('т', 300) + $" #{i + 1}");
+        }
+
+        var chunks = BetaTesterFlow.SplitTaskListIntoMessages(tasks);
+
+        Assert.True(chunks.Count > 1, $"Ожидалось несколько сообщений, получено {chunks.Count}.");
+        Assert.All(chunks, c => Assert.True(c.Length <= 2000, $"Чанк {c.Length} > 2000."));
+        Assert.StartsWith("**1.**", chunks[0], StringComparison.Ordinal);
+        Assert.Contains($"**{tasks.Count}.**", chunks[^1], StringComparison.Ordinal);
+        // Сшивка соседних кусков восстанавливает полный список заданий.
+        var joined = string.Join("\n", chunks);
+        Assert.Contains("**30.**", joined, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SplitTasks_SlicesOversizedSingleTask()
+    {
+        var tasks = new List<string> { new string('о', 5000) };
+
+        var chunks = BetaTesterFlow.SplitTaskListIntoMessages(tasks);
+
+        Assert.All(chunks, c => Assert.True(c.Length <= 2000, $"Чанк {c.Length} > 2000."));
+        // Грубый сплит сохраняет весь текст задания, включая нумерацию «**1.** ».
+        Assert.Equal("**1.** ".Length + 5000, chunks.Sum(c => c.Length));
     }
 
     [Fact]

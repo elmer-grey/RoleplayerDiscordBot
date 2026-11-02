@@ -629,6 +629,7 @@ namespace RPBot
         AddCommandOutput($"Основной РГ-канал: {selectedGuild.GetTextChannel(cfg.GeneralRGChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал бросков: {selectedGuild.GetTextChannel(cfg.RollChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал VtM-бросков: {selectedGuild.GetTextChannel(cfg.VtMRollChannelID)?.Name ?? "не задан"}");
+        AddCommandOutput($"Канал VtM-листов: {selectedGuild.GetTextChannel(cfg.VtMSheetChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал статистики: {selectedGuild.GetTextChannel(cfg.StatsChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал записей: {selectedGuild.GetTextChannel(cfg.RecordChannelID)?.Name ?? "не задан"}");
                         AddCommandOutput($"Event-голосовой канал: {selectedGuild.GetVoiceChannel(cfg.EventVoiceChannelID)?.Name ?? "не задан"}");
@@ -658,6 +659,7 @@ namespace RPBot
         ("general_rg_channel", "Основной РГ-канал"),
         ("roll_channel", "Канал бросков"),
         ("vtm_roll_channel", "Канал VtM-бросков"),
+    ("vtm_sheet_channel", "Канал VtM-листов"),
         ("stats_channel", "Канал статистики"),
         ("record_channel", "Канал записей"),
         ("event_voice_channel", "Event-голосовой канал"),
@@ -688,6 +690,7 @@ namespace RPBot
         "general_rg_channel" => cfg.GeneralRGChannelID.ToString(),
         "roll_channel" => cfg.RollChannelID.ToString(),
                         "vtm_roll_channel" => cfg.VtMRollChannelID.ToString(),
+                        "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
         "stats_channel" => cfg.StatsChannelID.ToString(),
         "record_channel" => cfg.RecordChannelID.ToString(),
         "event_voice_channel" => cfg.EventVoiceChannelID.ToString(),
@@ -1796,6 +1799,7 @@ namespace RPBot
                                             AddCommandOutput($"general_rg_channel: {cfg.GeneralRGChannelID}");
                                             AddCommandOutput($"roll_channel: {cfg.RollChannelID}");
                                             AddCommandOutput($"vtm_roll_channel: {cfg.VtMRollChannelID}");
+                                            AddCommandOutput($"vtm_sheet_channel: {cfg.VtMSheetChannelID}");
                                             AddCommandOutput($"stats_channel: {cfg.StatsChannelID}");
                                             AddCommandOutput($"record_channel: {cfg.RecordChannelID}");
                                             AddCommandOutput($"event_voice_channel: {cfg.EventVoiceChannelID}");
@@ -1839,6 +1843,7 @@ namespace RPBot
                                             "general_rg_channel" => cfg.GeneralRGChannelID.ToString(),
                                             "roll_channel" => cfg.RollChannelID.ToString(),
                         "vtm_roll_channel" => cfg.VtMRollChannelID.ToString(),
+                        "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
                                             "stats_channel" => cfg.StatsChannelID.ToString(),
                                             "record_channel" => cfg.RecordChannelID.ToString(),
                                             "event_voice_channel" => cfg.EventVoiceChannelID.ToString(),

@@ -207,6 +207,7 @@ private Task? _dailyRestartTask;
                 client.Disconnected -= OnDisconnected;
                 client.UserJoined -= UserJoined;
                                 client.UserJoined -= BetaOnUserJoined;
+                                client.GuildMemberUpdated -= BetaOnGuildMemberUpdated;
                                 client.MessageReceived -= HandleCommandAsync;
                 client.SlashCommandExecuted -= OnSlashCommandExecuted;
                 client.SlashCommandExecuted -= BwonkCommand;
@@ -245,6 +246,7 @@ private Task? _dailyRestartTask;
                 _client.GuildScheduledEventCancelled -= OnGuildScheduledEventCancelled;
                 _client.GuildScheduledEventCompleted -= OnGuildScheduledEventCompleted;
                 _client.GuildMemberUpdated -= OnGuildMemberUpdated;
+                _client.GuildMemberUpdated -= BetaOnGuildMemberUpdated;
 
                 _client.Ready += OnReady;
                 _client.Disconnected += OnDisconnected;
@@ -254,6 +256,7 @@ private Task? _dailyRestartTask;
                                 _client.Log += OnDiscordClientLog;
                                 _client.UserJoined += UserJoined;
                                                 _client.UserJoined += BetaOnUserJoined;
+                                                _client.GuildMemberUpdated += BetaOnGuildMemberUpdated;
                                                 _client.MessageReceived += HandleCommandAsync;
                 _client.SlashCommandExecuted += OnSlashCommandExecuted;
                 _client.SlashCommandExecuted += BwonkCommand;
@@ -272,7 +275,7 @@ private Task? _dailyRestartTask;
                 // Фоновый воркер для автоудаления ephemeral-сообщений визарда.
                 // Идемпотентно — повторный Start() не создаёт второй поток.
                 RPBot.VtM.WizardMessageCleaner.Start();
-                // Довчистка не-ephemeral ack'ов ЛС, потерянных при прошлом
+                // Дочистка не-ephemeral ack'ов ЛС, потерянных при прошлом
                 // перезапуске (журнал vtm_wizard/delete_ledger.json).
                 _ = RPBot.VtM.WizardDeleteLedger.SweepPendingOnBootAsync(_client);
             }
@@ -817,6 +820,10 @@ private string _eventNotificationsPath = BotConfig.ResolvePath(Path.Combine(BotC
                     ? overrides.VtMRollChannelID
                     : defaults.VtMRollChannelID,
 
+                VtMSheetChannelID = overrides.VtMSheetChannelID != 0
+                    ? overrides.VtMSheetChannelID
+                    : defaults.VtMSheetChannelID,
+
                 StatsChannelID = overrides.StatsChannelID != 0
                     ? overrides.StatsChannelID
                     : defaults.StatsChannelID,
@@ -1020,6 +1027,7 @@ private void SaveServerConfigs()
 
             _client = CreateDiscordClient();
             VampireRollChannelPublisher.Configure(_client);
+            VampireSheetChannelPublisher.Configure(_client);
             _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
             VampireSyncHelper.Bind(_vampireMessageAccessor);
             // Подвязываем кеш автокомплита имён VtM-персонажей к событиям
@@ -1890,6 +1898,12 @@ public Task ReloadServerConfigsAsync()
                         if (resolved.HasValue) sconfig.VtMRollChannelID = resolved.Value;
                     }
                     break;
+                case "vtm_sheet_channel":
+                    {
+                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
+                        if (resolved.HasValue) sconfig.VtMSheetChannelID = resolved.Value;
+                    }
+                    break;
                 case "stats_channel":
                     {
                         var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
@@ -2324,7 +2338,7 @@ private static BotUI? _ui;
                 };
                 uiThread.Start();
 
-                // Даем UI время на инициализацию
+                // Даём UI время на инициализацию
                 await Task.Delay(2000);
                 _uiStarted = true;
 
@@ -2406,6 +2420,7 @@ private static BotUI? _ui;
                         DisposeClientSafely(_client);
                         _client = CreateDiscordClient();
                         VampireRollChannelPublisher.Configure(_client);
+                        VampireSheetChannelPublisher.Configure(_client);
                         _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
                         VampireSyncHelper.Bind(_vampireMessageAccessor);
 
@@ -4495,6 +4510,7 @@ await Task.CompletedTask;
                         try { _client.GuildScheduledEventStarted -= OnGuildScheduledEventStarted; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildScheduledEventStarted: {ex}"); }
                         try { _client.GuildScheduledEventCompleted -= OnGuildScheduledEventCompleted; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildScheduledEventCompleted: {ex}"); }
                         try { _client.GuildMemberUpdated -= OnGuildMemberUpdated; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildMemberUpdated: {ex}"); }
+                        try { _client.GuildMemberUpdated -= BetaOnGuildMemberUpdated; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing BetaOnGuildMemberUpdated: {ex}"); }
 
                         try { await _client.StopAsync(); } catch (Exception ex) { Console.WriteLine($"Error stopping client: {ex}"); }
                         try { _client.Dispose(); } catch (Exception ex) { Console.WriteLine($"Error disposing client: {ex}"); }
@@ -6466,7 +6482,7 @@ await Task.CompletedTask;
                                                                                                                 /// <see cref="HandleSelectMenuExecuted"/>: компонент молча
                                                                                                                 /// проваливался в общий catch и игрок видел «Приложение
                                                                                                                 /// TestMerge не ответило вовремя». Та же логика работала
-                                                                                                                /// только из кнопочного хендлера
+                                                                                                                /// только из кнопочного хэндлера
                                                                                                                 /// (<c>case FinishingOpenMeritsCatalog/FinishingOpenFlawsCatalog</c>).
                                                                                                                 /// </summary>
                                                                                                                 private async Task HandleVampireWizardFinishingOpenMfCatalogAsync(SocketMessageComponent component)
@@ -6611,7 +6627,7 @@ await Task.CompletedTask;
                                                                                                                 /// компонент молча проваливался в общий catch и игрок видел
                                                                                                                 /// «Приложение TestMerge не ответило вовремя».
                                                                                                                 ///
-                                                                                                                /// В кнопочном хендлере (<c>case FinishingAddMerit/FinishingAddFlaw</c>)
+                                                                                                                /// В кнопочном хэндлере (<c>case FinishingAddMerit/FinishingAddFlaw</c>)
                                                                                                                 /// уже была корректная логика — переиспользуем её через
                                                                                                                 /// <c>VampireWizardComponents.TryParseWithArg</c>.
                                                                                                                 /// </summary>
@@ -7828,7 +7844,7 @@ await Task.CompletedTask;
                     if (VampireNpcWizardComponents.IsOurButton(cid))
                     {
                         // Меню NPC-визарда: шаги/сохранение/отмена — edit-in-place
-                        // в ЛС, обработка внутри статического хендлера.
+                        // в ЛС, обработка внутри статического хэндлера.
                         await VampireNpcWizardDmHandler.HandleButtonAsync(component);
                         return;
                     }
@@ -10290,6 +10306,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine($"welcome_channel: {sconfig.WelcomeChannelID}");
         sb.AppendLine($"roll_channel: {sconfig.RollChannelID}");
         sb.AppendLine($"vtm_roll_channel: {sconfig.VtMRollChannelID}");
+        sb.AppendLine($"vtm_sheet_channel: {sconfig.VtMSheetChannelID}");
         sb.AppendLine($"stats_channel: {sconfig.StatsChannelID}");
         sb.AppendLine($"record_channel: {sconfig.RecordChannelID}");
         sb.AppendLine($"general_rg_channel: {sconfig.GeneralRGChannelID}");
@@ -10322,6 +10339,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         "welcome_channel" => sconfig.WelcomeChannelID.ToString(),
         "roll_channel" => sconfig.RollChannelID.ToString(),
         "vtm_roll_channel" => sconfig.VtMRollChannelID.ToString(),
+        "vtm_sheet_channel" => sconfig.VtMSheetChannelID.ToString(),
         "stats_channel" => sconfig.StatsChannelID.ToString(),
         "record_channel" => sconfig.RecordChannelID.ToString(),
         "welcome_message" => sconfig.WelcomeMessage ?? "",
@@ -10354,6 +10372,8 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         {
                             case "moderation_channel":
                             case "roll_channel":
+                            case "vtm_roll_channel":
+                            case "vtm_sheet_channel":
                             case "stats_channel":
                             case "welcome_channel":
                             case "general_rg_channel":
@@ -10382,6 +10402,9 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                             break;
                                         case "vtm_roll_channel":
                                             sconfig.VtMRollChannelID = id.Value;
+                                            break;
+                                        case "vtm_sheet_channel":
+                                            sconfig.VtMSheetChannelID = id.Value;
                                             break;
                                         case "stats_channel":
                                             sconfig.StatsChannelID = id.Value;
@@ -10825,6 +10848,11 @@ private Task LogStartup(string message)
         private Task BetaOnUserJoined(SocketGuildUser user)
             => RPBot.VtM.BetaTesterFlow.HandleUserJoinedAsync(user);
 
+        // Запускается на присвоение роли «Тестировщик»: и авто-выдача ботом при входе,
+        // и ручная выдача ST — перезаход на сервер для получения заданий не нужен.
+        private Task BetaOnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
+            => RPBot.VtM.BetaTesterFlow.HandleRolesGrantedAsync(before, after);
+
         private async Task UserJoined(SocketGuildUser user)
         {
             await LogInfo($"{user.Username} присоединился к серверу {user.Guild.Name}.");
@@ -10856,7 +10884,7 @@ private Task LogStartup(string message)
                     {
                         await LogInfo($"Отправка приветственного сообщения в {welcomeChannel.Name}");
 
-                        // Создаем EmbedBuilder
+                        // Создаём EmbedBuilder
                         var embed = new EmbedBuilder()
                             .WithAuthor(new EmbedAuthorBuilder()
                                 .WithName("Смотрящий за костром")

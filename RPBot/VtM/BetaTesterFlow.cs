@@ -18,16 +18,16 @@ namespace RPBot.VtM;
 /// УДАЛИТЬ после завершения беты — включая вызовы, файл заданий и файл распределений.
 ///
 /// Поток:
-///   GuildMemberAdded → проверка роли BetaTesterRoleId →
-///     если роли нет → AddRoleAsync →
-///       прочитать vtm_beta_tasks.json →
-///         из каждого непустого блока выбрать 1 задачу (Random.Shared) →
-///           открыть DM и отправить embed(welcome)+список →
-///             append запись в vtm_beta_assignments.json.
+///   GuildMemberAdded → выдать роль BetaTesterRoleId, если её нет →
+///   GuildMemberUpdated → роль присвоена (ботом или вручную ST) →
+///     прочитать vtm_beta_tasks.json →
+///       из каждого непустого блока выбрать 1 задачу (Random.Shared) →
+///         открыть DM и отправить embed(welcome)+список →
+///           append запись в vtm_beta_assignments.json.
 ///
 /// Файлы:
-///   %LOCALAPPDATA%\RPBot\Data\vtm_beta_tasks.json       — шаблон приветствия + 7 блоков задач
-///   %LOCALAPPDATA%\RPBot\Data\vtm_beta_assignments.json — накопительная история распределений
+///   %LOCALAPPDATA%\RPBot\vtm_beta_tasks.json       — шаблон приветствия + 13 блоков задач
+///   %LOCALAPPDATA%\RPBot\vtm_beta_assignments.json — накопительная история распределений
 /// </summary>
 public static class BetaTesterFlow
 {
@@ -37,7 +37,7 @@ public static class BetaTesterFlow
     private const string TasksFileName = "vtm_beta_tasks.json";
     private const string AssignmentsFileName = "vtm_beta_assignments.json";
 
-    private const int ExpectedBlocksCount = 7;
+    internal const int ExpectedBlocksCount = 12;
     private const string TemplatePlaceholderUsername = "{username}";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -50,7 +50,8 @@ public static class BetaTesterFlow
 
     /// <summary>
     /// Точка входа для <see cref="DiscordSocketClient.UserJoined"/>.
-    /// Все ошибки и анти-спам обрабатываются здесь, чтобы вызывающий код остался простым.
+    /// Только выдаёт роль: рассылка заданий запускается фактом присвоения роли
+    /// (см. <see cref="HandleRolesGrantedAsync"/>), чтобы срабатывала и ручная выдача.
     /// </summary>
     public static async Task HandleUserJoinedAsync(SocketGuildUser user)
     {
@@ -89,7 +90,61 @@ public static class BetaTesterFlow
             return;
         }
 
-        // 2. Прочитать задания.
+        // Рассылка заданий запускается событием GuildMemberUpdated, которое
+        // Discord пришлёт на сам факт присвоения роли.
+    }
+
+    /// <summary>
+    /// Точка входа для <see cref="DiscordSocketClient.GuildMemberUpdated"/>.
+    /// Срабатывает на факт присвоения роли <see cref="BetaTesterRoleId"/>:
+    /// автоматически (при входе пользователя, см. <see cref="HandleUserJoinedAsync"/>)
+    /// или вручную (ST/админ) — перезаход на сервер не нужен.
+    /// </summary>
+    public static async Task HandleRolesGrantedAsync(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
+    {
+        if (after is null)
+        {
+            return;
+        }
+
+        // Присвоение = роли раньше не было и теперь она появилась. Если before
+        // недоступен — консервативно пропускаем (исключает ложный дубль рассылки).
+        var beforeUser = await GetBeforeUserAsync(before, after);
+        if (beforeUser is null)
+        {
+            return;
+        }
+        if (beforeUser.Roles.Any(r => r.Id == BetaTesterRoleId))
+        {
+            return;
+        }
+        if (!after.Roles.Any(r => r.Id == BetaTesterRoleId))
+        {
+            return;
+        }
+
+        await SendTasksAsync(after);
+    }
+
+    private static async Task<SocketGuildUser?> GetBeforeUserAsync(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
+    {
+        try
+        {
+            return await before.GetOrDownloadAsync();
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Beta,
+                $"[BetaTester] Не удалось получить прежнее состояние {after.Id} ({after.Guild.Id}): {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    // ---------- Рассылка заданий ----------
+
+    private static async Task SendTasksAsync(SocketGuildUser user)
+    {
+        // 1. Прочитать задания.
         var template = LoadOrCreateTasks();
         if (template is null || template.Blocks is null || template.Blocks.Count == 0)
         {
@@ -99,7 +154,7 @@ public static class BetaTesterFlow
             return;
         }
 
-        // 3. Собрать список задач: по 1 из непустого блока.
+        // 2. Собрать список задач: по 1 из непустого блока.
         var (tasks, blockNames) = PickTasks(template);
         if (tasks.Count == 0)
         {
@@ -114,7 +169,7 @@ public static class BetaTesterFlow
                 $"DM пользователю {user.Id} отправляется с неполным списком.");
         }
 
-        // 4. Открыть DM и отправить embed + список.
+        // 3. Открыть DM и отправить embed + список.
         var displayName = string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName;
         var dm = await TryCreateDmAsync(user);
         if (dm is null)
@@ -125,19 +180,23 @@ public static class BetaTesterFlow
         }
 
         var embed = BuildWelcomeEmbed(template.Welcome, displayName);
-        var sb = new StringBuilder();
-        sb.AppendLine("**Твои задания на этот заход:**");
-        sb.AppendLine();
-        for (int i = 0; i < tasks.Count; i++)
-        {
-            sb.Append("**").Append(i + 1).Append(".** ").AppendLine(tasks[i]);
-        }
+
+        // Лимит Discord — 2000 символов на сообщение: список из 13 заданий
+        // в один DM не влезает, шлём последовательно несколькими сообщениями.
+        var chunks = SplitTaskListIntoMessages(tasks);
+        chunks[0] = TaskListHeader + chunks[0];
 
         try
         {
-            await dm.SendMessageAsync(embed: embed, text: sb.ToString());
+            // Сначала welcome-embed, затем список заданий: внутри одного сообщения
+            // embed Discord рендерит ниже текста, а нужен порядок «приветствие → задания».
+            await dm.SendMessageAsync(embed: embed);
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                await dm.SendMessageAsync(chunks[i]);
+            }
             BotLogger.Info(LogCategory.Beta,
-                $"[BetaTester] DM отправлен пользователю {user.Id} ({displayName}) на {user.Guild.Id}: блоков={blockNames.Count}, задач={tasks.Count}.");
+                $"[BetaTester] DM отправлен пользователю {user.Id} ({displayName}) на {user.Guild.Id}: блоков={blockNames.Count}, задач={tasks.Count}, сообщений={chunks.Count + 1}.");
         }
         catch (Exception ex)
         {
@@ -146,7 +205,7 @@ public static class BetaTesterFlow
             return;
         }
 
-        // 5. Append распределение.
+        // 4. Append распределение.
         TryAppendAssignment(user.Id, displayName, tasks, blockNames);
     }
 
@@ -169,6 +228,60 @@ public static class BetaTesterFlow
             pickedBlocks.Add(string.IsNullOrWhiteSpace(block.Name) ? "(без имени)" : block.Name);
         }
         return (pickedTasks, pickedBlocks);
+    }
+
+    // ---------- Нарезка списка заданий ----------
+
+    private const int TaskMessageLimit = 1900;
+    private const string TaskListHeader = "**Твои задания на этот заход:**\n\n";
+
+    /// <summary>
+    /// Нарезка нумерованного списка заданий на сообщения по лимиту Discord (2000).
+    /// Разрезы — только между заданиями; если само задание длиннее лимита,
+    /// оно грубо режется по частям.
+    /// </summary>
+    internal static List<string> SplitTaskListIntoMessages(List<string> tasks)
+    {
+        var chunks = new List<string>();
+        var current = new StringBuilder();
+        for (int i = 0; i < tasks.Count; i++)
+        {
+            var item = $"**{i + 1}.** {tasks[i]}";
+            var separator = current.Length == 0 ? string.Empty : "\n";
+            if (current.Length + separator.Length + item.Length > TaskMessageLimit)
+            {
+                if (current.Length > 0)
+                {
+                    chunks.Add(current.ToString());
+                }
+                current.Clear();
+                current.Append(item);
+                continue;
+            }
+            current.Append(separator).Append(item);
+        }
+        if (current.Length > 0)
+        {
+            chunks.Add(current.ToString());
+        }
+
+        // Чанк может превысить лимит только когда в нём одиночное сверхдлинное задание.
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            if (chunks[i].Length <= TaskMessageLimit)
+            {
+                continue;
+            }
+            var oversized = chunks[i];
+            var parts = new List<string>();
+            for (int pos = 0; pos < oversized.Length; pos += TaskMessageLimit)
+            {
+                parts.Add(oversized.Substring(pos, Math.Min(TaskMessageLimit, oversized.Length - pos)));
+            }
+            chunks.RemoveAt(i);
+            chunks.InsertRange(i, parts);
+        }
+        return chunks;
     }
 
     // ---------- Embed ----------
@@ -268,7 +381,7 @@ public static class BetaTesterFlow
             Welcome = new BetaWelcome
             {
                 Title = "Бета-тест VtM",
-                Description = "Привет, {username}! Ниже — случайный набор из 7 блоков. Пройди каждый и отпишись о результатах.",
+                Description = "Привет, {username}! Ниже — случайный набор заданий. Пройди каждый и отпишись о результатах.",
                 Color = 0x6F1AB1,
                 Footer = "Временная функция. Будет удалена после завершения беты.",
             },

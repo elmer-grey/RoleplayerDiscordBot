@@ -17,6 +17,9 @@ namespace RPBot
         /// Если 0 — VtM-броски не публикуются (бот отвечает «не задан канал для таких бросков»).
         /// </summary>
         public ulong VtMRollChannelID { get; set; }
+
+        /// <summary>Канал, в котором хранятся листы персонажей (автопубликация при финализации визарда). 0 — не задан.</summary>
+        public ulong VtMSheetChannelID { get; set; }
         public ulong StatsChannelID { get; set; }
         public ulong RecordChannelID { get; set; }
         public string WelcomeMessage { get; set; } = string.Empty;
