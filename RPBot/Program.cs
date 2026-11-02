@@ -1332,6 +1332,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
                     SlashModuleRegistry.Register(new VampireStEditSlashModule());
                     SlashModuleRegistry.Register(new VampireTableSlashModule());
+                    SlashModuleRegistry.Register(new VampireStListSlashModule());
                     SlashModuleRegistry.Register(new VampireNpcWizardSlashModule());
                     SlashModuleRegistry.Register(new VampireStartSlashModule());
                     SlashModuleRegistry.Register(new VampireHelpSlashModule());

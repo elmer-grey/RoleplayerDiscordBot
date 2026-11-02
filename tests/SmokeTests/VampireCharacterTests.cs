@@ -179,7 +179,20 @@ public class VampireCharacterTests
         Assert.Equal(2, restored.Merits["Острые чувства"]);
         Assert.Equal(3, restored.Merits["Связи"]);
         Assert.Equal(2, restored.Flaws["Заразный укус"]);
-    }    [Fact]
+    }
+
+    [Fact]
+    public void Json_Roundtrip_PreservesNpcFlags()
+    {
+        var c = new VampireCharacter { IsNpc = true, IsHuman = true };
+        var json = System.Text.Json.JsonSerializer.Serialize(c);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<VampireCharacter>(json);
+        Assert.NotNull(restored);
+        Assert.True(restored!.IsNpc);
+        Assert.True(restored.IsHuman);
+    }
+
+    [Fact]
     public void Json_Legacy_WithoutV20Fields_DeserializesWithDefaults()
     {
         // JSON без новых полей (старый формат) → все V20-поля = default.
@@ -220,5 +233,7 @@ public class VampireCharacterTests
         Assert.Empty(c.Specializations);
         Assert.Empty(c.Merits);
         Assert.Empty(c.Flaws);
+        Assert.False(c.IsNpc); // по умолчанию — не NPC
+        Assert.False(c.IsHuman);
     }
 }

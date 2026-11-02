@@ -319,8 +319,8 @@ namespace RPBot.VtM
                 case StEditKind.Hunger:
                     {
                         var cur = character.Hunger;
-                        var @new = ComputeScalar(request, cur, 1, 5, out var clamped);
-                        if (clamped) return "Голод — от 1 до 5.";
+                        var @new = ComputeScalar(request, cur, 0, 5, out var clamped);
+                        if (clamped) return "Голод — от 0 до 5 (0 = без голода: без кровавых пометок).";
                         lines.Add($"Голод: **{cur}** → **{@new}**");
                         var value = @new;
                         plan = new StEditPlan

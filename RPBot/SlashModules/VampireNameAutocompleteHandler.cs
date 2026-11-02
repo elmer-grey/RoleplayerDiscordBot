@@ -43,14 +43,29 @@ public static class VampireNameAutocompleteHandler
     /// <summary>
     /// Поля имён, для которых мы предоставляем автодополнение именами
     /// персонажей текущей гильдии.
-    /// <para><c>персонаж</c> — опция <c>/v_stedit</c> (блок D).</para>
+    /// <para><c>персонаж</c> — опции <c>/v_stedit</c> и <c>/v_stlist</c> (блоки D/G).</para>
     /// </summary>
     private static readonly string[] NameFields = { "name", "персонаж" };
 
-    // Кеш уже собранного списка имён на гильдию. Пересобирается при Bind/Unbind
+    /// <summary>
+    /// Кого показывать в автодополнении имён (решение владельца 2026-11-03):
+    /// NPC скрыты от игроков, чтобы не раскрывать сценарные заготовки.
+    /// </summary>
+    public enum VampireNameNpcFilter
+    {
+        /// <summary>Игроки без NPC (v_show, v_bind, v_unbind, v_send).</summary>
+        PlayersOnly,
+        /// <summary>Всё, включая NPC (v_stedit).</summary>
+        All,
+        /// <summary>Только NPC (v_stlist).</summary>
+        NpcOnly,
+    }
+
+    // Кеш уже собранных списков имён на гильдию. Пересобирается при Bind/Unbind
     // и UpsertAsync через InvalidateGuildCache; между этими событиями — O(1) lookup.
-    // Ключ — guildId. Значение — снимок имён, отсортированный без учёта регистра.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, string[]> _nameCache = new();
+    // Ключ — guildId; три списка (все / игроки / NPC) собираются за один проход.
+    private sealed record GuildNames(string[] All, string[] Players, string[] Npc);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, GuildNames> _nameCache = new();
 
     /// <summary>
     /// Сбросить кеш имён для гильдии. Вызывайте после Bind/Unbind/Upsert/Forget,
@@ -69,6 +84,9 @@ public static class VampireNameAutocompleteHandler
 
     /// <summary>
     /// Команды, для которых поле <c>name</c> означает имя персонажа.
+    /// <para>Фильтр NPC: игрокам <c>/v_show</c>, <c>/v_bind</c>, <c>/v_unbind</c>,
+    /// <c>/v_send</c> NPC НЕ показываются; <c>/v_stedit</c> — все;
+    /// <c>/v_stlist</c> — только NPC.</para>
     /// </summary>
     private static readonly HashSet<string> SupportedCommands = new(System.StringComparer.OrdinalIgnoreCase)
     {
@@ -77,6 +95,7 @@ public static class VampireNameAutocompleteHandler
         "v_unbind",
         "v_send",
         "v_stedit",
+        "v_stlist",
     };
 
     /// <summary>
@@ -86,7 +105,11 @@ public static class VampireNameAutocompleteHandler
     /// </summary>
     /// <param name="guildId">ID гильдии, в которой ищем персонажей.</param>
     /// <param name="userInput">То, что пользователь набрал на момент вызова.</param>
-    public static async Task<IReadOnlyList<AutocompleteResult>> SuggestAsync(ulong guildId, string? userInput)
+    /// <param name="filter">Кого показывать: игроки / всё / только NPC.</param>
+    public static async Task<IReadOnlyList<AutocompleteResult>> SuggestAsync(
+        ulong guildId, string? userInput,
+        VampireNameNpcFilter filter = VampireNameNpcFilter.PlayersOnly,
+        VampireStorage? storageOverride = null)
     {
         VampireStorage? storage;
         try
@@ -99,7 +122,8 @@ public static class VampireNameAutocompleteHandler
             // и никогда его не прогревал — молча отдавал 0 подсказок, пока кеш
             // не трогнет какая-нибудь полноценная команда
             // (Cmd.log 2026-10-29 21:05, suggested=0 ×4).
-            storage = await VampireStorageCache.GetAsync(guildId);
+            // storageOverride — для тестов (реальный кеш завязан на DataFolder).
+            storage = storageOverride ?? await VampireStorageCache.GetAsync(guildId);
         }
         catch
         {
@@ -110,16 +134,28 @@ public static class VampireNameAutocompleteHandler
 
         var input = (userInput ?? string.Empty).Trim();
 
-        // Один раз собрали список имён — кладём в per-guild кеш. На следующем
+        // Один раз собрали три списка имён — кладём в per-guild кеш. На следующем
         // keystroke возвращаем готовый массив. Инвалидация — через InvalidateGuildCache
         // из мест, где состав персонажей меняется (Bind/Unbind/Upsert/Forget).
-        var names = _nameCache.GetOrAdd(guildId, _ =>
-            storage.ListAll()
-                .Select(c => c.CharacterName ?? "")
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
-                .ToArray());
+        var entry = _nameCache.GetOrAdd(guildId, _ =>
+        {
+            var pairs = storage.ListAll()
+                .Where(c => !string.IsNullOrWhiteSpace(c.CharacterName))
+                .Select(c => (Name: c.CharacterName!, Npc: c.IsNpc))
+                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return new GuildNames(
+                pairs.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                pairs.Where(p => !p.Npc).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                pairs.Where(p => p.Npc).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        });
+
+        var names = filter switch
+        {
+            VampireNameNpcFilter.All => entry.All,
+            VampireNameNpcFilter.NpcOnly => entry.Npc,
+            _ => entry.Players,
+        };
 
         // Без ввода — возвращаем до 25 имён по алфавиту. Discord по умолчанию
         // фильтрует свой серверный фильтр, но мы и так ограничены 25-ю.
@@ -159,8 +195,10 @@ public static class VampireNameAutocompleteHandler
     /// Внутри Discord-потока НЕ использовать — именно sync-over-async был
     /// причиной TimeoutException (Cmd.log за 2026-09-28).
     /// </summary>
-    public static IReadOnlyList<AutocompleteResult> Suggest(ulong guildId, string? userInput)
-        => SuggestAsync(guildId, userInput).GetAwaiter().GetResult();
+    public static IReadOnlyList<AutocompleteResult> Suggest(
+        ulong guildId, string? userInput,
+        VampireNameNpcFilter filter = VampireNameNpcFilter.PlayersOnly)
+        => SuggestAsync(guildId, userInput, filter).GetAwaiter().GetResult();
 
     /// <summary>
     /// Подсказки «имя» для /v_stedit: список каталога согласно опции
@@ -237,6 +275,15 @@ public static class VampireNameAutocompleteHandler
 
             if (!NameFields.Contains(focused.Name)) return;
 
+            // Кого показываем (решение владельца): игрокам NPC скрыты
+            // (v_show/v_bind/v_unbind/v_send); stedit — всё; stlist — только NPC.
+            var npcFilter = commandName switch
+            {
+                "v_stedit" => VampireNameNpcFilter.All,
+                "v_stlist" => VampireNameNpcFilter.NpcOnly,
+                _ => VampireNameNpcFilter.PlayersOnly,
+            };
+
             // guildId может быть null в DM, но наши команды серверные —
             // если null, всё равно попробуем, fallback на пустой список.
             ulong guildId = interaction.GuildId ?? 0;
@@ -245,7 +292,7 @@ public static class VampireNameAutocompleteHandler
             // TimeoutException в Discord (3-секундный лимит autocomplete).
             // Теперь настоящий await: если в кеше нет, возвращаем пустой список,
             // а пользователь дойдёт через /v_list.
-            var results = await SuggestAsync(guildId, focused.Value?.ToString() ?? "");
+            var results = await SuggestAsync(guildId, focused.Value?.ToString() ?? "", npcFilter);
             // Discord принимает IResponder, RespondAsync работает.
             await interaction.RespondAsync(results);
 

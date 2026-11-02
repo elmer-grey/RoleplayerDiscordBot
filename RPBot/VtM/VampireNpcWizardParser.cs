@@ -99,10 +99,12 @@ public static class VampireNpcWizardParser
     /// <summary>
     /// Разобрать первый шаг: первое непустое слово-строка — имя, вторая —
     /// клан (если узнаётся каталогом или это «—»/«без клана»), весь
-    /// оставшийся текст — био.
+    /// оставшийся текст — био. В режиме «человек» клана нет: имя — первая
+    /// строка, весь остальной текст — био.
     /// </summary>
     public static string? ParseConcept(
-        string text, out string? name, out string? clan, out string? bio)
+        string text, out string? name, out string? clan, out string? bio,
+        bool isHuman = false)
     {
         name = null; clan = null; bio = null;
 
@@ -119,6 +121,17 @@ public static class VampireNpcWizardParser
             return $"Имя — не длиннее {MaxNameLength} символов.";
 
         name = firstName;
+
+        if (isHuman)
+        {
+            // Смертному клан не нужен: первая строка — имя, остальное — био.
+            clan = "";
+            if (lines.Count >= 2)
+                bio = string.Join("\n", lines.Skip(1));
+            if (bio != null && bio.Length > MaxBioLength)
+                bio = bio.Substring(0, MaxBioLength);
+            return null;
+        }
 
         if (lines.Count >= 2)
         {
@@ -222,7 +235,7 @@ public static class VampireNpcWizardParser
     /// воля, точки воли, голод, человечность, опыт, совесть, самоконтроль,
     /// смелость, здоровье лёгкий/тяжёлый/губительный.
     /// </summary>
-    public static void ParseState(string text, VampireNpcParsedState parsed)
+    public static void ParseState(string text, VampireNpcParsedState parsed, bool isHuman = false)
     {
         var tokens = new List<string>();
         var errors = new List<string>();
@@ -274,7 +287,10 @@ public static class VampireNpcWizardParser
                     else parsed.WillpowerPoints = value;
                     break;
                 case "голод":
-                    if (value is < 1 or > 5) parsed.Errors.Add("Голод — от 1 до 5 (механика Зверя).");
+                    if (isHuman)
+                        parsed.Errors.Add("У смертного нет Голода. Голод — механика Зверя, доступна только вампирам.");
+                    else if (value is < 0 or > 5)
+                        parsed.Errors.Add("Голод — от 0 до 5 (0 = без голода: кровавых пометок нет, как в /v_stroll с hunger:0).");
                     else parsed.Hunger = value;
                     break;
                 case "человечность":
@@ -430,12 +446,16 @@ public static class VampireNpcWizardParser
     /// <summary>
     /// Дефолты «Состояния» при сохранении: нетронутые Воля → 5,
     /// Человечность → 7 (книжный старт свежего вампира), Точки воли =
-    /// отображаемой Воле. Явно заданные поля не трогаются.
+    /// отображаемой Воле. Явно заданные поля не трогаются. Для человека:
+    /// Голода нет — 0 («Кровь не втягивается»), флаг IsHuman фиксируется
+    /// по выбранному режиму визарда.
     /// </summary>
     public static void FinalizeStateDefaults(VampireNpcWizardSession session)
     {
         var draft = session.Draft;
         var set = session.StateSet;
+
+        draft.IsHuman = session.IsHuman;
 
         var courage = GetVirtue(draft, VampireParameterCatalog.VirtueCourage);
         if (!set.Contains("воля"))
@@ -461,7 +481,15 @@ public static class VampireNpcWizardParser
 
         draft.Step5Finalized = true;
 
-        // Голод — книжный дефолт 1 уже в конструкторе; явно не трогаем.
+        // Голод: у вампира — книжный дефолт 1 (в конструкторе), явно
+        // заданное значение не трогается; у смертного голода нет — 0.
+        if (session.IsHuman)
+        {
+            draft.Hunger = 0;
+            // Смертному не принадлежат: клан и дисциплины.
+            if (!set.Contains("клан")) draft.Clan = "";
+            draft.Disciplines.Clear();
+        }
     }
 
     private static int GetVirtue(VampireCharacter draft, string key)

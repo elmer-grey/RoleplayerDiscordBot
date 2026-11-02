@@ -20,6 +20,8 @@ public enum VampireNpcWizardAction
     Flaws,
     /// <summary>Шаг 7: состояние (Воля/Голод/Человечность/Опыт/Здоровье).</summary>
     State,
+    /// <summary>Переключить создаваемое существо: вампир ↔ человек.</summary>
+    Kind,
     /// <summary>Сохранить NPC в хранилище (PlayerId = 0).</summary>
     Save,
     /// <summary>Отменить и выбросить черновик.</summary>
@@ -59,9 +61,18 @@ public static class VampireNpcWizardComponents
         => !string.IsNullOrEmpty(customId)
            && customId.StartsWith(Prefix + ":", StringComparison.Ordinal);
 
-    /// <summary>Меню из трёх рядов кнопок — все шаги разблокированы сразу.</summary>
-    public static MessageComponent Menu()
-        => new ComponentBuilder()
+    /// <summary>
+    /// Меню визарда — все шаги разблокированы сразу. В режиме «человек»
+    /// шаг «Дисциплины» скрыт (у смертного их нет), а кнопка переключения
+    /// показывает противоположный режим.
+    /// </summary>
+    public static MessageComponent Menu(bool isHuman = false)
+    {
+        var builder = new ComponentBuilder()
+            .WithButton(new ButtonBuilder()
+                .WithLabel(isHuman ? "🚶 Человек" : "🧛 Вампир")
+                .WithStyle(ButtonStyle.Success)
+                .WithCustomId(BuildId(VampireNpcWizardAction.Kind)))
             .WithButton(new ButtonBuilder()
                 .WithLabel("1️⃣ Имя и клан")
                 .WithStyle(ButtonStyle.Primary)
@@ -73,11 +84,15 @@ public static class VampireNpcWizardComponents
             .WithButton(new ButtonBuilder()
                 .WithLabel("3️⃣ Способности")
                 .WithStyle(ButtonStyle.Secondary)
-                .WithCustomId(BuildId(VampireNpcWizardAction.Abilities)))
-            .WithButton(new ButtonBuilder()
+                .WithCustomId(BuildId(VampireNpcWizardAction.Abilities)));
+        if (!isHuman)
+        {
+            builder.WithButton(new ButtonBuilder()
                 .WithLabel("4️⃣ Дисциплины")
                 .WithStyle(ButtonStyle.Secondary)
-                .WithCustomId(BuildId(VampireNpcWizardAction.Disciplines)))
+                .WithCustomId(BuildId(VampireNpcWizardAction.Disciplines)));
+        }
+        builder
             .WithButton(new ButtonBuilder()
                 .WithLabel("5️⃣ Достоинства")
                 .WithStyle(ButtonStyle.Secondary)
@@ -97,8 +112,9 @@ public static class VampireNpcWizardComponents
             .WithButton(new ButtonBuilder()
                 .WithLabel("❌ Отменить")
                 .WithStyle(ButtonStyle.Danger)
-                .WithCustomId(BuildId(VampireNpcWizardAction.Cancel)))
-            .Build();
+                .WithCustomId(BuildId(VampireNpcWizardAction.Cancel)));
+        return builder.Build();
+    }
 
     private static string ActionToString(VampireNpcWizardAction action) => action switch
     {
@@ -109,6 +125,7 @@ public static class VampireNpcWizardComponents
         VampireNpcWizardAction.Merits => "merits",
         VampireNpcWizardAction.Flaws => "flaws",
         VampireNpcWizardAction.State => "state",
+        VampireNpcWizardAction.Kind => "kind",
         VampireNpcWizardAction.Save => "save",
         VampireNpcWizardAction.Cancel => "cancel",
         _ => "unknown",
@@ -125,6 +142,7 @@ public static class VampireNpcWizardComponents
             case "merits": action = VampireNpcWizardAction.Merits; return true;
             case "flaws": action = VampireNpcWizardAction.Flaws; return true;
             case "state": action = VampireNpcWizardAction.State; return true;
+            case "kind": action = VampireNpcWizardAction.Kind; return true;
             case "save": action = VampireNpcWizardAction.Save; return true;
             case "cancel": action = VampireNpcWizardAction.Cancel; return true;
             default: action = VampireNpcWizardAction.Concept; return false;

@@ -42,6 +42,26 @@ public sealed class VampireCharacter
         [JsonPropertyName("playerId")]
         public ulong PlayerId { get; set; }
 
+    // ─── Категория сущности ────────────────────────────────────────────
+
+    /// <summary>
+    /// NPC: создан через <c>/v_stnpc</c>, никому не привязан. Из автодополнения
+    /// имён для игроков (<c>/v_show</c>, <c>/v_bind</c>, <c>/v_unbind</c>,
+    /// <c>/v_send</c>) скрыт, чтобы не раскрывать сценарные заготовки;
+    /// мастеру доступен в <c>/v_stlist</c> и <c>/v_stedit</c>
+    /// (решение владельца 2026-11-03).
+    /// </summary>
+    [JsonPropertyName("isNpc")]
+    public bool IsNpc { get; set; }
+
+    /// <summary>
+    /// Смертный человек (NPC, созданный в режиме «человек» визарда
+    /// <c>/v_stnpc</c>): без Голод, без клана и дисциплин. Голод такого листа
+    /// всегда 0 («Кровь не втягивается», как в /v_stroll с hunger:0).
+    /// </summary>
+    [JsonPropertyName("isHuman")]
+    public bool IsHuman { get; set; }
+
     /// <summary>Имя персонажа.</summary>
     [JsonPropertyName("characterName")]
     public string CharacterName { get; set; } = "";

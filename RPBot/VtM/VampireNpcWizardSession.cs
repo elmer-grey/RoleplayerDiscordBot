@@ -73,6 +73,12 @@ public sealed class VampireNpcWizardSession
     /// <summary>Какой ввод текста ждём. None → текстовый хук не активен.</summary>
     public VampireNpcWizardPrompt PendingPrompt { get; set; } = VampireNpcWizardPrompt.None;
 
+    /// <summary>
+    /// Режим визарда: false — вампир (по умолчанию), true — смертный человек.
+    /// Переключается кнопкой «🚶 Человек / 🧛 Вампир» на меню (решение владельца).
+    /// </summary>
+    public bool IsHuman { get; set; }
+
     /// <summary>Черновик персонажа-NPC. PlayerId = 0 — никому не привязан.</summary>
     public VampireCharacter Draft { get; set; }
 
@@ -91,6 +97,7 @@ public sealed class VampireNpcWizardSession
         {
             CharacterId = Guid.NewGuid(),
             PlayerId = 0,
+            IsNpc = true,
             PlayerName = "",
             Generation = 13,
             Hunger = 1,

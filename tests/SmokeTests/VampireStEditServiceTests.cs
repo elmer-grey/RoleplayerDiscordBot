@@ -86,12 +86,13 @@ public class VampireStEditServiceTests
     [Fact]
     public void Plan_Hunger_SetOutOfRange_Rejected()
     {
+        // 6 выходит за диапазон 0..5 (0 = без голода, добавлено для NPC-людей).
         var (err, req) = Build("голод", "установить", amount: 99);
         Assert.Null(err);
         var character = new VampireCharacter();
         var planOk = VampireStEditService.Plan(req!, character, out _);
         Assert.NotNull(planOk);
-        Assert.Contains("от 1 до 5", planOk!);
+        Assert.Contains("от 0 до 5", planOk!);
     }
 
     [Fact]

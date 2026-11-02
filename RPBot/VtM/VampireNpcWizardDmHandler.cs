@@ -41,7 +41,7 @@ public static class VampireNpcWizardDmHandler
     {
         var msg = await dm.SendMessageAsync(
             embed: BuildMenuEmbed(session, awaitingStep: null),
-            components: VampireNpcWizardComponents.Menu());
+            components: VampireNpcWizardComponents.Menu(session.IsHuman));
         session.DmChannel = dm;
         session.MenuMessageId = msg.Id;
         BotLogger.Info(LogCategory.System,
@@ -73,9 +73,44 @@ public static class VampireNpcWizardDmHandler
             case VampireNpcWizardAction.Cancel:
                 await HandleCancelButtonAsync(component, session);
                 return;
+            case VampireNpcWizardAction.Kind:
+                await HandleKindButtonAsync(component, session);
+                return;
             default:
                 await HandleStepButtonAsync(component, session, action);
                 return;
+        }
+    }
+
+    /// <summary>
+    /// Кнопка «🚶 Человек / 🧛 Вампир»: переключить создаваемое существо
+    /// (по умолчанию — вампир; решение владельца). Черновик остаётся.
+    /// </summary>
+    private static async Task HandleKindButtonAsync(
+        SocketMessageComponent component, VampireNpcWizardSession session)
+    {
+        lock (session.Gate)
+        {
+            session.IsHuman = !session.IsHuman;
+            session.PendingPrompt = VampireNpcWizardPrompt.None;
+        }
+
+        var mode = session.IsHuman ? "человека" : "вампира";
+        BotLogger.Info(LogCategory.System,
+            $"[v_npc][KIND] user={session.UserId} guild={session.GuildId} now={mode}");
+
+        try
+        {
+            await component.UpdateAsync(props =>
+            {
+                props.Embed = BuildMenuEmbed(session, awaitingStep: null);
+                props.Components = VampireNpcWizardComponents.Menu(session.IsHuman);
+            });
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[v_npc] Переключение вида: меню не обновилось: {ex.Message}");
         }
     }
 
@@ -107,7 +142,7 @@ public static class VampireNpcWizardDmHandler
             await component.UpdateAsync(props =>
             {
                 props.Embed = BuildMenuEmbed(session, awaitingStep: stepName);
-                props.Components = VampireNpcWizardComponents.Menu();
+                props.Components = VampireNpcWizardComponents.Menu(session.IsHuman);
             });
         }
         catch (Exception ex)
@@ -121,7 +156,7 @@ public static class VampireNpcWizardDmHandler
         {
             var dm = session.DmChannel ?? await component.User.CreateDMChannelAsync();
             session.DmChannel = dm;
-            var prompt = await dm.SendMessageAsync(PromptText(promptKind));
+            var prompt = await dm.SendMessageAsync(PromptText(promptKind, session.IsHuman));
             WizardMessageCleaner.ScheduleAsync(prompt, PromptLifetimeSeconds);
         }
         catch (Exception ex)
@@ -326,7 +361,8 @@ public static class VampireNpcWizardDmHandler
             case VampireNpcWizardPrompt.Concept:
             {
                 var error = VampireNpcWizardParser.ParseConcept(
-                    text, out var name, out var clan, out var bio);
+                    text, out var name, out var clan, out var bio,
+                    isHuman: session.IsHuman);
                 if (error != null) return error;
                 draft.CharacterName = name!;
                 if (clan != null) draft.Clan = clan;
@@ -377,7 +413,7 @@ public static class VampireNpcWizardDmHandler
             case VampireNpcWizardPrompt.State:
             {
                 var parsed = new VampireNpcParsedState();
-                VampireNpcWizardParser.ParseState(text, parsed);
+                VampireNpcWizardParser.ParseState(text, parsed, isHuman: session.IsHuman);
                 if (parsed.HasErrors) return FormatErrors(parsed.Errors);
                 VampireNpcWizardParser.ApplyState(parsed, draft);
                 var keys = VampireNpcWizardParser.ExplicitStateKeys(parsed);
@@ -422,7 +458,7 @@ public static class VampireNpcWizardDmHandler
             await menu.ModifyAsync(props =>
             {
                 props.Embed = BuildMenuEmbed(session, awaitingStep: null);
-                props.Components = VampireNpcWizardComponents.Menu();
+                props.Components = VampireNpcWizardComponents.Menu(session.IsHuman);
             });
         }
         catch (Exception ex)
@@ -461,20 +497,26 @@ public static class VampireNpcWizardDmHandler
     /// <summary>Embed меню-визарда: инструкция + сводка черновика.</summary>
     public static Embed BuildMenuEmbed(VampireNpcWizardSession session, string? awaitingStep)
     {
+        var modeLine = session.IsHuman
+            ? "Сейчас создаёшь **смертного человека**: клан, дисциплины и Голод неприменимы."
+            : "Сейчас создаёшь **вампира**. Меняется кнопкой «🧛 Вампир / 🚶 Человек».";
         var description = "Упрощённый визард NPC: **без ограничений** — можно ставить " +
             "больше 3 точек в навыках, больше 3 в дисциплинах, пропуская любые шаги. " +
             "Жми кнопку шага, затем пришли текст в ЛС.\n" +
+            modeLine + "\n" +
             "Готовый NPC сохраняется хранилищем сервера **без привязки к игроку**.\n";
         if (awaitingStep != null)
             description += $"\n⏳ **Жду текст в ЛС — шаг «{awaitingStep}»**.";
 
         var eb = new EmbedBuilder
         {
-            Title = "🧛 Создание NPC",
+            Title = session.IsHuman ? "🚶 Создание NPC-человека" : "🧛 Создание NPC-вампира",
             Description = description,
             Color = VampireSheetEmbed.DefaultColor,
         };
-        eb.WithFooter("VtM V20 · NPC-визард · дефолты: Голод 1, Воля 5, Человечность 7");
+        eb.WithFooter(session.IsHuman
+            ? "VtM V20 · смертный NPC · Голод нет · дефолты: Воля 5, Человечность 7"
+            : "VtM V20 · NPC-визард · дефолты: Голод 1, Воля 5, Человечность 7");
 
         eb.AddField(BuildSummaryField(session));
         return eb.Build();
@@ -490,8 +532,15 @@ public static class VampireNpcWizardDmHandler
 
             var name = (draft.CharacterName ?? "").Trim();
             sb.Append("👤 Имя: ").AppendLine(name.Length > 0 ? name : "_не задано_");
-            sb.Append("🧛 Клан: ")
-              .AppendLine((draft.Clan ?? "").Trim().Length > 0 ? draft.Clan!.Trim() : "_не задан_");
+            if (session.IsHuman)
+            {
+                sb.AppendLine("🚶 Вид: смертный человек");
+            }
+            else
+            {
+                sb.Append("🧛 Клан: ")
+                  .AppendLine((draft.Clan ?? "").Trim().Length > 0 ? draft.Clan!.Trim() : "_не задан_");
+            }
             if ((draft.Bio ?? "").Length > 0)
             {
                 var bio = draft.Bio!.Trim();
@@ -517,7 +566,7 @@ public static class VampireNpcWizardDmHandler
                     ? string.Join(", ", abilities.Select(t => $"{t.n} {t.Item2}"))
                     : "_не заданы_");
 
-            if (draft.Disciplines.Count > 0)
+            if (!session.IsHuman && draft.Disciplines.Count > 0)
                 sb.Append("🩸 Дисциплины: ").AppendLine(string.Join(", ",
                     draft.Disciplines.Select(kv => $"{kv.Key} {kv.Value}")));
             if (draft.Merits.Count > 0)
@@ -528,12 +577,21 @@ public static class VampireNpcWizardDmHandler
                     draft.Flaws.Select(kv => $"{kv.Key} {kv.Value}")));
 
             var healthLine = VampireTableEmbed.BuildHealthLine(draft);
-            sb.Append("⚙️ Состояние: Воля ")
-              .Append(VampireFinishingResolver.ComputeWillpower(draft))
-              .Append(", Голод ").Append(draft.Hunger)
-              .Append(", Человечность ")
-              .Append(VampireFinishingResolver.ComputeHumanity(draft))
-              .AppendLine();
+            if (session.IsHuman)
+            {
+                sb.Append("⚙️ Состояние: Воля ")
+                  .Append(VampireFinishingResolver.ComputeWillpower(draft))
+                  .AppendLine();
+            }
+            else
+            {
+                sb.Append("⚙️ Состояние: Воля ")
+                  .Append(VampireFinishingResolver.ComputeWillpower(draft))
+                  .Append(", Голод ").Append(draft.Hunger)
+                  .Append(", Человечность ")
+                  .Append(VampireFinishingResolver.ComputeHumanity(draft))
+                  .AppendLine();
+            }
             sb.AppendLine(healthLine);
 
             var value = sb.ToString();
@@ -549,11 +607,15 @@ public static class VampireNpcWizardDmHandler
     }
 
     /// <summary>Текст подсказки для шага (отправляется обычным сообщением в DM).</summary>
-    internal static string PromptText(VampireNpcWizardPrompt prompt)
+    internal static string PromptText(VampireNpcWizardPrompt prompt, bool isHumanPrompt = false)
     {
         switch (prompt)
         {
             case VampireNpcWizardPrompt.Concept:
+                if (isHumanPrompt)
+                    return "Пришли имя создателя и краткое описание смертного:\n" +
+                        "первая строка — **имя**, со второй — био (у человека клана нет).\n\n" +
+                        "Пример:\n```\nМария Ковач\nПатологоанатом городского морга, знает дежурного копа\n```";
                 return "Пришли имя и клан одним сообщением:\n" +
                     "первая строка — **имя**, вторая — **клан** (допустимы «—» или " +
                     "«без клана»), весь остальной текст — био.\n\n" +
@@ -583,10 +645,20 @@ public static class VampireNpcWizardDmHandler
                     "Пример:\n```\nМедленная закалка врагов 1, Дурная слава 2\n```\n" +
                     $"Ранг — от 0 до {VampireNpcWizardParser.MaxMfRank} (0 — удалить).";
             case VampireNpcWizardPrompt.State:
+                if (isHumanPrompt)
+                    return "Перечисли поля состояния смертного — что нужно, остальное возьмут дефолты:\n" +
+                        "• **Воля** n — постоянная Воля\n" +
+                        "• **Точки воли** n — текущий запас (по умолчанию = Воля)\n" +
+                        "• **Человечность** n — мораль смертного (опционально)\n" +
+                        "• **Опыт** n\n" +
+                        "• **Здоровье лёгкий/тяжёлый/губительный** n — отметки урона\n\n" +
+                        "Пример:\n```\nВоля 4, Опыт 0\nЗдоровье лёгкий 2\n```\n" +
+                        "Дефолты без ввода: Воля 5 · Опыт 0 · шкала пуста. Голод смертному не нужен.";
                 return "Перечисли поля состояния — что нужно, остальное возьмут книжные дефолты:\n" +
                     "• **Воля** n — постоянная Воля (бонус над Смелостью)\n" +
                     "• **Точки воли** n — текущий запас (по умолчанию = Воля)\n" +
-                    "• **Голод** 1–5 · **Человечность** n · **Опыт** n\n" +
+                    "• **Голод** 0–5 (0 = без голода: кровавых пометок нет; 1–5 — механика Зверя)\n" +
+                    "• **Человечность** n · **Опыт** n\n" +
                     "• **Совесть** n, **Самоконтроль** n, **Смелость** n — добродетели\n" +
                     "• **Здоровье лёгкий/тяжёлый/губительный** n — отметки урона\n\n" +
                     "Пример:\n```\nВоля 7, Голод 2, Человечность 6\nСовесть 2, Самоконтроль 2, Смелость 3\nЗдоровье лёгкий 2\n```\n" +

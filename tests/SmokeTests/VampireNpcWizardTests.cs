@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Discord;
 using RPBot.VtM;
 using Xunit;
 
@@ -228,17 +229,33 @@ public class VampireNpcWizardTests
     }
 
     [Fact]
-    public void State_HungerRange_Strict1to5()
+    public void State_HungerRange_ZeroAllowedForVampire()
     {
+        // 0 допустим у вампиров в особых ситуациях (решение владельца) —
+        // столько же кровавых пометок, как в /v_stroll с hunger:0.
         var zero = new VampireNpcParsedState();
         VampireNpcWizardParser.ParseState("голод 0", zero);
-        Assert.True(zero.HasErrors);
-        Assert.Null(zero.Hunger);
+        Assert.False(zero.HasErrors);
+        Assert.Equal(0, zero.Hunger);
 
         var five = new VampireNpcParsedState();
         VampireNpcWizardParser.ParseState("голод 5", five);
         Assert.False(five.HasErrors);
         Assert.Equal(5, five.Hunger);
+
+        var six = new VampireNpcParsedState();
+        VampireNpcWizardParser.ParseState("голод 6", six);
+        Assert.True(six.HasErrors);
+        Assert.Null(six.Hunger);
+    }
+
+    [Fact]
+    public void State_Hunger_RejectedForHuman()
+    {
+        var parsed = new VampireNpcParsedState();
+        VampireNpcWizardParser.ParseState("голод 3", parsed, isHuman: true);
+        Assert.True(parsed.HasErrors);
+        Assert.Null(parsed.Hunger);
     }
 
     [Fact]
@@ -464,6 +481,92 @@ public class VampireNpcWizardTests
         Assert.NotEqual(7, VampireFinishingResolver.ComputeHumanity(session.Draft));
     }
 
+    [Fact]
+    public void Finalize_HumanDefaults_NoHungerNoClanNoDisciplines()
+    {
+        var session = NewSession();
+        session.IsHuman = true;
+        session.Draft.Disciplines["Доминирование"] = 1;
+        VampireNpcWizardParser.FinalizeStateDefaults(session);
+        var draft = session.Draft;
+        Assert.True(draft.IsHuman);
+        Assert.True(draft.IsNpc);
+        Assert.Equal(0, draft.Hunger);
+        Assert.Equal("", draft.Clan);
+        Assert.Empty(draft.Disciplines);
+        Assert.Equal(5, VampireFinishingResolver.ComputeWillpower(draft));
+    }
+
+    [Fact]
+    public void Concept_HumanMode_SingleLine_AllIsName()
+    {
+        var err = VampireNpcWizardParser.ParseConcept(
+            "Мария Ковач",
+            out var name, out var clan, out var bio, isHuman: true);
+        Assert.Null(err);
+        Assert.Equal("Мария Ковач", name);
+        Assert.Equal("", clan);
+        Assert.Null(bio);
+    }
+
+    [Fact]
+    public void Concept_HumanMode_TwoLines_WholeTextIsBio()
+    {
+        var err = VampireNpcWizardParser.ParseConcept(
+            "Мария Ковач\nСтарший врач. Выхода из города ищет не ради страха — ради долга.",
+            out var name, out var clan, out var bio, isHuman: true);
+        Assert.Null(err);
+        Assert.Equal("Мария Ковач", name);
+        Assert.Equal("", clan);
+        Assert.Equal("Старший врач. Выхода из города ищет не ради страха — ради долга.", bio);
+    }
+
+    // ── Компоненты меню ──────────────────────────────────────────────
+
+    [Fact]
+    public void Components_KindId_RoundTrips()
+    {
+        var cid = VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Kind);
+        Assert.Equal("vtm_npc:kind", cid);
+        Assert.True(VampireNpcWizardComponents.IsOurButton(cid));
+        Assert.True(VampireNpcWizardComponents.TryParse(cid, out var parsed));
+        Assert.Equal(VampireNpcWizardAction.Kind, parsed);
+    }
+
+    [Fact]
+    public void Menu_VampireMode_ShowsDisciplines()
+    {
+        var menu = VampireNpcWizardComponents.Menu(isHuman: false);
+        var labels = menu.Components
+            .OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components.OfType<ButtonComponent>())
+            .ToList();
+
+        var allIds = labels.Select(b => b.CustomId).ToList();
+        Assert.Contains(VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Disciplines), allIds);
+        Assert.Equal("🧛 Вампир", labels.First(b =>
+            b.CustomId == VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Kind)).Label);
+    }
+
+    [Fact]
+    public void Menu_HumanMode_HidesDisciplines()
+    {
+        var menu = VampireNpcWizardComponents.Menu(isHuman: true);
+        var buttons = menu.Components
+            .OfType<ActionRowComponent>()
+            .SelectMany(r => r.Components.OfType<ButtonComponent>())
+            .ToList();
+
+        var allIds = buttons.Select(b => b.CustomId).ToList();
+        Assert.DoesNotContain(VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Disciplines), allIds);
+        Assert.Equal("🚶 Человек", buttons.First(b =>
+            b.CustomId == VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Kind)).Label);
+        // Все остальные шаги (кроме дисциплин) остаются доступны при человеке.
+        Assert.Contains(VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Concept), allIds);
+        Assert.Contains(VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.State), allIds);
+        Assert.Contains(VampireNpcWizardComponents.BuildId(VampireNpcWizardAction.Save), allIds);
+    }
+
     // ── Реестр сессий ────────────────────────────────────────────────
 
     [Fact]
@@ -510,6 +613,8 @@ public class VampireNpcWizardTests
         Assert.Equal("", draft.PlayerName);
         Assert.Equal(13, draft.Generation);
         Assert.Equal(1, draft.Hunger);
+        Assert.True(draft.IsNpc);
+        Assert.False(draft.IsHuman);
         Assert.NotEqual(Guid.Empty, draft.CharacterId);
     }
 }
