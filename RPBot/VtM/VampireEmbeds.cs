@@ -6,7 +6,7 @@ namespace RPBot;
 /// <summary>
 /// Общие конструкторы embed-ов для VtM (проверка совести, трата воли и т. п.).
 /// Вынесены из <see cref="VampireCommands"/> для повторного использования
-/// дочерними хендлерами и unit-тестами.
+/// дочерними хэндлерами и unit-тестами.
 /// </summary>
 internal static class VampireEmbeds
 {

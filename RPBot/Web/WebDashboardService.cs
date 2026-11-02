@@ -624,7 +624,7 @@ namespace RPBot.Web
                 // ожидания дольше микросекунд.
                 private readonly ManualResetEventSlim _streamSignal = new(false);
 
-                // Подписчики стрима: на каждого — свой снепшот логов и ссылка на writer.
+                // Подписчики стрима: на каждого — свой снапшот логов и ссылка на writer.
                 private readonly object _streamsLock = new();
                 private readonly Dictionary<Guid, StreamSubscription> _streams = new();
 

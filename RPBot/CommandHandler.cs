@@ -17,7 +17,7 @@ namespace RPBot
 
         private static BotUI? _ui;
 
-                // 👇 ДЛЯ РАСЧЕТА ВРЕМЕНИ
+                // 👇 ДЛЯ РАСЧЁТА ВРЕМЕНИ
                 private DateTime _registrationStartTime;
 
         public CommandHandler(DiscordSocketClient client, List<ulong> guildIDs)

@@ -13,7 +13,7 @@ namespace RPBot.VtM;
 /// <remarks>
 /// <para>Это тонкий слой: вся логика состояния — в
 /// <see cref="VampireWizardSession"/>, вся валидация — в
-/// <see cref="VampireCreateResolver"/>. Хендлер только:</para>
+/// <see cref="VampireCreateResolver"/>. хэндлер только:</para>
 /// <list type="bullet">
 /// <item>строит текст + кнопки по текущему шагу;</item>
 /// <item>отправляет / редактирует DM-сообщение;</item>
@@ -948,7 +948,7 @@ public static class VampireWizardDmHandler
         /// <remarks>
         /// НЕ меняет <c>session.Step</c> (в отличие от <c>RenderXxxStepAsync</c>):
         /// диспетчер выбирает уже установленный шаг. Если шаг неизвестен или
-        /// выходит за ожидаемый диапазон — фолбек на Concept (без потери Draft).
+        /// выходит за ожидаемый диапазон — фоллбэк на Concept (без потери Draft).
         /// </remarks>
         public static async Task RenderCurrentStepAsync(
             IMessageChannel dmChannel,

@@ -267,7 +267,7 @@ public static class VampireRollChannelPublisher
         {
             if (extraAttachments is { Count: > 0 } && extraAttachments[0].Stream is { CanRead: true })
             {
-                // Стрит кубов идёт вложением самого ответа команды:
+                // Стрип кубов идёт вложением самого ответа команды:
                 // WithImageUrl("attachment://v_roll_strip.png") из
                 // BuildRollEmbed резолвится в этом же сообщении.
                 if (command.HasResponded)
@@ -405,7 +405,7 @@ public static class VampireRollChannelPublisher
     /// + <c>SendFilesAsync</c> (отдельное PNG-сообщение). В ленте
     /// висела «гирлянда» картинок — на каждый reroll новая. Теперь PNG
     /// встраивается прямо в embed через <c>attachment://</c>, и в канале
-    /// остаётся одно сообщение-кубок, которое просто обновляется.</para>
+    /// остаётся одно сообщение-бросок, которое просто обновляется.</para>
     /// </remarks>
     public static async Task<bool> ReplaceEmbedAndSendAttachmentsAsync(
         IUserMessage targetMessage,

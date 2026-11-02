@@ -1,4 +1,4 @@
-﻿using Discord;
+using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using RPBot;
@@ -25,7 +25,7 @@ namespace RPBot
                     "> `/help_gs` - Помощь по управлению игровыми сессиями\n" +
                     "> `/help_predict` - Помощь по прогнозам и костяшкам\n" +
                     "> `/serverinfo` - Показывает информацию о сервере\n" +
-                    "> `/bug_report [сообщение]` - Отправка отчета об ошибке или предложения")
+                    "> `/bug_report [сообщение]` - Отправка отчёта об ошибке или предложения")
                 .AddField("🛠 Модерация и настройки",
                     "> `/open_chat [категория]` - Открывает доступ писать и перемещает в указанную категорию *(только для мастеров)*\n" +
                     "> `/close_chat [причина]` - Архивирует чат и закрывает доступ писать *(только для мастеров)*\n" +
@@ -241,7 +241,7 @@ namespace RPBot
 
             if (string.IsNullOrWhiteSpace(input))
             {
-                await command.RespondAsync("Пожалуйста, укажите сообщение для отчета об ошибке.");
+                await command.RespondAsync("Пожалуйста, укажите сообщение для отчёта об ошибке.");
                 return;
             }
 
@@ -275,7 +275,7 @@ namespace RPBot
 
             IncrementBugReportCounter();
 
-            await command.RespondAsync("Ваш отчет об ошибке был успешно отправлен!", ephemeral: true);
+            await command.RespondAsync("Ваш отчёт об ошибке был успешно отправлен!", ephemeral: true);
         }
 
         private void IncrementBugReportCounter()

@@ -9,7 +9,7 @@ namespace RPBot;
 
 /// <summary>
 /// Общие приватные хелперы для обработчиков VtM-команд.
-/// Вынесены из <see cref="VampireCommands"/>, чтобы дочерние хендлеры
+/// Вынесены из <see cref="VampireCommands"/>, чтобы дочерние хэндлеры
 /// (Bind/Unbind/Diablerie/Morality/Experience) могли ими пользоваться
 /// без копирования.
 /// </summary>

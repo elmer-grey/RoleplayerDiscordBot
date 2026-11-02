@@ -130,7 +130,7 @@ public static class WizardDeleteLedger
     }
 
     /// <summary>
-    /// Довчистка при старте: удалить все сообщения из журнала (их задачи
+    /// Дочистка при старте: удалить все сообщения из журнала (их задачи
     /// удаления были потеряны при перезапуске процесса) и очистить файл.
     /// Ждёт подключения шлюза (до 30 c), безопасно игнорирует ошибки.
     /// </summary>
@@ -162,20 +162,20 @@ public static class WizardDeleteLedger
             catch (Exception ex)
             {
                 BotLogger.Info(LogCategory.System,
-                    $"[DeleteLedger] Довчистка: сообщение {e.mid} в канале {e.ch} не удалено ({ex.GetType().Name}: {ex.Message})");
+                    $"[DeleteLedger] Дочистка: сообщение {e.mid} в канале {e.ch} не удалено ({ex.GetType().Name}: {ex.Message})");
             }
         }
 
         lock (Gate)
         {
-            // Снимаем только обработанные записи: во время довчистки воркер
+            // Снимаем только обработанные записи: во время дочистки воркер
             // успевает зарегистрировать новые (живой процесс продолжает работу).
             var entries = Load();
             entries.RemoveAll(e => pending.Any(p => p.ch == e.ch && p.mid == e.mid));
             Save(entries);
         }
         BotLogger.Info(LogCategory.System,
-            $"[DeleteLedger] Довчистка после старта: удалено {done}/{pending.Count} не-ephemeral ack-сообщений ЛС.");
+            $"[DeleteLedger] Дочистка после старта: удалено {done}/{pending.Count} не-ephemeral ack-сообщений ЛС.");
     }
 
     private static async Task<IMessage?> TryGetMessageAsync(IDiscordClient client, Entry e)
