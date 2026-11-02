@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -166,7 +166,7 @@ public static class VampireWizardCrashRecoveryService
         // Авторизация: только владелец сессии может нажать кнопку.
         if (component.User.Id != playerId)
         {
-            await component.RespondAsync("Эта кнопка не для тебя.", ephemeral: component.IsDmInteraction()).ConfigureAwait(false);
+            await component.RespondAsync("Эта кнопка не для тебя.", ephemeral: !component.IsDmInteraction()).ConfigureAwait(false);
             return true;
         }
 

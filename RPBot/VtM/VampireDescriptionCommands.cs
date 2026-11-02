@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -26,25 +26,25 @@ public sealed class VampireDescriptionCommands
         if (!VampireDescriptionComponents.TryParse(component.Data.CustomId,
                 out var action, out var charId))
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать кнопку описания.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("⚠️ Не удалось разобрать кнопку описания.", ephemeral: !component.IsDmInteraction());
             return;
         }
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
         if (resolvedGuildId == 0)
         {
-            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: !component.IsDmInteraction());
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await component.RespondAsync("❌ Чарник не найден.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("❌ Чарник не найден.", ephemeral: !component.IsDmInteraction());
             return;
         }
         if (character.PlayerId != component.User.Id)
         {
-            await component.RespondAsync("⚠️ Только владелец чарника может изменять описание.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("⚠️ Только владелец чарника может изменять описание.", ephemeral: !component.IsDmInteraction());
             return;
         }
 
@@ -70,7 +70,7 @@ public sealed class VampireDescriptionCommands
                 return;
 
             default:
-                await component.RespondAsync("❓ Неизвестное действие.", ephemeral: component.IsDmInteraction());
+                await component.RespondAsync("❓ Неизвестное действие.", ephemeral: !component.IsDmInteraction());
                 return;
         }
     }
@@ -100,7 +100,7 @@ public sealed class VampireDescriptionCommands
             try { BotLogger.Warn(LogCategory.Discord, $"[AvatarChange] DM open failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
             await component.RespondAsync(
                 "❌ Не удалось открыть ЛС. Проверьте, что ЛС у бота разрешены.",
-                ephemeral: component.IsDmInteraction());
+                ephemeral: !component.IsDmInteraction());
             return;
         }
 
@@ -120,13 +120,13 @@ public sealed class VampireDescriptionCommands
             try { BotLogger.Warn(LogCategory.Discord, $"[AvatarChange] SendMessage failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
             await component.RespondAsync(
                 "❌ Не удалось отправить подсказку в ЛС.",
-                ephemeral: component.IsDmInteraction());
+                ephemeral: !component.IsDmInteraction());
             return;
         }
 
         await component.RespondAsync(
             "📨 Открыл ЛС. Пришлите туда новую аватарку или «нет» для очистки.",
-            ephemeral: component.IsDmInteraction());
+            ephemeral: !component.IsDmInteraction());
     }
 
     /// <summary>
@@ -161,7 +161,7 @@ public sealed class VampireDescriptionCommands
             try { BotLogger.Warn(LogCategory.Discord, $"[BioEdit] DM open failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
             await component.RespondAsync(
                 "❌ Не удалось открыть ЛС. Проверьте, что ЛС у бота разрешены.",
-                ephemeral: component.IsDmInteraction());
+                ephemeral: !component.IsDmInteraction());
             return;
         }
 
@@ -187,13 +187,13 @@ public sealed class VampireDescriptionCommands
             try { BotLogger.Warn(LogCategory.Discord, $"[BioEdit] SendMessage failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
             await component.RespondAsync(
                 "❌ Не удалось отправить подсказку в ЛС.",
-                ephemeral: component.IsDmInteraction());
+                ephemeral: !component.IsDmInteraction());
             return;
         }
 
         await component.RespondAsync(
             "📨 Открыл ЛС. Пришлите туда новый текст.",
-            ephemeral: component.IsDmInteraction());
+            ephemeral: !component.IsDmInteraction());
     }
 
     /// <summary>

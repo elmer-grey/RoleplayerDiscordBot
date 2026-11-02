@@ -150,7 +150,7 @@ public sealed class VampireCommands
             {
                 try
                 {
-                    await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                    await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                     interactionAlive = true;
                 }
                 catch (Discord.Net.HttpException dex)
@@ -981,7 +981,7 @@ public sealed class VampireCommands
                                                         // и игрок видит «Приложение не ответило вовремя».
                                                         // Тот же фикс, что уже применён к SelectMenu Шага 5
                                                         // и VirtueSelect (см. files/vtm-step43-and-step5-timeout-fixes-checkpoint.md).
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         await CommitDraftAsync(component, session);
                                                         // ВАЖНО: устанавливаем sub-step ДО Render, чтобы
                                                         // даже при ошибке SendMessageAsync состояние
@@ -1028,7 +1028,7 @@ public sealed class VampireCommands
                                                         // гарантированно сжигало 3-сек окно Discord на медленном DM
                                                         // и игрок видел «Приложение не ответило вовремя» при
                                                         // завершении Шага 4.3.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         await CommitDraftAsync(component, session);
                                                         // ВАЖНО: сначала фиксируем состояние сессии,
                                                         // иначе при ошибке Render может остаться
@@ -1099,7 +1099,7 @@ public sealed class VampireCommands
                                                                                                             await component.FollowupEphemeralAsync("⚠️ Заморозка Шага 5 доступна только из Шага 5.", delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                                         if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
                                                                                                         {
                                                                                                             await component.FollowupEphemeralAsync("🔒 Шаг 5 уже заморожен.", delaySeconds: 3);
@@ -1143,7 +1143,7 @@ public sealed class VampireCommands
                                                         // CommitDraftAsync + CreateDMChannelAsync + RenderFinishingStepAsync
                                                         // уходят за 3 секунды на медленном DM. Раньше этот
                                                         // обработчик зависал с «Приложение не ответило вовремя».
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         lock (session.Gate)
                                                         {
                                                             VampireFinishingResolver.ResetFreebies(session.Draft);
@@ -1190,7 +1190,7 @@ public sealed class VampireCommands
                                                 case VampireWizardAction.CancelResetFinishing:
                                                     {
                                                         // Ничего не сбрасываем, просто перерисовываем текущий экран.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         await CommitDraftAsync(component, session);
                                                         try
                                                         {
@@ -1239,7 +1239,7 @@ public sealed class VampireCommands
                                                                                                             await component.FollowupEphemeralAsync($"⚠️ Некорректный ключ: {key}", delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                                         var kind = parts[0];
                                                                                                         var name = parts[1];
                                                                                                         VampireMeritsFlawsResolver.Decision dec;
@@ -1340,7 +1340,7 @@ public sealed class VampireCommands
                                                                                                             await component.FollowupEphemeralAsync("⚠️ Сброс Шага 5.1 доступен только из Шага 5.1.", delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                                         lock (session.Gate)
                                                                                                         {
                                                                                                             // Полная очистка Шага 5.1. После этого
@@ -1406,7 +1406,7 @@ public sealed class VampireCommands
                                                                                                             await component.FollowupEphemeralAsync("⚠️ Переход доступен только с Шага 5.1.", delaySeconds: 3);
                                                                                                             return;
                                                                                                         }
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                                         await CommitDraftAsync(component, session);
                                                                                                         lock (session.Gate)
                                                                                                         {
@@ -1441,7 +1441,7 @@ public sealed class VampireCommands
                                                                                                         // только выбор ДиН на Шаге 5.1. Иначе игрок застревает
                                                                                                         // на 5.2 без возможности перейти к 5.1 / 4.3 / завершению.
                                                                                                         // См. bug-freeze-blocks-5-1-nav.
-                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                                         await CommitDraftAsync(component, session);
                                                                                                         lock (session.Gate)
                                                                                                         {
@@ -1494,7 +1494,7 @@ public sealed class VampireCommands
 
                                                         // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
                                                         // GetMessageAsync + ModifyAsync уходят за 3 секунды на медленном DM.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
 
                                                         // П.3 баг-репорта: «внешний вид листа» (черновой/превью)
                                                         // публикуется ОТДЕЛЬНЫМ сообщением, а сообщение Шага 5.2
@@ -1600,7 +1600,7 @@ public sealed class VampireCommands
                                                         // DeferAsync первым — иначе CreateDMChannelAsync +
                                                         // RenderConceptStepAsync зависают на медленном DM
                                                         // (см. фикс ConfirmResetFinishing).
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         lock (session.Gate)
                                                         {
                                                             VampireFinishingResolver.UnconfirmStep5(session.Draft);
@@ -1663,7 +1663,7 @@ public sealed class VampireCommands
                                                                                             return;
                                                                                         }
                                                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                                                         await CommitDraftAsync(component, session);
                                                                                         // Шаг 5.1 → 4.3: выбросить текущий экран Шага 5.1
                                                                                         // не нужен — бот снова отрисует Шаг 4.3 на том же
@@ -1710,7 +1710,7 @@ public sealed class VampireCommands
                                                             return;
                                                         }
                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         lock (session.Gate)
                                                         {
                                                             session.FreebieCascadeStep = VampireFreebieCascadeStep.Target;
@@ -1737,7 +1737,7 @@ public sealed class VampireCommands
                                                             return;
                                                         }
                                                         // DeferAsync первым — см. фикс ConfirmResetFinishing.
-                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                                                         // Возврат с поля (Step 3) на подгруппу (Step 2) — только для Attribute/Ability.
                                                         bool hasSubgroup = session.FinishingTarget == VampireFinishingResolver.FreebieTarget.Attribute
                                                             || session.FinishingTarget == VampireFinishingResolver.FreebieTarget.Ability;
@@ -2459,7 +2459,7 @@ public sealed class VampireCommands
         try
         {
             if (!component.HasResponded)
-                await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                await component.DeferAsync(ephemeral: !component.IsDmInteraction());
         }
         catch
         {
@@ -3154,7 +3154,7 @@ public sealed class VampireCommands
         {
             try
             {
-                await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                await component.DeferAsync(ephemeral: !component.IsDmInteraction());
             }
             catch (Discord.Net.HttpException dex)
                 when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
@@ -3579,7 +3579,7 @@ public sealed class VampireCommands
                 // DeferAsync ДО sync — иначе sync с открытыми DM-блоками + UpsertAsync
                 // на медленном канале уходят за 3 сек и interaction падает с
                 // «Приложение не отвечает» (баг 13/14: кнопка работает через раз).
-                if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                 character.WillpowerPoints = current - 1;
                 await storage.UpsertAsync(character);
                 // Раньше использовался RequestDebounceAsync (1.5 с задержка) — из-за
@@ -3600,7 +3600,7 @@ public sealed class VampireCommands
                         $"ℹ️ Запас воли уже полный: {current} / {ceiling}.", delaySeconds: 3);
                     return;
                 }
-                if (!component.HasResponded) await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                 character.WillpowerPoints = current + 1;
                 await storage.UpsertAsync(character);
                 await VampireSyncHelper.RequestImmediateSyncAsync(
@@ -3635,7 +3635,7 @@ public sealed class VampireCommands
         // DeferAsync первым делом — sync пишет в Discord по сети и легко
         // уходит за 3 секунды, тогда без defer будет «Приложение не отвечает».
         bool deferred = false;
-        try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
+        try { await component.DeferAsync(ephemeral: !component.IsDmInteraction()); deferred = true; }
         catch { deferred = false; }
 
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
@@ -3934,7 +3934,7 @@ public sealed class VampireCommands
         SocketMessageComponent component, bool deferred, string text)
     {
         if (!deferred) return;
-        try { await component.FollowupAsync(text, ephemeral: component.IsDmInteraction()); }
+        try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
         catch { /* token expired / unknown interaction */ }
     }
 
@@ -3973,7 +3973,7 @@ public sealed class VampireCommands
             if (!await TrySettleAsync(component, "Отменено — заявка снята."))
             {
                 bool deferred = false;
-                try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
+                try { await component.DeferAsync(ephemeral: !component.IsDmInteraction()); deferred = true; }
                 catch { deferred = false; }
                 await SafeFollowup(component, deferred, "Отменено — заявка снята.");
             }
@@ -3989,7 +3989,7 @@ public sealed class VampireCommands
             if (!await TrySettleAsync(component, notFound))
             {
                 bool deferred = false;
-                try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferred = true; }
+                try { await component.DeferAsync(ephemeral: !component.IsDmInteraction()); deferred = true; }
                 catch { deferred = false; }
                 await SafeFollowup(component, deferred, notFound);
             }
@@ -4006,7 +4006,7 @@ public sealed class VampireCommands
         {
             // Фолбэк (ephemeral-правка не прошла): старый путь — defer +
             // результат отдельным сообщением.
-            try { await component.DeferAsync(ephemeral: component.IsDmInteraction()); deferredFallback = true; }
+            try { await component.DeferAsync(ephemeral: !component.IsDmInteraction()); deferredFallback = true; }
             catch { deferredFallback = false; }
         }
 
@@ -4080,7 +4080,7 @@ public sealed class VampireCommands
         {
             // Редкий фолбэк: @original недоступен (сообщение удалено) —
             // отдельным сообщением: лучше так, чем потерять результат.
-            try { await component.FollowupAsync(text, ephemeral: component.IsDmInteraction()); }
+            try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
             catch { /* и это не прошло — взаимодействие уже ACK-нуто */ }
         }
     }

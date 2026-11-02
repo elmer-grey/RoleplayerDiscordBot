@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Discord;
@@ -29,7 +29,7 @@ internal sealed class VampireSoakCommands
         if (!VampireHealthComponents.TryParse(component.Data.CustomId, out var action, out var charId)
             || action != HealthAction.SoakOpen)
         {
-            await component.RespondAsync("⚠️ Не удалось разобрать кнопку поглощения.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("⚠️ Не удалось разобрать кнопку поглощения.", ephemeral: !component.IsDmInteraction());
             return;
         }
         var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId);
@@ -37,20 +37,20 @@ internal sealed class VampireSoakCommands
         {
             await component.RespondAsync(
                 "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.",
-                ephemeral: component.IsDmInteraction());
+                ephemeral: !component.IsDmInteraction());
             return;
         }
         var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await component.RespondAsync("❌ Чарник не найден.", ephemeral: component.IsDmInteraction());
+            await component.RespondAsync("❌ Чарник не найден.", ephemeral: !component.IsDmInteraction());
             return;
         }
         if (character.PlayerId != component.User.Id)
         {
             await component.RespondAsync(
-                "⚠️ Только владелец чарника может проходить поглощение.", ephemeral: component.IsDmInteraction());
+                "⚠️ Только владелец чарника может проходить поглощение.", ephemeral: !component.IsDmInteraction());
             return;
         }
 
@@ -62,7 +62,7 @@ internal sealed class VampireSoakCommands
     {
         if (!VampireSoakModal.TryParse(modal.Data.CustomId, out var charId))
         {
-            await modal.RespondAsync("⚠️ Не удалось разобрать модалку поглощения.", ephemeral: modal.IsDmInteraction());
+            await modal.RespondAsync("⚠️ Не удалось разобрать модалку поглощения.", ephemeral: !modal.IsDmInteraction());
             return;
         }
 
@@ -91,7 +91,7 @@ internal sealed class VampireSoakCommands
             guildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(modal.User.Id, charId);
             if (guildId == 0)
             {
-                await modal.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: modal.IsDmInteraction());
+                await modal.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: !modal.IsDmInteraction());
                 return;
             }
         }
@@ -99,26 +99,26 @@ internal sealed class VampireSoakCommands
         var character = storage.GetByCharacterId(charId);
         if (character == null)
         {
-            await modal.RespondAsync("❌ Чарник не найден.", ephemeral: modal.IsDmInteraction());
+            await modal.RespondAsync("❌ Чарник не найден.", ephemeral: !modal.IsDmInteraction());
             return;
         }
         if (character.PlayerId != modal.User.Id)
         {
-            await modal.RespondAsync("⚠️ Только владелец чарника может проходить поглощение.", ephemeral: modal.IsDmInteraction());
+            await modal.RespondAsync("⚠️ Только владелец чарника может проходить поглощение.", ephemeral: !modal.IsDmInteraction());
             return;
         }
 
         if (!VampireSoakModal.TryParseDamage(damageRaw, out var rawDamage))
         {
             await modal.RespondAsync(
-                "⚠️ Уровни урона — целое число 0..30.", ephemeral: modal.IsDmInteraction());
+                "⚠️ Уровни урона — целое число 0..30.", ephemeral: !modal.IsDmInteraction());
             return;
         }
         if (!VampireSoakModal.TryParseDamageType(typeRaw, out var damageType))
         {
             await modal.RespondAsync(
                 "⚠️ Тип урона не распознан. Используй: лёгкие / тяжёлые / губительные.",
-                ephemeral: modal.IsDmInteraction());
+                ephemeral: !modal.IsDmInteraction());
             return;
         }
         ArmorClass? armor;
@@ -128,7 +128,7 @@ internal sealed class VampireSoakCommands
         }
         catch (ArgumentException ex)
         {
-            await modal.RespondAsync($"⚠️ {ex.Message}", ephemeral: modal.IsDmInteraction());
+            await modal.RespondAsync($"⚠️ {ex.Message}", ephemeral: !modal.IsDmInteraction());
             return;
         }
 
@@ -157,9 +157,9 @@ internal sealed class VampireSoakCommands
         if (published)
         {
             if (soakStrip is FileAttachment stripFile)
-                await modal.RespondWithFileAsync(stripFile, embed: embed, ephemeral: modal.IsDmInteraction());
+                await modal.RespondWithFileAsync(stripFile, embed: embed, ephemeral: !modal.IsDmInteraction());
             else
-                await modal.RespondAsync(embed: embed, ephemeral: modal.IsDmInteraction());
+                await modal.RespondAsync(embed: embed, ephemeral: !modal.IsDmInteraction());
             return;
         }
 

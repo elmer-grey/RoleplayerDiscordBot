@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -44,7 +44,7 @@ internal static class DmBlockToggle
         {
             try
             {
-                await component.DeferAsync(ephemeral: component.IsDmInteraction());
+                await component.DeferAsync(ephemeral: !component.IsDmInteraction());
                 deferred = true;
             }
             catch (Exception ex)
@@ -151,7 +151,7 @@ internal static class DmBlockToggle
         SocketMessageComponent component, bool deferred, string text)
     {
         if (!deferred) return;
-        try { await component.FollowupAsync(text, ephemeral: component.IsDmInteraction()); }
+        try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
         catch (Exception ex)
         {
             try { BotLogger.Warn(LogCategory.VtM, $"[DmBlockToggle/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
