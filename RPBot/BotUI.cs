@@ -1488,6 +1488,7 @@ namespace RPBot
                 "record_channel",
                 "roll_channel",
                 "vtm_roll_channel",
+                "vtm_sheet_channel",
                 "stats_channel",
                 "swear_filter",
                 "swear_words",
