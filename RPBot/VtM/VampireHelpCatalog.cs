@@ -20,6 +20,7 @@ namespace RPBot.VtM;
 /// <item><c>merits_flaws</c> — Достоинства и Недостатки.</item>
 /// <item><c>willpower_health</c> — Воля и Здоровье.</item>
 /// <item><c>blood_frenzy</c> — Кровь и ярость (V5: испытания, ярость, Искра жизни).</item>
+/// <item><c>diablerie</c> — Диаблери (V20: механика выкушенной души, команда мастера).</item>
 /// </list>
 /// <para>Каждая секция — это <see cref="VampireHelpSection"/>. Bundle
 /// фильтрует секции/элементы по выбранным значениям персонажа через
@@ -40,6 +41,7 @@ public static class VampireHelpCatalog
         VampireHelpMeritsFlawsCatalogFromJson.BuildSection(),
         VampireHelpWillpowerHealthCatalog.BuildSection(),
         VampireHelpBloodFrenzyCatalog.BuildSection(),
+        VampireHelpDiablerieCatalog.BuildSection(),
     };
 
     /// <summary>Найти секцию по ключу. null если нет.</summary>

@@ -22,7 +22,9 @@ namespace RPBot.SlashModules;
 ///   <item><c>/v_unbind</c> — только ST.</item>
 ///   <item><c>/v_send</c> — только ST.</item>
 ///   <item><c>/v_show</c> — доступно всем (публичный embed).</item>
-///   <item><c>/v_diablerie</c> — справочный расчёт (доступно всем).</item>
+///   <item><c>/v_diablerie</c> — мастер-инструмент (решение владельца
+///     2026-11-11: доступ ограничивается на уровне Discord, бот роли не
+///     проверяет).</item>
 /// </list>
 /// </remarks>
 public sealed class VampireTopLevelSlashModule : ISlashCommandModule
@@ -138,38 +140,26 @@ public sealed class VampireTopLevelSlashModule : ISlashCommandModule
                                 .WithType(ApplicationCommandOptionType.Boolean)
                                 .WithRequired(false)),
 
-            // /v_diablerie @attacker @victim gen:N hum:M [success:true|false]
-            // Справочный расчёт итогов диаблери (V20, стр. 310-311).
+            // /v_diablerie — мастер-инструмент (V20 стр. 310-311): применяет
+            // итоги успешного диаблери к листам автоматически. Поколение и
+            // Человечность берутся из листов; опции успеха нет — при провале
+            // мастер команду не вызывает. Права ограничиваются на уровне
+            // Discord (решение владельца 2026-11-11).
             new SlashCommandBuilder()
                 .WithName("v_diablerie")
-                .WithDescription("Справочный расчёт итогов диаблери (V20, стр. 310-311).")
+                .WithDescription("Применить диаблери (V20, стр. 310-311): мастер-инструмент с изменением листов.")
                 .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("attacker")
-                    .WithDescription("Кто совершает диаблери.")
-                    .WithType(ApplicationCommandOptionType.User)
-                    .WithRequired(true))
-                .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("victim")
-                    .WithDescription("Жертва диаблери.")
-                    .WithType(ApplicationCommandOptionType.User)
-                    .WithRequired(true))
-                .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("gen")
-                    .WithDescription("Поколение атакующего (3..15).")
-                    .WithType(ApplicationCommandOptionType.Integer)
-                    .WithRequired(false))
-                .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("hum")
-                    .WithDescription("Человечность или PathRating атакующего (1..10).")
-                    .WithType(ApplicationCommandOptionType.Integer)
-                    .WithRequired(false))
-                .AddOption(new SlashCommandOptionBuilder()
-                    .WithName("success")
-                    .WithDescription("Диаблери удалось? По умолчанию — true.")
+                    .WithName("атакующий")
+                    .WithDescription("Имя вампира, кто совершает диаблери (персонаж или NPC).")
                     .WithType(ApplicationCommandOptionType.String)
-                    .AddChoice("true", "true")
-                    .AddChoice("false", "false")
-                    .WithRequired(false)),
+                    .WithRequired(true)
+                    .WithAutocomplete(true))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("жертва")
+                    .WithDescription("Имя персонажа-жертвы (вампир).")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(true)
+                    .WithAutocomplete(true)),
         };
     }
 

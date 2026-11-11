@@ -188,6 +188,11 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
                     .WithName("ярлык")
                     .WithDescription("Свободная подпись (например, «Толпа разбегается»).")
                     .WithType(ApplicationCommandOptionType.String)
+                    .WithRequired(false))
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("эфемерно")
+                    .WithDescription("Не публиковать в канал, показать только вам (по умолчанию нет).")
+                    .WithType(ApplicationCommandOptionType.Boolean)
                     .WithRequired(false)),
 
             // /v_stpreset — управление пресетами быстрого броска (блок B
@@ -284,6 +289,10 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
         var spec = TryGetString(command, "специализация")?.Trim();
         var label = TryGetString(command, "ярлык")?.Trim();
         var presetName = TryGetString(command, "пресет")?.Trim();
+        // Опция «эфемерно» (запрос владельца 2026-11-11): ответ виден только
+        // вызывающему, публикация в канал не выполняется.
+        var ephemeralOpt = command.Data.Options.FirstOrDefault(o => o.Name == "эфемерно");
+        var ephemeral = ephemeralOpt?.Value is bool b && b;
 
         // Пресет (блок B): не указанные явно опции берутся из заготовки.
         // Явные опции пользователя всегда перекрывают пресет.
@@ -383,6 +392,31 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             : BuildStrollRowsStrip(rolls);
 
         var eb = BuildStrollEmbed(rolls, pool, hunger, difficulty, spec, label, strip != null);
+
+        // Опция «эфемерно»: отвечаем только вызывающему, без defer/публикации.
+        // Картинка кубов прикладывается к ephemeral-ответу — так же, как в
+        // soak-модуле (VampireSoakCommands, паттерн RespondWithFileAsync).
+        if (ephemeral)
+        {
+            try
+            {
+                if (strip is FileAttachment ephemeralStrip)
+                    await command.RespondWithFileAsync(
+                        ephemeralStrip, embed: eb, ephemeral: true);
+                else
+                    await command.RespondAsync(embed: eb, ephemeral: true);
+                BotLogger.Info(LogCategory.System,
+                    $"[v_stroll][EPHEMERAL] user={command.User.Id} бросков={count} " +
+                    $"итог={rolls[0].Hybrid.Total} исход={rolls[0].Hybrid.Outcome}");
+            }
+            catch (Discord.Net.HttpException dex)
+                when (dex.HttpCode == System.Net.HttpStatusCode.NotFound)
+            {
+                BotLogger.Warn(LogCategory.System,
+                    $"[v_stroll][EPHEMERAL] user={command.User.Id} — токен истёк, ответ не ушёл.");
+            }
+            return true;
+        }
 
         // Публичный defer строго перед публикацией (как в /v_roll):
         // REST multipart — самая долгая часть пути, её защищает 3-секундное окно.

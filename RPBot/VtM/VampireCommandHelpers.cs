@@ -36,9 +36,9 @@ internal static class VampireCommandHelpers
     /// <summary>
     /// Прочитать <see cref="ApplicationCommandOptionType.Integer"/> опцию.
     /// Возвращает <c>true</c>, если опция присутствует и значение — int.
-    /// Используется для <c>/v_diablerie</c> <c>gen</c>/<c>hum</c>:
-    /// раньше <see cref="GetString"/> возвращал <c>null</c> для int-опций,
-    /// и пользователь видел ложное «<c>gen</c> должен быть целым числом 3..15».
+    /// Исторический случай: <c>/v_diablerie</c>-опции <c>gen</c>/<c>hum</c>
+    /// (с 2026-11-11 они удалены — значения берутся из листов персонажей),
+    /// остальные команды по-прежнему подают Integer-опции.
     /// </summary>
     public static bool TryGetInt(SocketSlashCommand command, string key, out int value)
     {

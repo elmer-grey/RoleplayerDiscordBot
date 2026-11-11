@@ -8,175 +8,287 @@ using RPBot.VtM;
 namespace RPBot;
 
 /// <summary>
-/// <c>/v_diablerie</c> (V20 стр. 310-311) — справочный расчёт итогов
-/// диаблери. Ничего не меняет в листах — это решение рассказчика,
-/// который применяет результат вручную.
+/// <c>/v_diablerie</c> (V20 стр. 310–311) — мастер-инструмент, применяющий
+/// итоги <b>успешного</b> диаблери к листам автоматически:
+/// <list type="bullet">
+/// <item>атакующему — понижение поколения (по разнице поколений) и −1
+/// Человечности (через HumanityBonus, нижняя граница Чел. = 1);</item>
+/// <item>жертве — полный губительный трек → Окончательная смерть (IsDead).</item>
+/// </list>
+/// Поколение и Человечность берутся из листов, вручную ничего вводить не надо;
+/// опция «успех» не спрашивается: при провале мастер команду просто не вызывает.
+/// После применения листы синхронизируются как в /v_stedit
+/// (<see cref="VampireSyncHelper.RequestImmediateSyncAsync"/>).
+/// Проверки эйфории/совести — по решению мастера (раздел справки «Диаблери»).
+/// Доступ команды ограничивается на уровне Discord (решение владельца
+/// 2026-11-11), бот роли не проверяет.
 /// </summary>
 internal sealed class VampireDiablerieCommands
 {
     public async Task HandleDiablerieAsync(SocketSlashCommand command)
     {
-        var guildId = command.GuildId;
-        if (!guildId.HasValue)
+        if (command.GuildId is not ulong guildId)
         {
-            await command.RespondAsync("Команда доступна только на сервере.", ephemeral: !command.IsDmInteraction());
+            await command.RespondAsync(
+                "Команда работает только на сервере.", ephemeral: !command.IsDmInteraction());
             return;
         }
 
-        var attackerOpt = VampireCommandHelpers.GetUser(command, "attacker");
-        var victimOpt = VampireCommandHelpers.GetUser(command, "victim");
-        if (!attackerOpt.HasValue || !victimOpt.HasValue)
-        {
-            await command.RespondAsync(
-                "Нужны оба участника: `@attacker` и `@victim`.",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-        if (attackerOpt.Value.id == victimOpt.Value.id)
-        {
-            await command.RespondAsync(
-                "Атакующий и жертва — один и тот же пользователь.",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-
-        // gen/hum — Integer-опции, поэтому GetString() вернёт null
-        // (раньше команда ругалась «gen должен быть целым числом 3..15»
-        // даже при корректном вводе). Используем TryGetInt.
-        if (!VampireCommandHelpers.TryGetInt(command, "gen", out var attackerGen))
-        {
-            await command.RespondAsync(
-                "`gen` должен быть целым числом 3..15 (поколение атакующего).",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-        if (attackerGen < 3 || attackerGen > 15)
-        {
-            await command.RespondAsync(
-                "`gen` должен быть в диапазоне 3..15 (поколение атакующего). " +
-                $"Получено: {attackerGen}.",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-        if (!VampireCommandHelpers.TryGetInt(command, "hum", out var attackerHum))
-        {
-            await command.RespondAsync(
-                "`hum` должен быть целым числом 1..10 (Человечность или Path атакующего).",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-        if (attackerHum < 1 || attackerHum > 10)
-        {
-            await command.RespondAsync(
-                "`hum` должен быть в диапазоне 1..10 (Человечность или Path атакующего). " +
-                $"Получено: {attackerHum}.",
-                ephemeral: !command.IsDmInteraction());
-            return;
-        }
-
-        var successRaw = VampireCommandHelpers.GetString(command, "success");
-        var success = successRaw is null
-            ? true
-            : string.Equals(successRaw, "true", StringComparison.OrdinalIgnoreCase)
-              || successRaw == "1"
-              || string.Equals(successRaw, "yes", StringComparison.OrdinalIgnoreCase);
-
-        var victimGenStored = await VampireCommandHelpers.TryReadVictimGenerationAsync(guildId.Value, victimOpt.Value.id);
-        int victimGen;
-        if (victimGenStored is { } stored)
-        {
-            victimGen = stored;
-        }
-        else
-        {
-            // Жертва без листа персонажа (например, бот, NPC, мастер).
-            // По V20 стр. 311 диаблери выгодно, когда жертва старше
-            // (меньшее поколение). Принимаем минимально допустимое
-            // расхождение: поколение жертвы = поколение атакующего − 1,
-            // но не ниже 3 (третье поколение — старейшины).
-            victimGen = Math.Max(3, attackerGen - 1);
-        }
-
-        VampireDiablerieResolver.Result result;
+        VampireStorage? storage;
         try
         {
-            result = VampireDiablerieResolver.Resolve(
-                attackerGen,
-                victimGen,
-                attackerHum,
-                success);
+            storage = await VampireStorageCache.GetAsync(guildId);
         }
-        catch (ArgumentOutOfRangeException ex)
+        catch
         {
-            await command.RespondAsync($"Параметр вне диапазона: {ex.Message}", ephemeral: !command.IsDmInteraction());
+            // fallthrough — ниже ответ «хранилище недоступно».
+            storage = null;
+        }
+        if (storage == null)
+        {
+            await command.RespondAsync(
+                "❌ Хранилище персонажей недоступно.", ephemeral: !command.IsDmInteraction());
             return;
         }
+
+        var attackerName = VampireCommandHelpers.GetString(command, "атакующий")?.Trim();
+        var victimName = VampireCommandHelpers.GetString(command, "жертва")?.Trim();
+        if (string.IsNullOrWhiteSpace(attackerName) || string.IsNullOrWhiteSpace(victimName))
+        {
+            await command.RespondAsync(
+                "Нужны оба имени персонажей: `атакующий` и `жертва`. " +
+                "Подсказки — в автокомплите (только вампиры: персонажи и NPC).",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+
+        var (attacker, attackerErr) = ResolveCharacter(storage, attackerName!);
+        if (attacker == null)
+        {
+            await command.RespondAsync(attackerErr, ephemeral: !command.IsDmInteraction());
+            return;
+        }
+        var (victim, victimErr) = ResolveCharacter(storage, victimName!);
+        if (victim == null)
+        {
+            await command.RespondAsync(victimErr, ephemeral: !command.IsDmInteraction());
+            return;
+        }
+
+        if (attacker.CharacterId == victim.CharacterId)
+        {
+            await command.RespondAsync(
+                "Атакующий и жертва — один и тот же персонаж.",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+        if (attacker.IsHuman)
+        {
+            await command.RespondAsync(
+                $"«{attacker.CharacterName}» — смертный человек: у него нет Витэ и Зверя, " +
+                "диаблери невозможно.",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+        if (victim.IsHuman)
+        {
+            await command.RespondAsync(
+                $"«{victim.CharacterName}» — смертный человек: у смертных можно лишь выпить кровь " +
+                "(кормление), диаблери применим только к вампирам.",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+        if (victim.Health?.IsDead == true)
+        {
+            await command.RespondAsync(
+                $"«{victim.CharacterName}» уже мёртв окончательно.",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+        if (attacker.Health?.IsDead == true)
+        {
+            await command.RespondAsync(
+                $"«{attacker.CharacterName}» уже мёртв окончательно.",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+
+        var result = VampireDiablerieResolver.Resolve(
+            attacker.Generation,
+            victim.Generation,
+            VampireFinishingResolver.ComputeHumanity(attacker),
+            success: true);
+
+        var attackerLines = VampireDiablerieResolver.ApplySuccessToAttacker(attacker, result);
+        VampireDiablerieResolver.ApplyVictimDeath(victim);
+
+        // ── Автопроверки после акта (решение владельца 2026-11-12) ─────
+        // Эйфория (V20 стр. 310–311): Самоконтроль/Инстинкты против
+        // 10 − Человечность (мин. 2); пул уже с голод-урезкой. Совесть
+        // (V20 стр. 333): пул Человечности/Пути против 8; потери применяет
+        // VampireMoralityResolver.ApplyConscience (включая расстройство).
+        var rng = new SystemRandomAdapter();
+
+        var euphoriaPoolInfo = VampireDiablerieResolver.EuphoriaPool(attacker);
+        int euphoriaSuccesses = 0;
+        if (euphoriaPoolInfo.Pool > 0)
+        {
+            var euphoriaRoll = VampireDicePool.RollV20(euphoriaPoolInfo.Pool, rng);
+            euphoriaSuccesses = euphoriaRoll.Dice.Count(d => d >= result.EuphoriaDifficulty);
+        }
+
+        var humanityNow = VampireFinishingResolver.ComputeHumanity(attacker);
+        var consciencePool = VampireConscienceResolver.ConscienceDicePool(attacker, humanityNow);
+        VampireConscienceResolver.ConscienceRollOutcome? conscienceOutcome = null;
+        int conscienceSuccesses = 0;
+        int? conscienceDifficulty = null;
+        VampireMoralityResolver.MoralityApplyOutcome? conscienceApplied = null;
+        if (consciencePool > 0)
+        {
+            var conscienceRoll = VampireDicePool.RollV20(consciencePool, rng);
+            var conscienceResult = VampireConscienceResolver.Roll(conscienceRoll.Dice);
+            conscienceOutcome = conscienceResult.Outcome;
+            conscienceSuccesses = conscienceResult.Successes;
+            conscienceDifficulty = conscienceResult.Difficulty;
+            conscienceApplied = VampireMoralityResolver.ApplyConscience(
+                attacker, VampireConscienceResolver.Apply(conscienceResult.Outcome));
+        }
+
+        try
+        {
+            await storage.UpsertAsync(attacker);
+            await storage.UpsertAsync(victim);
+        }
+        catch (Exception ex)
+        {
+            await command.RespondAsync(
+                $"❌ Не удалось сохранить листы: {ex.Message}",
+                ephemeral: !command.IsDmInteraction());
+            return;
+        }
+
+        // Та же синхронизация, что у /v_stedit: обновить лист и DM-блоки
+        // обоих участников (для NPC просто ничего не найдётся).
+        _ = VampireSyncHelper.RequestImmediateSyncAsync(
+            guildId, attacker.CharacterId, command.User.Id);
+        _ = VampireSyncHelper.RequestImmediateSyncAsync(
+            guildId, victim.CharacterId, command.User.Id);
+
+        var newHumanity = VampireFinishingResolver.ComputeHumanity(attacker);
+        BotLogger.Info(LogCategory.System,
+            $"[v_diablerie][APPLIED] master={command.User.Id} guild={guildId} " +
+            $"атак={attacker.CharacterId} «{attacker.CharacterName}» " +
+            $"gen={result.AttackerGenerationBefore}→{attacker.Generation} " +
+            $"чел→{newHumanity} " +
+            $"эйфория={euphoriaPoolInfo.Pool}куб({euphoriaPoolInfo.VirtueName})/сложн{result.EuphoriaDifficulty}=успехов{euphoriaSuccesses} " +
+            $"совесть={consciencePool}куб={conscienceOutcome?.ToString() ?? "нет_пула"} " +
+            $"жертва={victim.CharacterId} «{victim.CharacterName}» isDead={victim.Health?.IsDead}");
 
         var eb = new EmbedBuilder
         {
-            Title = success ? "🩸 Диаблери: итоги" : "🩸 Диаблери: провал",
-            Color = success ? new Color(0x8B0000) : new Color(0x555555),
+            Title = "🩸 Диаблери завершено",
+            Color = new Color(0x8B0000),
+            Description = "Листы изменены и синхронизированы. " +
+                "Механика — /v_help, раздел «Диаблери».",
         };
-        eb.AddField("Атакующий", $"<@{attackerOpt.Value.id}>", inline: true);
-        eb.AddField("Жертва", $"<@{victimOpt.Value.id}>", inline: true);
-        eb.AddField("Поколение жертвы", $"{victimGen}-е", inline: true);
-
-        if (victimGenStored is null)
-        {
-            eb.AddField(
-                "ℹ️ Замечание",
-                "У жертвы нет листа персонажа — поколение взято по " +
-                "умолчанию (на 1 меньше поколения атакующего, мин. 3-е). " +
-                "Если в реальности жертва старше/младше — рассказчик применит " +
-                "итог вручную.",
-                inline: false);
-        }
-
-        if (success)
-        {
-            eb.AddField(
-                "Поколение атакующего",
-                $"{result.AttackerGenerationBefore} → **{result.AttackerGenerationAfter}** (−{result.GenerationDrop})",
-                inline: false);
-            eb.AddField(
-                "Чёрные полосы в ауре",
-                $"{result.AuraStainsYears} г.",
-                inline: true);
-            eb.AddField(
-                "Проверка эйфории",
-                $"сложность **{result.EuphoriaDifficulty}**",
-                inline: true);
-            eb.AddField(
-                "Снижение Человечности",
-                $"минимум −{result.HumanityLossFlat} (плюс проверка совести по решению ST).",
-                inline: false);
-        }
-        else
-        {
-            eb.AddField(
-                "Поколение атакующего",
-                $"{result.AttackerGenerationBefore} (без изменений).",
-                inline: false);
-        }
-
-        var noteText = string.Join("\n• ", new[] { string.Empty }.Concat(result.Notes));
-        eb.AddField("Заметки", VampireEmbeds.TruncateField(noteText), inline: false);
+        eb.AddField("Атакующий", string.Join("\n",
+            new[] { DescribeParticipant(attacker) }.Concat(attackerLines)), inline: false);
         eb.AddField(
-            "Как это работает (V20 стр. 310–311)",
-            "• **Поколение атакующего падает**, если жертва старше (меньшее число). " +
-            "Чем больше разница, тем сильнее падение.\n" +
-            "• **Чёрные полосы в ауре** появляются у диаблериста на N лет = числу «съеденных» поколений. " +
-            "Читается Ясновидением.\n" +
-            "• **Проверка эйфории** — бросок Воли против сложности, чтобы не «подсесть» на чужую кровь. " +
-            "При провале — навязчивое желание повторить.\n" +
-            "• **Человечность** падает минимум на 1, плюс по решению ST — проверка совести за сам акт.\n" +
-            "• Эта команда **не меняет листы** — это справочный расчёт. Рассказчик применяет итог вручную.",
+            "Жертва",
+            $"{DescribeParticipant(victim)}\n☠ Окончательная смерть — выпита досуха.",
             inline: false);
+        eb.AddField("Проверки после акта",
+            BuildEuphoriaLine(euphoriaPoolInfo, result.EuphoriaDifficulty, euphoriaSuccesses) +
+            "\n" + BuildConscienceLine(consciencePool, conscienceOutcome, conscienceSuccesses,
+                conscienceDifficulty, conscienceApplied),
+            inline: false);
+        if (result.GenerationDrop > 0)
+        {
+            eb.AddField("Справочно (автоматом не применяется)",
+                $"Чёрные полосы в ауре: ≈{result.AuraStainsYears} г. (Чтение ауры). " +
+                "Витэ жертвы усиливает Дисциплины диаблериста до конца сцены.",
+                inline: false);
+        }
         eb.Footer = new EmbedFooterBuilder
         {
-            Text = "Vampire: the Masquerade V20, стр. 310-311. Применить изменения — в листах вручную.",
+            Text = "V20, стр. 310–311 · Поколение и Человечность взяты из листов; " +
+                   "жертва выпита досуха.",
         };
 
-        await command.RespondAsync(embed: eb.Build(), ephemeral: command.IsDmInteraction());
+        // Публичный ответ, компактный формат (решение владельца 2026-11-12):
+        // итог акта виден столу; детали и справка — на месте, но без «до → после».
+        await command.RespondAsync(embed: eb.Build(), ephemeral: false);
+    }
+
+    /// <summary>Строка эйфории для поля «Проверки после акта».</summary>
+    private static string BuildEuphoriaLine(
+        VampireDiablerieResolver.EuphoriaPoolInfo poolInfo, int difficulty, int successes)
+    {
+        var craving = "❌ навязчивое желание повторить (по желанию мастера — последствия в сцене)";
+        return poolInfo.Pool <= 0
+            ? $"Эйфория: пул 0 («{poolInfo.VirtueName}» съеден голодом) → {craving}."
+            : $"Эйфория: «{poolInfo.VirtueName}» {poolInfo.Pool} кубов, сложность {difficulty}, успехов {successes} → " +
+              (successes > 0 ? "✅ сдержался." : $"{craving}.");
+    }
+
+    /// <summary>Строка проверки совести для поля «Проверки после акта».</summary>
+    private static string BuildConscienceLine(
+        int pool,
+        VampireConscienceResolver.ConscienceRollOutcome? outcome,
+        int successes,
+        int? difficulty,
+        VampireMoralityResolver.MoralityApplyOutcome? applied)
+    {
+        if (outcome is not { } res)
+            return "Совесть: пул 0 (Человечность/Путь не заданы) — бросок невозможен.";
+        var after = applied is { } a
+            ? $" (Чел. {a.OldHumanity} → {a.NewHumanity})"
+            : "";
+        return res switch
+        {
+            VampireConscienceResolver.ConscienceRollOutcome.Success =>
+                $"Совесть: {pool} кубов, сложность {difficulty}, успехов {successes} → ✅ Человечность не тронута.",
+            VampireConscienceResolver.ConscienceRollOutcome.Failure =>
+                $"Совесть: {pool} кубов, сложность {difficulty}, успехов {successes} → ❌ −1 Человечность{after}.",
+            _ =>
+                $"Совесть: {pool} кубов, сложность {difficulty}, успехов {successes} → ❌ провал: " +
+                $"−1 Человечность, −1 Совесть{after}" +
+                (applied is VampireMoralityResolver.MoralityApplyOutcome b && !string.IsNullOrWhiteSpace(b.AddedDerangement)
+                    ? $", расстройство «{b.AddedDerangement}»" : "") + ".",
+        };
+    }
+
+    /// <summary>Имя листа + принадлежность (игрок / NPC / человек).</summary>
+    private static string DescribeParticipant(VampireCharacter c)
+    {
+        if (c.IsHuman)
+            return $"«{c.CharacterName}» — 🚶 человек";
+        var kind = c.IsNpc ? "🧛 NPC" : "🧛 персонаж";
+        var owner = string.IsNullOrWhiteSpace(c.PlayerName) ? "" : $" (игрок {c.PlayerName})";
+        return $"«{c.CharacterName}» — {kind}{owner}";
+    }
+
+    /// <summary>
+    /// Резолв имени: точное совпадение, затем substring; неоднозначность
+    /// через <see cref="InvalidOperationException"/> со списком кандидатов.
+    /// </summary>
+    private static (VampireCharacter? Character, string Error) ResolveCharacter(
+        VampireStorage storage, string needle)
+    {
+        try
+        {
+            var c = storage.FindByCharacterNameSubstring(needle);
+            if (c == null)
+            {
+                return (null,
+                    $"Не нашёл персонажа по имени «{needle}». " +
+                    "Имя должно совпадать с листом — подсказки в автокомплите.");
+            }
+            return (c, "");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (null, ex.Message);
+        }
     }
 }

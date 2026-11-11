@@ -139,28 +139,27 @@ public class VampireTopLevelSlashModuleTests
     [Fact]
     public void Register_Diablerie_RequiresAttackerAndVictim()
     {
+        // Вариант мастер-инструмента (решение владельца 2026-11-11): опции —
+        // только имена персонажей (String + autocomplete); поколение и
+        // Человечность берутся из листов, опции «success» нет — при провале
+        // команду не вызывают.
         var module = new VampireTopLevelSlashModule(new VampireCommands());
         var built = module.Register().Single(b => b.Name == "v_diablerie").Build();
         var options = built.Options.GetValueOrDefault() ?? new System.Collections.Generic.List<Discord.ApplicationCommandOptionProperties>();
 
-        var attacker = options.Single(o => o.Name == "attacker");
+        var attacker = options.Single(o => o.Name == "атакующий");
         Assert.True(attacker.IsRequired);
-        Assert.Equal(ApplicationCommandOptionType.User, attacker.Type);
+        Assert.Equal(ApplicationCommandOptionType.String, attacker.Type);
 
-        var victim = options.Single(o => o.Name == "victim");
+        var victim = options.Single(o => o.Name == "жертва");
         Assert.True(victim.IsRequired);
-        Assert.Equal(ApplicationCommandOptionType.User, victim.Type);
+        Assert.Equal(ApplicationCommandOptionType.String, victim.Type);
 
-        var gen = options.Single(o => o.Name == "gen");
-        Assert.False(gen.IsRequired);
-        Assert.Equal(ApplicationCommandOptionType.Integer, gen.Type);
-
-        var hum = options.Single(o => o.Name == "hum");
-        Assert.False(hum.IsRequired);
-        Assert.Equal(ApplicationCommandOptionType.Integer, hum.Type);
-
-        var success = options.Single(o => o.Name == "success");
-        Assert.False(success.IsRequired);
+        Assert.All(options, o =>
+        {
+            if (o.Name != "атакующий" && o.Name != "жертва")
+                throw new Xunit.Sdk.XunitException($"Неожиданная опция v_diablerie: {o.Name}");
+        });
     }
 
     [Fact]

@@ -45,7 +45,7 @@ public static class VampireNameAutocompleteHandler
     /// персонажей текущей гильдии.
     /// <para><c>персонаж</c> — опции <c>/v_stedit</c> и <c>/v_stlist</c> (блоки D/G).</para>
     /// </summary>
-    private static readonly string[] NameFields = { "name", "персонаж" };
+    private static readonly string[] NameFields = { "name", "персонаж", "атакующий", "жертва" };
 
     /// <summary>
     /// Кого показывать в автодополнении имён (решение владельца 2026-11-03):
@@ -59,12 +59,18 @@ public static class VampireNameAutocompleteHandler
         All,
         /// <summary>Только NPC (v_stlist).</summary>
         NpcOnly,
+        /// <summary>
+        /// Только вампиры, без смертных (v_diablerie, решение владельца
+        /// 2026-11-12: смертные в диаблери не участвуют — выпить можно кровь,
+        /// но команду на них не вызывают).
+        /// </summary>
+        VampiresOnly,
     }
 
     // Кеш уже собранных списков имён на гильдию. Пересобирается при Bind/Unbind
     // и UpsertAsync через InvalidateGuildCache; между этими событиями — O(1) lookup.
     // Ключ — guildId; три списка (все / игроки / NPC) собираются за один проход.
-    private sealed record GuildNames(string[] All, string[] Players, string[] Npc);
+    private sealed record GuildNames(string[] All, string[] Players, string[] Npc, string[] Vampires);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, GuildNames> _nameCache = new();
 
     /// <summary>
@@ -96,6 +102,7 @@ public static class VampireNameAutocompleteHandler
         "v_send",
         "v_stedit",
         "v_stlist",
+        "v_diablerie", // мастер-инструмент: опции «атакующий»/«жертва» видят всех
     };
 
     /// <summary>
@@ -141,19 +148,21 @@ public static class VampireNameAutocompleteHandler
         {
             var pairs = storage.ListAll()
                 .Where(c => !string.IsNullOrWhiteSpace(c.CharacterName))
-                .Select(c => (Name: c.CharacterName!, Npc: c.IsNpc))
+                .Select(c => (Name: c.CharacterName!, Npc: c.IsNpc, Human: c.IsHuman))
                 .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             return new GuildNames(
                 pairs.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 pairs.Where(p => !p.Npc).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                pairs.Where(p => p.Npc).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+                pairs.Where(p => p.Npc).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                pairs.Where(p => !p.Human).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         });
 
         var names = filter switch
         {
             VampireNameNpcFilter.All => entry.All,
             VampireNameNpcFilter.NpcOnly => entry.Npc,
+            VampireNameNpcFilter.VampiresOnly => entry.Vampires,
             _ => entry.Players,
         };
 
@@ -276,10 +285,12 @@ public static class VampireNameAutocompleteHandler
             if (!NameFields.Contains(focused.Name)) return;
 
             // Кого показываем (решение владельца): игрокам NPC скрыты
-            // (v_show/v_bind/v_unbind/v_send); stedit — всё; stlist — только NPC.
+            // (v_show/v_bind/v_unbind/v_send); stedit — всё; stlist — только
+            // NPC; diablerie — только вампиры (смертные исключены).
             var npcFilter = commandName switch
             {
                 "v_stedit" => VampireNameNpcFilter.All,
+                "v_diablerie" => VampireNameNpcFilter.VampiresOnly,
                 "v_stlist" => VampireNameNpcFilter.NpcOnly,
                 _ => VampireNameNpcFilter.PlayersOnly,
             };

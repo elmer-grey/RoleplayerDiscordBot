@@ -93,6 +93,25 @@ public sealed class VampireNameAutocompleteNpcFilterTests : IsolatedDataTestBase
     }
 
     [Fact]
+    public async Task Suggest_VampiresOnly_ExcludesHumans()
+    {
+        // /v_diablerie (решение владельца 2026-11-12): смертные исключены,
+        // кандидаты — вампиры-игроки и вампиры-нпси.
+        var storage = NewStorage();
+        await storage.LoadAsync();
+        await storage.UpsertAsync(MakeCharacter("Александр"));
+        await storage.UpsertAsync(MakeCharacter("Мария Ковач", isNpc: true, isHuman: true));
+        await storage.UpsertAsync(MakeCharacter("Гарпия", isNpc: true));
+
+        var names = await VampireNameAutocompleteHandler.SuggestAsync(
+            storage.GuildId, "", VampireNameNpcFilter.VampiresOnly, storage);
+
+        Assert.Equal(
+            new[] { "Александр", "Гарпия" },
+            names.Select(n => n.Name));
+    }
+
+    [Fact]
     public async Task Suggest_PlayersOnly_InputFiltersWithinFilteredList()
     {
         var storage = NewStorage();

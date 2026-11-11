@@ -95,7 +95,10 @@ public static class VampireDiablerieResolver
         var newGen = Math.Max(3, attackerGeneration - drop);
 
         var euphoriaDiff = Math.Max(2, 10 - attackerHumanity);
-        var auraYears = Math.Max(AuraStainsYearsMin, newGen - victimGeneration);
+        // Чёрные полосы (V20 печ. 311): «из показателя поколения диаблериста
+        // НА МОМЕНТ совершения диаблери вычесть поколение жертвы» (пример
+        // книги: 12-е диаблеризует 9-е, став 11-м — полосы 3 года), минимум 1.
+        var auraYears = Math.Max(AuraStainsYearsMin, attackerGeneration - victimGeneration);
 
         notes.Add(
             "Пока шёл акт диаблери, сложность любых атак против атакующего = 2.");
@@ -134,6 +137,97 @@ public static class VampireDiablerieResolver
         }
     }
 
+    /// <summary>
+    /// Применить итог успешного диаблери к листу атакующего (мутирует):
+    /// понижение поколения и −1 Человечности через <c>HumanityBonus</c>
+    /// (согласовано с <see cref="VampireMoralityResolver"/>: нижняя граница —
+    /// итоговая Чел. = 1; ниже — только решением мастера через /v_stedit).
+    /// Возвращает строки изменений для embed.
+    /// </summary>
+    public static IReadOnlyList<string> ApplySuccessToAttacker(
+        VampireCharacter attacker, Result result)
+    {
+        var lines = new List<string>();
+        if (attacker == null) throw new ArgumentNullException(nameof(attacker));
+        if (result == null) throw new ArgumentNullException(nameof(result));
+        if (!result.Success) return lines;
+
+        // ── 1. Понижение поколения ────────────────────────────────────
+        var oldGen = attacker.Generation;
+        if (result.GenerationDrop > 0 && result.AttackerGenerationAfter != oldGen)
+        {
+            attacker.Generation = result.AttackerGenerationAfter;
+            lines.Add($"Поколение: {oldGen} → {attacker.Generation} (−{result.GenerationDrop})");
+        }
+        else
+        {
+            lines.Add("Поколение не изменилось (жертва не старше атакующего).");
+        }
+
+        // ── 2. −1 Человечность (минимум) через HumanityBonus ──────────
+        var oldHumanity = VampireFinishingResolver.ComputeHumanity(attacker);
+        var con = VampireAdvantagesResolver.GetVirtueValue(
+            attacker, VampireParameterCatalog.VirtueConscience);
+        var scl = VampireAdvantagesResolver.GetVirtueValue(
+            attacker, VampireParameterCatalog.VirtueSelfControl);
+        // Нижняя граница HumanityBonus: итоговая Чел. = MinHumanity (1).
+        int minBonus = -(con + scl) + 1;
+        int allowed = attacker.HumanityBonus - minBonus;
+        int actual = Math.Min(1, Math.Max(0, allowed));
+        if (actual > 0)
+            attacker.HumanityBonus -= actual;
+        var newHumanity = VampireFinishingResolver.ComputeHumanity(attacker);
+        lines.Add(actual > 0
+            ? $"Человечность: {oldHumanity} → {newHumanity}"
+            : $"Человечность осталась {oldHumanity} (уже на минимуме; дальше — только решением мастера).");
+
+        return lines;
+    }
+
+    /// <summary>
+    /// Пометить жертву диаблери мёртвой (мутирует): трек переполняется
+    /// губительными отметками — по механике <see cref="HealthState"/>
+    /// «полный занятый трек + губительное» даёт Окончательную смерть
+    /// (<c>IsDead=true</c>); чистый трек принимает ровно <c>Size</c> отметок
+    /// как «При смерти», поэтому шаг сверх размера гарантирует IsDead.
+    /// Возвращает строку изменений для embed.
+    /// </summary>
+    public static string ApplyVictimDeath(VampireCharacter victim)
+    {
+        if (victim == null) throw new ArgumentNullException(nameof(victim));
+        victim.Health ??= new HealthState(7);
+        var size = victim.Health.Size;
+        // Переполняем трек губительными отметками: чистая шкала станет
+        // полностью губительной, занятая — выстелется сдвигом; шаг сверх
+        // размера ставит флаг IsDead.
+        victim.Health.ApplyAggravated(size + 1);
+        return $"Жертва «{victim.CharacterName}» — ☠ Окончательная смерть (выпита досуха).";
+    }
+
+    /// <summary>
+    /// Пул автоматической проверки эйфории (V20 стр. 310–311): добродетель
+    /// «Инстинкты» (если задана вместо «Самоконтроль») либо «Самоконтроль»,
+    /// с адаптацией владельца 17.10.2026 для проверок самоконтроля/инстинктов:
+    /// пул = Добродетель − (Голод − 1), не ниже 0 (вместо книжного лимита
+    /// «не больше запаса пунктов крови»). Сложность берётся из
+    /// <see cref="Result.EuphoriaDifficulty"/> (10 − Человечность, минимум 2).
+    /// </summary>
+    public static EuphoriaPoolInfo EuphoriaPool(VampireCharacter attacker)
+    {
+        if (attacker == null) throw new ArgumentNullException(nameof(attacker));
+        var instinctDriven = VampireFrenzyResolver.IsInstinctDriven(attacker);
+        var virtueName = instinctDriven
+            ? "Инстинкты"
+            : VampireParameterCatalog.VirtueSelfControl;
+        int value = 0;
+        if (attacker.Virtues != null && attacker.Virtues.TryGetValue(virtueName, out var v))
+            value = v;
+        value = Math.Clamp(value, 0, VampireDicePool.MaxSingleAttribute);
+        var hunger = Math.Clamp(attacker.Hunger, 0, VampireDicePool.MaxHunger);
+        value = Math.Max(0, Math.Min(value, value - Math.Max(0, hunger - 1)));
+        return new EuphoriaPoolInfo(value, virtueName, instinctDriven);
+    }
+
     private static void ValidateHumanity(int value, string paramName)
     {
         if (value < 1 || value > 10)
@@ -144,4 +238,11 @@ public static class VampireDiablerieResolver
                 "Человечность должна быть в диапазоне 1..10.");
         }
     }
+
+    /// <summary>Пул авто-проверки эйфории: значение добродетели (после
+    /// голод-урезки), имя добродетели и признак «Инстинкты».</summary>
+    public sealed record EuphoriaPoolInfo(
+        int Pool,
+        string VirtueName,
+        bool InstinctDriven);
 }
