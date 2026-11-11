@@ -34,8 +34,7 @@ namespace RPBot.VtM
         /// <param name="pageIndex">Страница каталога 0..CalcPageCount-1; вне диапазона — clamp.</param>
         public static Embed Build(string sectionKey, VampireCharacter? draft = null, int pageIndex = 0)
         {
-            var section = VampireHelpCatalog.FindSection(sectionKey)
-                ?? VampireHelpCatalog.AllSections()[0];
+            var section = ResolveSection(sectionKey);
 
             string? note = null;
             if (draft?.HelpNotes != null)
@@ -95,10 +94,18 @@ namespace RPBot.VtM
         /// <summary>Число страниц каталога для секции (минимум 1, для пустой секции — 1).</summary>
         public static int CalcPageCount(string sectionKey)
         {
-            var section = VampireHelpCatalog.FindSection(sectionKey)
-                ?? VampireHelpCatalog.AllSections()[0];
+            var section = ResolveSection(sectionKey);
             return BuildPages(section).Count;
         }
+
+        /// <summary>
+        /// Резолв секции по ключу: сначала общий каталог /v_help, затем боевой
+        /// /v_combat_help, затем fallback к первому разделу общего списка.
+        /// </summary>
+        private static VampireHelpSection ResolveSection(string sectionKey)
+            => VampireHelpCatalog.FindSection(sectionKey)
+                ?? VampireHelpCombatCatalog.FindSection(sectionKey)
+                ?? VampireHelpCatalog.AllSections()[0];
 
         /// <summary>
         /// Жадно раскладывает пункты секции по страницам так, чтобы каждая

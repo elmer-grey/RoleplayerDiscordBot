@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
@@ -5,7 +6,9 @@ using Discord.WebSocket;
 namespace RPBot.VtM
 {
     /// <summary>
-    /// Обрабатывает нажатия кнопок/SelectMenu справки (customId <c>vtm_help:*</c>).
+    /// Обрабатывает нажатия кнопок/SelectMenu справки (customId
+    /// <c>vtm_help:*</c> — общий <c>/v_help</c>; <c>vtm_chelp:*</c> —
+    /// боевая <c>/v_combat_help</c>).
     /// </summary>
     public static class VampireHelpButtonHandler
     {
@@ -16,11 +19,20 @@ namespace RPBot.VtM
             if (component == null) return;
 
             var customId = component.Data?.CustomId ?? "";
-            if (!VampireHelpComponents.TryParse(customId, out var action, out var sectionKey))
+            if (!VampireHelpComponents.TryParsePrefix(
+                    customId, out var prefix, out var action, out var sectionKey))
             {
                 await component.RespondAsync("⚠️ Неизвестное действие.", ephemeral: true);
                 return;
             }
+
+            // Боевой префикс (vtm_chelp) перебирает каталог /v_combat_help,
+            // общий (vtm_help) — каталог /v_help. Персональные значения
+            // («Твои значения») у боевой справки не бывает.
+            bool isCombat = prefix == VampireHelpComponents.CombatPrefix;
+            var sections = isCombat
+                ? VampireHelpCombatCatalog.AllSections()
+                : VampireHelpCatalog.AllSections();
 
             // Поднимаем 3-сек окно до 15 минут: иначе тяжёлый Build (читает JSON,
             // реестр, draft) + UpdateAsync не укладываются в срок — Discord показывает
@@ -48,28 +60,28 @@ namespace RPBot.VtM
                             foreach (var chosenRaw in v)
                             {
                             if (!string.IsNullOrEmpty(chosenRaw)
-                                && chosenRaw.StartsWith(VampireHelpComponents.Prefix + ":"))
+                                && chosenRaw.StartsWith(prefix + ":"))
                             {
-                                sectionKey = chosenRaw.Substring((VampireHelpComponents.Prefix + ":").Length);
+                                sectionKey = chosenRaw.Substring((prefix + ":").Length);
                                 break;
                             }
                             }
                         }
-                        await RenderAsync(component, sectionKey, storage, deferred);
+                        await RenderAsync(component, sectionKey, storage, deferred, 0, sections, isCombat);
                         return;
                     }
                     case "nav":
-                        await RenderAsync(component, sectionKey, storage, deferred);
+                        await RenderAsync(component, sectionKey, storage, deferred, 0, sections, isCombat);
                         return;
                     case "page":
                     {
-                        // customId: vtm_help:page:<key>/<pageIndex>
+                        // customId: <prefix>:page:<key>/<pageIndex>
                         if (!VampireHelpComponents.TryParsePage(sectionKey, out var pageSection, out var pageIndex))
                         {
                             await RespondOrFollowupAsync(component, "⚠️ Не удалось определить страницу справки.", deferred);
                             return;
                         }
-                        await RenderAsync(component, pageSection, storage, deferred, pageIndex);
+                        await RenderAsync(component, pageSection, storage, deferred, pageIndex, sections, isCombat);
                         return;
                     }
                     case "close":
@@ -126,23 +138,27 @@ namespace RPBot.VtM
                         string sectionKey,
                         VampireStorage storage,
                         bool deferred,
-                        int pageIndex = 0)
+                        int pageIndex,
+                        IReadOnlyList<VampireHelpSection> sections,
+                        bool isCombat)
         {
             // П.8 (раздельные хелпы): на сервере — общая информация по секции;
             // персональные значения («Твои значения») подмешиваем только в DM.
+            // У боевой справки персональных значений нет — draft всегда null.
             var isDm = !component.GuildId.HasValue;
-            var character = isDm ? TryFindCharacter(component, storage) : null;
+            var character = !isCombat && isDm ? TryFindCharacter(component, storage) : null;
 
             // Clamp pageIndex за границами (кнопки от другой секции/устаревший пост).
             int pageCount = VampireHelpEmbed.CalcPageCount(sectionKey);
             if (pageIndex < 0) pageIndex = 0;
             if (pageIndex >= pageCount) pageIndex = pageCount - 1;
 
+            var prefix = isCombat ? VampireHelpComponents.CombatPrefix : VampireHelpComponents.Prefix;
             var embed = VampireHelpEmbed.Build(sectionKey, character, pageIndex);
             // Персональный режим пагинации не имеет — pageCount = 1.
             var cb = character != null
                 ? VampireHelpComponents.BuildFullOverlay(sectionKey, 0, 1)
-                : VampireHelpComponents.BuildFullOverlay(sectionKey, pageIndex, pageCount);
+                : VampireHelpComponents.BuildFullOverlay(sectionKey, pageIndex, pageCount, sections, prefix);
 
             // Не создаём новое сообщение при каждом нажатии: правим
             // то же сообщение, к которому привязаны кнопки.

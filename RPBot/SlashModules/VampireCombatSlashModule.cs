@@ -10,18 +10,17 @@ namespace RPBot.SlashModules;
 
 /// <summary>
 /// Slash-команды боевой механики VtM V20:
-/// <c>/v_damage</c>, <c>/v_combat_help</c>, <c>/v_maneuver</c>, <c>/v_weapon</c>, <c>/v_armor</c>.
+/// <c>/v_damage</c>, <c>/v_combat_help</c>, <c>/v_soak</c>.
 /// </summary>
 /// <remarks>
 /// <para>Логика расчёта вынесена в <see cref="VampireCombatDamageResolver"/>
 /// и <see cref="VampireManeuverCatalog"/>. Здесь только сбор параметров
 /// и вывод embed.</para>
-/// <para>Справочные команды <c>/v_maneuver</c>, <c>/v_weapon</c>,
-/// <c>/v_armor</c> используют одно текстовое поле <c>name</c> с
-/// <c>WithAutocomplete(true)</c>. Реальные подсказки (>25) отдаются
-/// динамически через <see cref="VampireRollAutocompleteHandler"/>;
-/// пользователь видит русское название, а в обработчик уходит <c>Key</c>
-/// (slug) записи.</para>
+/// <para>Справочная команда <c>/v_combat_help</c> работает по образцу общего
+/// <c>/v_help</c>: выбор секции, страницы и навигация (см.
+/// <see cref="VampireHelpCombatCatalog"/>). Бывшие справочные команды
+/// <c>/v_maneuver</c>, <c>/v_weapon</c>, <c>/v_armor</c> удалены — их
+/// контент перенесён в одноимённые секции боевой справки.</para>
 /// </remarks>
 public sealed class VampireCombatSlashModule : ISlashCommandModule
 {
@@ -31,9 +30,6 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     {
         "v_damage",
         "v_combat_help",
-        "v_maneuver",
-        "v_weapon",
-        "v_armor",
         "v_soak",
     };
 
@@ -92,31 +88,19 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         builder.Add(new SlashCommandBuilder()
             .WithName("v_combat_help")
             .WithDescription(
-                "Справка по боевой проверке, манёврам и таблицам VtM V20 " +
-                "(3 страницы).")
+                "Справка по боевой механике VtM V20: секции с навигацией " +
+                "(как /v_help).")
             .AddOption(new SlashCommandOptionBuilder()
-                .WithName("page")
-                .WithDescription("Страница справки (1..3). По умолчанию 1.")
-                .WithType(ApplicationCommandOptionType.Integer)
-                .WithRequired(false)
-                .AddChoice("1 — фазы, формула, здоровье", 1)
-                .AddChoice("2 — манёвры ближнего и дистанционного боя", 2)
-                .AddChoice("3 — оружие и броня", 3)));
-
-        builder.Add(BuildChoiceCommand(
-            "v_maneuver",
-            "Описание боевого манёвра по V20 (стр. 295–299).",
-            ManeuverChoices()));
-
-        builder.Add(BuildChoiceCommand(
-            "v_weapon",
-            "Описание оружия по V20 (стр. 300-301).",
-            WeaponChoices()));
-
-        builder.Add(BuildChoiceCommand(
-            "v_armor",
-            "Описание класса брони по V20 (стр. 300).",
-            ArmorChoices()));
+                .WithName("section")
+                .WithDescription("Секция боевой справки.")
+                .WithType(ApplicationCommandOptionType.String)
+                .WithRequired(true)
+                .AddChoice("🧭 Фазы боя и формула урона", "basics")
+                .AddChoice("🤜 Манёвры", "maneuvers")
+                .AddChoice("🩹 Типы повреждений", "damage_types")
+                .AddChoice("🛡 Броня", "armor")
+                .AddChoice("⚔ Оружие", "weapons")
+                .AddChoice("🩸 Диаблери", "diablerie")));
 
         builder.Add(new SlashCommandBuilder()
             .WithName("v_soak")
@@ -146,46 +130,12 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         return builder;
     }
 
-    /// <summary>
-    /// Построить команду-справочник: одно текстовое поле <c>name</c> с
-    /// автокомплитом, handler ниже ищет в каталоге по <c>Key</c>
-    /// (<see cref="VampireManeuverCatalog.FindMelee"/> и т. п.).
-    /// </summary>
-    /// <remarks>
-    /// Раньше здесь перечислялись <c>AddChoice</c> для всех записей каталога — это
-    /// ломалось на Discord: одна и та же опция <c>name</c> объявлялась N+1 раз,
-    /// и при регистрации приходил ответ
-    /// <c>APPLICATION_COMMAND_OPTIONS_NAME_INVALID: Option name name is already used</c>.
-    /// Сейчас используется <c>WithAutocomplete(true)</c> + динамические подсказки
-    /// в <see cref="VampireRollAutocompleteHandler"/>: пользователь видит русское
-    /// название, а в обработчик приходит <c>Key</c> записи.
-    /// </remarks>
-    private static SlashCommandBuilder BuildChoiceCommand(
-        string name, string description,
-        IReadOnlyList<(string Label, string Value)> _choices)
-    {
-        return new SlashCommandBuilder()
-            .WithName(name)
-            .WithDescription(description)
-            .AddOption(new SlashCommandOptionBuilder()
-                .WithName("name")
-                .WithDescription(
-                    $"Название или ключ (доступно {_choices.Count} записей; " +
-                    "можно начать вводить — бот покажет подсказки).")
-                .WithType(ApplicationCommandOptionType.String)
-                .WithRequired(true)
-                .WithAutocomplete(true));
-    }
-
     public Task<bool> DispatchAsync(SocketSlashCommand command)
     {
         return command.Data.Name switch
         {
             "v_damage" => HandleDamageAsync(command),
             "v_combat_help" => HandleHelpAsync(command),
-            "v_maneuver" => HandleManeuverAsync(command),
-            "v_weapon" => HandleWeaponAsync(command),
-            "v_armor" => HandleArmorAsync(command),
             "v_soak" => HandleSoakAsync(command),
             _ => UnknownAsync(command),
         };
@@ -756,163 +706,39 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
         _ => "лёгкий урон (/)",
     };
 
+    /// <summary>
+    /// Справка по боевой механике (<c>/v_combat_help</c>) в стиле
+    /// классического <c>/v_help</c>: секция → embed с пагинацией +
+    /// SelectMenu разделов и кнопки навигации. Секции перебираются
+    /// из <see cref="VampireHelpCombatCatalog"/>, customId кнопок —
+    /// <c>vtm_chelp:*</c> (обрабатывает <see cref="VampireHelpButtonHandler"/>).
+    /// </summary>
     private static async Task<bool> HandleHelpAsync(SocketSlashCommand command)
     {
-        if (TryGetInt(command, "page", out var page))
+        var sectionKey = TryGetString(command, "section")?.Trim() ?? "";
+        if (!string.IsNullOrEmpty(sectionKey))
         {
-            if (page < 1) page = 1;
-            if (page > VampireCombatDamageResolver.HelpPageCount)
-                page = VampireCombatDamageResolver.HelpPageCount;
+            if (VampireHelpCombatCatalog.FindSection(sectionKey) == null)
+            {
+                await command.RespondAsync(
+                    $"Секция «{sectionKey}» не найдена. Используй автокомплит.",
+                    ephemeral: true);
+                return true;
+            }
         }
         else
         {
-            page = 1;
-        }
-        var eb = BuildHelpEmbed(page);
-        var components = BuildHelpNav(page);
-        await command.RespondAsync(embed: eb, components: components, ephemeral: true);
-        return true;
-    }
-
-    /// <summary>
-    /// Собрать embed одной страницы справки по боевой механике V20.
-    /// </summary>
-    public static Embed BuildHelpEmbed(int page)
-    {
-        var lines = VampireCombatDamageResolver.BuildHelpPage(page);
-        var eb = new EmbedBuilder
-        {
-            Title = VampireCombatDamageResolver.HelpPageTitle(page),
-            Color = new Color(0x808080),
-        };
-        eb.Description = string.Join("\n", lines);
-        eb.Footer = new EmbedFooterBuilder
-        {
-            Text = "VtM V20, печатные стр. 290–302.",
-        };
-        return eb.Build();
-    }
-
-    /// <summary>
-    /// Кнопки ◀ / ▶ для переключения страниц справки.
-    /// CustomId вида <c>vcombat_help:{page}</c> обрабатывается
-    /// в <see cref="Program.HandleButtonExecuted"/>.
-    /// </summary>
-    public static MessageComponent BuildHelpNav(int page)
-    {
-        var prevPage = page <= 1 ? VampireCombatDamageResolver.HelpPageCount : page - 1;
-        var nextPage = page >= VampireCombatDamageResolver.HelpPageCount ? 1 : page + 1;
-        var b = new ComponentBuilder();
-        b.WithButton("◀ Назад", $"vcombat_help:{prevPage}", ButtonStyle.Secondary,
-            disabled: false);
-        b.WithButton($"{page}/{VampireCombatDamageResolver.HelpPageCount}",
-            "vcombat_help_cur", ButtonStyle.Secondary, disabled: true);
-        b.WithButton("▶ Вперёд", $"vcombat_help:{nextPage}", ButtonStyle.Secondary,
-            disabled: false);
-        return b.Build();
-    }
-
-    private static async Task<bool> HandleManeuverAsync(SocketSlashCommand command)
-    {
-        var key = TryGetString(command, "name");
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            await command.RespondAsync("Укажите название манёвра.", ephemeral: true);
-            return true;
+            sectionKey = VampireHelpCombatCatalog.AllSections()[0].Key;
         }
 
-        var melee = VampireManeuverCatalog.FindMelee(key);
-        var ranged = VampireManeuverCatalog.FindRanged(key);
-        var m = melee ?? ranged;
-        if (m == null)
-        {
-            await command.RespondAsync($"Манёвр «{key}» не найден.", ephemeral: true);
-            return true;
-        }
+        var pageCount = VampireHelpEmbed.CalcPageCount(sectionKey);
+        var embed = VampireHelpEmbed.Build(sectionKey, draft: null);
+        var components = VampireHelpComponents.BuildFullOverlay(
+            sectionKey, 0, pageCount,
+            VampireHelpCombatCatalog.AllSections(),
+            VampireHelpComponents.CombatPrefix);
 
-        var eb = new EmbedBuilder
-        {
-            Title = $"🤜 {m.Name}",
-            Color = new Color(0xC41E3A),
-        };
-        eb.AddField("Параметры", m.Stat, inline: false);
-        eb.AddField("Точность", FormatSigned(m.Accuracy), inline: true);
-        eb.AddField("Урон", m.DamageFormula, inline: true);
-        if (m.Notes != null)
-        {
-            eb.AddField("Примечания", m.Notes, inline: false);
-        }
-        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, печатные стр. 293–299." };
-        await command.RespondAsync(embed: eb.Build(), ephemeral: true);
-        return true;
-    }
-
-    private static async Task<bool> HandleWeaponAsync(SocketSlashCommand command)
-    {
-        var key = TryGetString(command, "name");
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            await command.RespondAsync("Укажите название оружия.", ephemeral: true);
-            return true;
-        }
-
-        var w = VampireManeuverCatalog.FindWeapon(key);
-        if (w == null)
-        {
-            await command.RespondAsync($"Оружие «{key}» не найдено.", ephemeral: true);
-            return true;
-        }
-
-        var eb = new EmbedBuilder
-        {
-            Title = $"🗡 {w.Name}",
-            Color = new Color(0xC41E3A),
-        };
-        eb.AddField("Урон", w.DamageFormula, inline: true);
-        eb.AddField("Скрытное ношение", w.Concealment, inline: true);
-        if (w.Range > 0)
-        {
-            eb.AddField("Дистанция", $"{w.Range} м (макс {w.MaxRange})", inline: true);
-            eb.AddField("Скорострельность", w.RateOfFire.ToString(), inline: true);
-            eb.AddField("Боезапас", w.Magazine.ToString(), inline: true);
-        }
-        if (w.Notes != null)
-        {
-            eb.AddField("Примечания", w.Notes, inline: false);
-        }
-        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, стр. 310-311." };
-        await command.RespondAsync(embed: eb.Build(), ephemeral: true);
-        return true;
-    }
-
-    private static async Task<bool> HandleArmorAsync(SocketSlashCommand command)
-    {
-        var key = TryGetString(command, "name");
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            await command.RespondAsync("Укажите класс брони.", ephemeral: true);
-            return true;
-        }
-
-        var a = VampireManeuverCatalog.FindArmor(key);
-        if (a == null)
-        {
-            await command.RespondAsync($"Класс брони «{key}» не найден.", ephemeral: true);
-            return true;
-        }
-
-        var eb = new EmbedBuilder
-        {
-            Title = $"🛡 {a.Name}",
-            Color = new Color(0x808080),
-        };
-        eb.AddField("Показатель брони", a.Protection.ToString(), inline: true);
-        eb.AddField("Модификатор удобства", FormatSigned(a.ComfortModifier), inline: true);
-        eb.Description =
-            "Показатель брони прибавляется к пулу прочности от лёгких, тяжёлых и губительных " +
-            "(клыки/когти). Не защищает от огня/солнца. Удобство снижает пулы на ловкость.";
-        eb.Footer = new EmbedFooterBuilder { Text = "VtM V20, стр. 300." };
-        await command.RespondAsync(embed: eb.Build(), ephemeral: true);
+        await command.RespondAsync(embed: embed, components: components, ephemeral: true);
         return true;
     }
 
@@ -920,41 +746,6 @@ public sealed class VampireCombatSlashModule : ISlashCommandModule
     {
         await command.RespondAsync("Неизвестная команда.", ephemeral: true);
         return true;
-    }
-
-    private static string FormatSigned(int v) => v switch
-    {
-        > 0 => $"+{v}",
-        < 0 => v.ToString(),
-        _ => "0",
-    };
-
-    private static IReadOnlyList<(string Label, string Value)> ManeuverChoices()
-    {
-        var list = new List<(string, string)>();
-        foreach (var m in VampireManeuverCatalog.Melee)
-            list.Add((m.Name, m.Key));
-        foreach (var m in VampireManeuverCatalog.Ranged)
-            list.Add((m.Name, m.Key));
-        return list;
-    }
-
-    private static IReadOnlyList<(string Label, string Value)> WeaponChoices()
-    {
-        var list = new List<(string, string)>();
-        foreach (var w in VampireManeuverCatalog.MeleeWeapons)
-            list.Add((w.Name, w.Key));
-        foreach (var w in VampireManeuverCatalog.RangedWeapons)
-            list.Add((w.Name, w.Key));
-        return list;
-    }
-
-    private static IReadOnlyList<(string Label, string Value)> ArmorChoices()
-    {
-        var list = new List<(string, string)>();
-        foreach (var a in VampireManeuverCatalog.Armor)
-            list.Add((a.Name, a.Key));
-        return list;
     }
 
     private static bool TryGetInt(SocketSlashCommand command, string key, out int value)

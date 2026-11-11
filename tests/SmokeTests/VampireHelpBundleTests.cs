@@ -127,13 +127,14 @@ public class VampireHelpBundleTests : IsolatedDataTestBase
         Assert.Equal(keys.Count, keys.Distinct(System.StringComparer.OrdinalIgnoreCase).Count());
     }
 
-    /// <summary>Каталог содержит все 9 канонических разделов (кроме архетипа).</summary>
+    /// <summary>Каталог содержит все канонические разделы (минимум 8, диаблери уехал в боевой).</summary>
     [Fact]
     public void Catalog_AllSections_HaveExpectedCount()
     {
         var sections = VampireHelpCatalog.AllSections();
-        // 9 разделов: добродетели, атрибуты, способности, дисциплины, фоны,
-        // кланы, merits/flaws, воля/здоровье, архетип.
+        // 10 разделов: добродетели, атрибуты, способности, дисциплины, фоны,
+        // кланы, merits/flaws, воля/здоровье, архетип, кровь и ярость.
+        // (Диаблери перенесён в боевой каталог /v_combat_help.)
         Assert.True(sections.Count >= 8, $"Ожидается минимум 8 разделов, фактически {sections.Count}");
     }
 

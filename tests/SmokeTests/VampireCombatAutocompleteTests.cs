@@ -8,101 +8,24 @@ namespace SmokeTests;
 
 /// <summary>
 /// Тесты для <see cref="VampireRollAutocompleteHandler"/> и поисковых хелперов
-/// <see cref="VampireManeuverCatalog"/>, к которым подключается автокомплит
-/// справочных команд <c>/v_maneuver</c>, <c>/v_weapon</c>,
-/// <c>/v_armor</c>.
+/// <see cref="VampireManeuverCatalog"/>, которые питают автокомплит опций
+/// <c>/v_damage</c> и <c>/v_soak</c>. Справочные команды <c>/v_maneuver</c>,
+/// <c>/v_weapon</c>, <c>/v_armor</c> удалены (контент — в секциях
+/// <c>/v_combat_help</c>).
 /// </summary>
 public class VampireCombatAutocompleteTests
 {
-    // ─── /v_maneuver ────────────────────────────────────────────────
+    // ─── удалённые справочные команды ───────────────────────────────
 
     [Fact]
-    public void Suggest_ManeuverName_NoInput_ReturnsCandidates()
+    public void Suggest_RemovedReferenceCommands_ReturnEmpty()
     {
-        // Без ввода пользователя — подсказки всё равно есть (Discord
-        // показывает первые 25), все они содержат русское название манёвра
-        // и в value идёт slug.
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_maneuver", "name", "");
-
-        Assert.NotEmpty(results);
-        // Первая подсказка — манёвр из каталога (label = русское, value = slug).
-        Assert.Contains(results, r => (string?)r.Value == "укус" && r.Name == "Укус");
-        Assert.Contains(results, r => (string?)r.Value == "клинч" && r.Name == "Клинч");
-    }
-
-    [Fact]
-    public void Suggest_ManeuverName_PrefixMatchesByLabel()
-    {
-        // Ввод «Ук» — должны найтись «Укус» и «Уклонение» (обе начинаются на «Ук»).
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_maneuver", "name", "Ук");
-        Assert.Contains(results, r => (string?)r.Value == "укус" && r.Name == "Укус");
-        Assert.Contains(results, r => (string?)r.Value == "уклонение" && r.Name == "Уклонение");
-    }
-
-    [Fact]
-    public void Suggest_ManeuverName_PrefixMatchesBySlug()
-    {
-        // Ввод «ук» — должен найти «Укус» (по slug).
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_maneuver", "name", "ук");
-        Assert.Contains(results, r => (string?)r.Value == "укус" && r.Name == "Укус");
-    }
-
-    // ─── /v_weapon ──────────────────────────────────────────────────
-
-    [Fact]
-    public void Suggest_WeaponName_NoInput_ReturnsCandidates()
-    {
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_weapon", "name", "");
-        Assert.NotEmpty(results);
-        Assert.Contains(results, r => (string?)r.Value == "нож" && r.Name == "Нож");
-        Assert.Contains(results, r => (string?)r.Value == "винтовка" && r.Name.StartsWith("Винтовка"));
-    }
-
-    [Fact]
-    public void Suggest_WeaponName_PrefixMatchesByLabel()
-    {
-        // «Дроб» — найти «Дробовик (Remington 870, 12-й калибр)».
-        // «Самозарядный дробовик» НЕ должен попасть, потому что его label
-        // начинается с «С», не с «Д» (для него нужен другой префикс).
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_weapon", "name", "Дроб");
-        Assert.Contains(results, r => (string?)r.Value == "дробовик");
-        Assert.DoesNotContain(results, r => (string?)r.Value == "саморез_дробовик");
-    }
-
-    [Fact]
-    public void Suggest_WeaponName_SamoreзДробовик_FoundByCorrectPrefix()
-    {
-        // Для самозарядного дробовика ищем по «Сам» (label «Самозарядный дробовик…»).
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_weapon", "name", "Сам");
-        Assert.Contains(results, r => (string?)r.Value == "саморез_дробовик");
-    }
-
-    // ─── /v_armor ───────────────────────────────────────────────────
-
-    [Fact]
-    public void Suggest_ArmorName_NoInput_ReturnsCandidates()
-    {
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_armor", "name", "");
-        Assert.NotEmpty(results);
-        // 5 классов брони, отсортированных по label.
-        Assert.Equal(5, results.Count);
-        Assert.Contains(results, r => (string?)r.Value == "класс_3" && r.Name.Contains("III"));
-    }
-
-    [Fact]
-    public void Suggest_ArmorName_PrefixMatchesByLabel()
-    {
-        // «Класс» — все 5 классов.
-        var results = VampireRollAutocompleteHandler.Suggest(
-            "v_armor", "name", "Класс");
-        Assert.Equal(5, results.Count);
+        // /v_maneuver, /v_weapon, /v_armor больше не имеют полей с
+        // автокомплитом (команды удалены) — handler обязан отдавать
+        // пустой список, а не подсказки.
+        Assert.Empty(VampireRollAutocompleteHandler.Suggest("v_maneuver", "name", ""));
+        Assert.Empty(VampireRollAutocompleteHandler.Suggest("v_weapon", "name", ""));
+        Assert.Empty(VampireRollAutocompleteHandler.Suggest("v_armor", "name", ""));
     }
 
     // ─── /v_damage (регрессия — поведение не сломалось) ──────────────

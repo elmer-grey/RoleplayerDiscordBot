@@ -66,7 +66,7 @@ public sealed class SlashModuleRegistrationTests
             }
         }
 
-        Assert.True(seen.Count >= 20,
+        Assert.True(seen.Count >= 18,
             "Модульный реестр должен содержать все VtM-команды.");
     }
 

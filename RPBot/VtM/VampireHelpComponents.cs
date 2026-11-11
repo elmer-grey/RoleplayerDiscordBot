@@ -22,43 +22,57 @@ namespace RPBot.VtM
     public static class VampireHelpComponents
     {
         public const string Prefix = "vtm_help";
+        /// <summary>Префикс кнопок/меню боевой справки (/<c>v_combat_help</c>).</summary>
+        public const string CombatPrefix = "vtm_chelp";
         public const string ActionClose = "close";
         public const string ActionPage = "page";
 
         /// <summary>Собрать ActionRow, в котором SelectMenu со списком разделов справки.</summary>
-                public static ActionRowComponent BuildSectionMenuRow(string currentKey)
+        public static ActionRowComponent BuildSectionMenuRow(
+            string currentKey,
+            IReadOnlyList<VampireHelpSection>? sections = null,
+            string? prefix = null)
         {
-                    return new ActionRowBuilder().WithSelectMenu(BuildMenuBuilder(currentKey)).Build();
-                }
+            return new ActionRowBuilder().WithSelectMenu(BuildMenuBuilder(currentKey, sections, prefix)).Build();
+        }
 
-                /// <summary>Собрать SelectMenuBuilder с разделами справки.</summary>
-                public static SelectMenuBuilder BuildMenuBuilder(string currentKey)
-                {
-                    var builder = new SelectMenuBuilder()
-                        .WithPlaceholder("Раздел справки")
-                        .WithCustomId($"{Prefix}:select");
+        /// <summary>Собрать SelectMenuBuilder с разделами справки.</summary>
+        public static SelectMenuBuilder BuildMenuBuilder(
+            string currentKey,
+            IReadOnlyList<VampireHelpSection>? sections = null,
+            string? prefix = null)
+        {
+            var effectivePrefix = prefix ?? Prefix;
+            var effectiveSections = sections ?? VampireHelpCatalog.AllSections();
+            var builder = new SelectMenuBuilder()
+                .WithPlaceholder("Раздел справки")
+                .WithCustomId($"{effectivePrefix}:select");
 
-                    foreach (var section in VampireHelpCatalog.AllSections())
-                    {
-                        var description = string.IsNullOrEmpty(section.Topic)
-                            ? section.Title
-                            : section.Topic;
-                        builder.AddOption(
-                            label: Truncate(section.Title, 100),
-                            description: Truncate(description, 100),
-                            value: $"{Prefix}:{section.Key}",
-                            isDefault: string.Equals(section.Key, currentKey, System.StringComparison.OrdinalIgnoreCase));
-                    }
-                    return builder;
-                }
+            foreach (var section in effectiveSections)
+            {
+                var description = string.IsNullOrEmpty(section.Topic)
+                    ? section.Title
+                    : section.Topic;
+                builder.AddOption(
+                    label: Truncate(section.Title, 100),
+                    description: Truncate(description, 100),
+                    value: $"{effectivePrefix}:{section.Key}",
+                    isDefault: string.Equals(section.Key, currentKey, System.StringComparison.OrdinalIgnoreCase));
+            }
+            return builder;
+        }
 
         /// <summary>Кнопки под справкой: ◀ / ▶ (если есть соседние секции) + «Закрыть».</summary>
-        public static MessageComponent BuildNavigationRow(string currentKey)
+        public static MessageComponent BuildNavigationRow(
+            string currentKey,
+            IReadOnlyList<VampireHelpSection>? sections = null,
+            string? prefix = null)
         {
-            var sections = VampireHelpCatalog.AllSections();
-            int idx = IndexOf(sections, currentKey);
+            var effectiveSections = sections ?? VampireHelpCatalog.AllSections();
+            var effectivePrefix = prefix ?? Prefix;
+            int idx = IndexOf(effectiveSections, currentKey);
             bool hasPrev = idx > 0;
-            bool hasNext = idx >= 0 && idx < sections.Count - 1;
+            bool hasNext = idx >= 0 && idx < effectiveSections.Count - 1;
 
             var cb = new ComponentBuilder();
             // Не добавляем prev/next если их нет — это вызывает
@@ -66,15 +80,15 @@ namespace RPBot.VtM
             // одинаковый customId при sections.Count == 1).
             if (hasPrev)
                 cb.WithButton("◀ Назад",
-                    BuildNavId(sections[idx - 1].Key),
+                    BuildNavId(effectivePrefix, effectiveSections[idx - 1].Key),
                     ButtonStyle.Secondary);
             if (hasNext)
                 cb.WithButton("Вперёд ▶",
-                    BuildNavId(sections[idx + 1].Key),
+                    BuildNavId(effectivePrefix, effectiveSections[idx + 1].Key),
                     ButtonStyle.Secondary);
 
             cb.WithButton("Закрыть",
-                $"{Prefix}:{ActionClose}",
+                $"{effectivePrefix}:{ActionClose}",
                 ButtonStyle.Danger);
 
             return cb.Build();
@@ -84,43 +98,63 @@ namespace RPBot.VtM
         /// Полный оверлей под справкой (страница 0 по умолчанию). Используется в местах,
         /// где справка публикуется отдельным сообщением в DM/канале.
         /// </summary>
-        public static MessageComponent BuildHelpOverlay(string currentKey)
-            => BuildFullOverlay(currentKey, 0, VampireHelpEmbed.CalcPageCount(currentKey));
+        public static MessageComponent BuildHelpOverlay(
+            string currentKey,
+            IReadOnlyList<VampireHelpSection>? sections = null,
+            string? prefix = null)
+            => BuildFullOverlay(currentKey, 0, VampireHelpEmbed.CalcPageCount(currentKey), sections, prefix);
 
         /// <summary>CustomId кнопки навигации: <c>vtm_help:nav:&lt;key&gt;</c>.</summary>
         public static string BuildNavId(string sectionKey)
             => $"{Prefix}:nav:{sectionKey}";
 
+        /// <summary>CustomId кнопки навигации с явным префиксом контекста.</summary>
+        public static string BuildNavId(string prefix, string sectionKey)
+            => $"{prefix}:nav:{sectionKey}";
+
         /// <summary>CustomId кнопки страницы: <c>vtm_help:page:&lt;key&gt;/&lt;pageIndex&gt;</c>.</summary>
         public static string BuildPageId(string sectionKey, int pageIndex)
             => $"{Prefix}:{ActionPage}:{sectionKey}/{pageIndex}";
 
+        /// <summary>CustomId кнопки страницы с явным префиксом контекста.</summary>
+        public static string BuildPageId(string prefix, string sectionKey, int pageIndex)
+            => $"{prefix}:{ActionPage}:{sectionKey}/{pageIndex}";
+
         /// <summary>
         /// Полный набор рядов под справкой: SelectMenu разделов + ◀/▶ по секциям +
         /// (если pageCount &gt; 1) ряд страниц «◀ | n/m | ▶» + «Закрыть».
+        /// Список секций и префикс customId параметризуются: общий /v_help
+        /// (<see cref="Prefix"/>) и боевая /v_combat_help (<see cref="CombatPrefix"/>)
+        /// перебирают свои каталоги.
         /// </summary>
-        public static MessageComponent BuildFullOverlay(string currentKey, int pageIndex, int pageCount)
+        public static MessageComponent BuildFullOverlay(
+            string currentKey,
+            int pageIndex,
+            int pageCount,
+            IReadOnlyList<VampireHelpSection>? sections = null,
+            string? prefix = null)
         {
+            var effectiveSections = sections ?? VampireHelpCatalog.AllSections();
+            var effectivePrefix = prefix ?? Prefix;
             var cb = new ComponentBuilder()
-                .WithSelectMenu(BuildMenuBuilder(currentKey));
+                .WithSelectMenu(BuildMenuBuilder(currentKey, effectiveSections, effectivePrefix));
 
-            var sections = VampireHelpCatalog.AllSections();
-            int idx = IndexOf(sections, currentKey);
+            int idx = IndexOf(effectiveSections, currentKey);
             bool hasPrev = idx > 0;
-            bool hasNext = idx >= 0 && idx < sections.Count - 1;
+            bool hasNext = idx >= 0 && idx < effectiveSections.Count - 1;
 
             // Не добавляем prev/next если их нет — фикс COMPONENT_CUSTOM_ID_DUPLICATED.
             if (hasPrev)
                 cb.WithButton("◀ Назад",
-                    BuildNavId(sections[idx - 1].Key),
+                    BuildNavId(effectivePrefix, effectiveSections[idx - 1].Key),
                     ButtonStyle.Secondary);
             if (hasNext)
                 cb.WithButton("Вперёд ▶",
-                    BuildNavId(sections[idx + 1].Key),
+                    BuildNavId(effectivePrefix, effectiveSections[idx + 1].Key),
                     ButtonStyle.Secondary);
 
             cb.WithButton("Закрыть",
-                $"{Prefix}:{ActionClose}",
+                $"{effectivePrefix}:{ActionClose}",
                 ButtonStyle.Danger);
 
             if (pageCount > 1)
@@ -128,15 +162,15 @@ namespace RPBot.VtM
                 var pageRow = new ActionRowBuilder();
                 if (pageIndex > 0)
                     pageRow.WithButton("◀",
-                        BuildPageId(currentKey, pageIndex - 1),
+                        BuildPageId(effectivePrefix, currentKey, pageIndex - 1),
                         ButtonStyle.Secondary);
                 pageRow.WithButton($"Стр. {pageIndex + 1} из {pageCount}",
-                    BuildPageId(currentKey, pageIndex),
+                    BuildPageId(effectivePrefix, currentKey, pageIndex),
                     ButtonStyle.Secondary,
                     disabled: true);
                 if (pageIndex < pageCount - 1)
                     pageRow.WithButton("▶",
-                        BuildPageId(currentKey, pageIndex + 1),
+                        BuildPageId(effectivePrefix, currentKey, pageIndex + 1),
                         ButtonStyle.Secondary);
                 cb.AddRow(pageRow);
             }
@@ -162,21 +196,47 @@ namespace RPBot.VtM
 
         /// <summary>Попробовать распарсить customId кнопки/меню справки.</summary>
         public static bool TryParse(string customId, out string action, out string sectionKey)
+            => TryParsePrefix(customId, out _, out action, out sectionKey);
+
+        /// <summary>
+        /// Распарсить customId с явным распознаванием префикса: общий
+        /// <c>vtm_help:*</c> или боевой <c>vtm_chelp:*</c>.
+        /// </summary>
+        public static bool TryParsePrefix(
+            string customId, out string prefix, out string action, out string sectionKey)
         {
+            prefix = "";
             action = "";
             sectionKey = "";
-            if (string.IsNullOrEmpty(customId) || !customId.StartsWith(Prefix + ":"))
+            if (string.IsNullOrEmpty(customId))
                 return false;
-            var rest = customId.Substring((Prefix + ":").Length);
+            if (customId.StartsWith(CombatPrefix + ":"))
+            {
+                prefix = CombatPrefix;
+            }
+            else if (!customId.StartsWith(Prefix + ":"))
+            {
+                return false;
+            }
+            else
+            {
+                prefix = Prefix;
+            }
+            var rest = customId.Substring((prefix + ":").Length);
             var parts = rest.Split(new[] { ':' }, 2);
             action = parts[0];
             if (parts.Length > 1) sectionKey = parts[1];
             return true;
         }
 
-        /// <summary>Это customId нашего хелпа?</summary>
+        /// <summary>Это customId нашего хелпа (общего или боевого)?</summary>
         public static bool IsOurButton(string customId)
-            => !string.IsNullOrEmpty(customId) && customId.StartsWith(Prefix + ":");
+            => !string.IsNullOrEmpty(customId)
+                && (customId.StartsWith(Prefix + ":") || customId.StartsWith(CombatPrefix + ":"));
+
+        /// <summary>Это customId кнопок/меню боевой справки?</summary>
+        public static bool IsCombatButton(string customId)
+            => !string.IsNullOrEmpty(customId) && customId.StartsWith(CombatPrefix + ":");
 
         private static int IndexOf(IReadOnlyList<VampireHelpSection> sections, string key)
         {

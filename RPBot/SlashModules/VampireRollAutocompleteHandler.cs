@@ -17,9 +17,6 @@ namespace RPBot.SlashModules;
 /// <list type="bullet">
 ///   <item><c>/v_roll</c> — поля «характеристика», «навык», «дисциплина».</item>
 ///   <item><c>/v_damage</c> — поля «манёвр», «оружие».</item>
-///   <item><c>/v_maneuver</c> — поле <c>name</c>.</item>
-///   <item><c>/v_weapon</c> — поле <c>name</c>.</item>
-///   <item><c>/v_armor</c> — поле <c>name</c>.</item>
 ///   <item><c>/v_stroll</c> — опция «пресет» (имена из файла гильдии).</item>
 /// </list>
 /// </para>
@@ -36,8 +33,8 @@ public static class VampireRollAutocompleteHandler
     /// </summary>
     /// <remarks>
     /// Для большинства полей возвращаются обычные <see cref="AutocompleteResult"/>
-    /// с одинаковыми name/value. Для справкичных команд (<c>/v_maneuver</c>,
-    /// <c>/v_weapon</c>, <c>/v_armor</c>) возвращаются пары
+    /// с одинаковыми name/value. Для каталоговых подсказок (<c>/v_damage</c>,
+    /// <c>/v_soak</c>) возвращаются пары
     /// (label = русское название, value = slug), потому что обработчики команд
     /// ищут записи по <c>Key</c> (см. <see cref="VampireManeuverCatalog.FindMelee"/>
     /// и т. п.), а пользователь видит в подсказках человекочитаемое имя.
@@ -115,9 +112,6 @@ public static class VampireRollAutocompleteHandler
             ("v_roll", "броня") => BuildRollArmorCandidates(),
             ("v_damage", "манёвр") => BuildManeuverCandidates(),
             ("v_damage", "оружие") => BuildWeaponCandidates(),
-            ("v_maneuver", "name") => BuildManeuverCandidates(),
-            ("v_weapon", "name") => BuildWeaponCandidates(),
-            ("v_armor", "name") => BuildArmorCandidates(),
             ("v_soak", "броня") => BuildArmorCandidates(),
             _ => null,
         };
@@ -356,8 +350,7 @@ public static class VampireRollAutocompleteHandler
         try
         {
             if (interaction?.Data?.CommandName is not (
-                "v_roll" or "v_damage" or "v_stroll" or
-                "v_maneuver" or "v_weapon" or "v_armor"))
+                "v_roll" or "v_damage" or "v_stroll" or "v_soak"))
                 return; // нас не звали
 
             var focused = interaction.Data.Options.FirstOrDefault(o => o.Focused);

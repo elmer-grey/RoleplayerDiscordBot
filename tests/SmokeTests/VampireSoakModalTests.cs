@@ -132,6 +132,9 @@ public class VampireSoakModalTests
     public void ResolveArmor_UnknownThrowsWithHint(string raw)
     {
         var ex = Assert.Throws<ArgumentException>(() => VampireSoakModal.ResolveArmor(raw));
-        Assert.Contains("/v_armor", ex.Message);
+        Assert.Contains("класс_N", ex.Message);
+        // Справочная команда /v_armor удалена — подсказка ведёт в /v_combat_help.
+        Assert.Contains("/v_combat_help", ex.Message);
+        Assert.DoesNotContain("/v_armor", ex.Message);
     }
 }

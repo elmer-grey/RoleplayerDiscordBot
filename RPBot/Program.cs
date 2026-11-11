@@ -5212,11 +5212,13 @@ await Task.CompletedTask;
                                                                                     var vampire = _vampireCommands ??= new VampireCommands();
                                                                                     await vampire.HandleMoralitySelectAsync(component);
                                                                                 }
-                                                                                else if (cid.StartsWith("vtm_help:") || cid.StartsWith("vtm_help_nav:"))
+                                                                                else if (cid.StartsWith("vtm_help:") || cid.StartsWith("vtm_help_nav:")
+                                                                                         || cid.StartsWith(VampireHelpComponents.CombatPrefix + ":"))
                                                                                 {
                                                                                     // SelectMenu выбора раздела справки + навигация ◀/▶ —
                                                                                     // раньше обрабатывались только в if для кнопок, поэтому
-                                                                                    // SelectMenu справки не отвечал (баг 36).
+                                                                                    // SelectMenu справки не отвечал (баг 36). vtm_chelp:* —
+                                                                                    // SelectMenu боевой справки /v_combat_help.
                                                                                     await HandleVampireHelpAsync(component);
                                                                                 }
                                                                                 else
@@ -7690,7 +7692,8 @@ await Task.CompletedTask;
                         await HandleCreateChoiceButtonAsync(component);
                         return;
                     }
-                                        if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal))
+                                        if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal)
+                                            || cid.StartsWith(VampireHelpComponents.CombatPrefix + ":", StringComparison.Ordinal))
                                         {
                                             var helpUser = component.User;
                                             // В guild-канале берём storage напрямую по GuildId.
@@ -7847,24 +7850,6 @@ await Task.CompletedTask;
                         // Меню NPC-визарда: шаги/сохранение/отмена — edit-in-place
                         // в ЛС, обработка внутри статического хэндлера.
                         await VampireNpcWizardDmHandler.HandleButtonAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith("vcombat_help:", StringComparison.Ordinal))
-                    {
-                        var pageStr = component.Data.CustomId.Substring("vcombat_help:".Length);
-                        if (!int.TryParse(pageStr, out var helpPage))
-                            helpPage = 1;
-                        if (helpPage < 1) helpPage = 1;
-                        if (helpPage > VampireCombatDamageResolver.HelpPageCount)
-                            helpPage = VampireCombatDamageResolver.HelpPageCount;
-                        // Используем UpdateAsync, а не RespondAsync: иначе каждый
-                        // клик «◀ / ▶» плодит новое ephemeral-сообщение, и в ленте
-                        // висит «гирлянда» страниц справки (баг 2026-09-27).
-                        await component.UpdateAsync(msg =>
-                        {
-                            msg.Embed = VampireCombatSlashModule.BuildHelpEmbed(helpPage);
-                            msg.Components = VampireCombatSlashModule.BuildHelpNav(helpPage);
-                        });
                         return;
                     }
                     if (cid.StartsWith(VampireRollComponents.RerollPrefix, StringComparison.Ordinal) ||
@@ -9699,8 +9684,7 @@ private static async Task TryDeleteAskMessageAsync(
                     //                                  /v_unbind, /v_send,
                     //                                  /v_show, /v_diablerie.
                     //   • VampireCombatSlashModule    — /v_damage, /v_combat_help,
-                    //                                  /v_maneuver, /v_weapon,
-                    //                                  /v_armor.
+                    //                                  /v_soak.
                     //   • VampireRollSlashModule      — /v_roll.
                     //   • VampireStartSlashModule     — /v_start.
                     // Если ни один модуль не заявил эту команду — сообщаем пользователю.
