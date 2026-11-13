@@ -84,7 +84,7 @@ public static class VampireRollOutcomeFormatter
                 outcome.Add("✅ **Умеренный успех** (2 успеха) — заметный результат");
                 break;
             case HybridOutcome.Unconditional:
-                outcome.Add("✅ **Безусловный успех** (3 успехов) — превосходный результат");
+                outcome.Add("✅ **Безусловный успех** (3 успеха) — превосходный результат");
                 break;
             case HybridOutcome.Exceptional:
                 outcome.Add("✅ **Исключительный успех** (4 успеха) — выдающееся достижение");

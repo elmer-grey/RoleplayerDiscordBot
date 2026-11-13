@@ -56,7 +56,7 @@ namespace RPBot.VtM
                 // Ряд 1 — урон (V20 стр. 92).
                 .WithButton("Нелетальный урон", BuildId(HealthAction.ApplyNonLethal, characterId), ButtonStyle.Primary, row: 0)
                 .WithButton("Летальный урон",   BuildId(HealthAction.ApplyLethal,     characterId), ButtonStyle.Danger, row: 0)
-                .WithButton("Агравированный",   BuildId(HealthAction.ApplyAggravated, characterId), ButtonStyle.Danger, row: 0)
+                .WithButton("Аггравированный",  BuildId(HealthAction.ApplyAggravated, characterId), ButtonStyle.Danger, row: 0)
                 // Ряд 2 — залечивание (V5-модель лечения) + поглощение.
                 .WithButton("Залечить ╱", BuildId(HealthAction.HealNonLethal,  characterId), ButtonStyle.Success, row: 1)
                 .WithButton("Залечить ✕", BuildId(HealthAction.HealLethal,     characterId), ButtonStyle.Success, row: 1)

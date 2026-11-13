@@ -131,10 +131,12 @@ internal sealed class VampireDiablerieCommands
 
         var euphoriaPoolInfo = VampireDiablerieResolver.EuphoriaPool(attacker);
         int euphoriaSuccesses = 0;
+        IReadOnlyList<int> euphoriaDice = Array.Empty<int>();
         if (euphoriaPoolInfo.Pool > 0)
         {
             var euphoriaRoll = VampireDicePool.RollV20(euphoriaPoolInfo.Pool, rng);
-            euphoriaSuccesses = euphoriaRoll.Dice.Count(d => d >= result.EuphoriaDifficulty);
+            euphoriaDice = euphoriaRoll.Dice;
+            euphoriaSuccesses = euphoriaDice.Count(d => d >= result.EuphoriaDifficulty);
         }
 
         var humanityNow = VampireFinishingResolver.ComputeHumanity(attacker);
@@ -142,10 +144,12 @@ internal sealed class VampireDiablerieCommands
         VampireConscienceResolver.ConscienceRollOutcome? conscienceOutcome = null;
         int conscienceSuccesses = 0;
         int? conscienceDifficulty = null;
+        IReadOnlyList<int> conscienceDice = Array.Empty<int>();
         VampireMoralityResolver.MoralityApplyOutcome? conscienceApplied = null;
         if (consciencePool > 0)
         {
             var conscienceRoll = VampireDicePool.RollV20(consciencePool, rng);
+            conscienceDice = conscienceRoll.Dice;
             var conscienceResult = VampireConscienceResolver.Roll(conscienceRoll.Dice);
             conscienceOutcome = conscienceResult.Outcome;
             conscienceSuccesses = conscienceResult.Successes;
@@ -189,19 +193,35 @@ internal sealed class VampireDiablerieCommands
             Title = "🩸 Диаблери завершено",
             Color = new Color(0x8B0000),
             Description = "Листы изменены и синхронизированы. " +
-                "Механика — /v_help, раздел «Диаблери».",
+                "Механика — /v_combat_help, раздел «Диаблери».",
         };
         eb.AddField("Атакующий", string.Join("\n",
-            new[] { DescribeParticipant(attacker) }.Concat(attackerLines)), inline: false);
+            new[] { DescribeParticipant(attacker, command) }.Concat(attackerLines)), inline: false);
         eb.AddField(
             "Жертва",
-            $"{DescribeParticipant(victim)}\n☠ Окончательная смерть — выпита досуха.",
+            $"{DescribeParticipant(victim, command)}\n☠ Окончательная смерть — выпита досуха.",
             inline: false);
-        eb.AddField("Проверки после акта",
-            BuildEuphoriaLine(euphoriaPoolInfo, result.EuphoriaDifficulty, euphoriaSuccesses) +
+        var checksField = BuildEuphoriaLine(euphoriaPoolInfo, result.EuphoriaDifficulty, euphoriaSuccesses) +
             "\n" + BuildConscienceLine(consciencePool, conscienceOutcome, conscienceSuccesses,
-                conscienceDifficulty, conscienceApplied),
-            inline: false);
+                conscienceDifficulty, conscienceApplied);
+        // Картинка кубов обеих проверок — как в /v_roll (attachment + embed
+        // ImageUrl; запрос владельца 2026-11-13 «Проверки после акта»).
+        var diceRows = new List<(IReadOnlyList<int> Regular, IReadOnlyList<int> Hunger)>(2);
+        if (euphoriaDice.Count > 0) diceRows.Add((euphoriaDice, Array.Empty<int>()));
+        if (conscienceDice.Count > 0) diceRows.Add((conscienceDice, Array.Empty<int>()));
+        var diceStrip = VampireDiceImageProvider.BuildStripRows(diceRows);
+        if (diceStrip is { } stripImg)
+        {
+            checksField += diceRows.Count == 2
+                ? "\n(на картинке: верхняя строка — эйфория, нижняя — совесть)"
+                : "\n(на картинке — кубы проверки выше)";
+            eb.AddField("Проверки после акта", checksField, inline: false);
+            eb.WithImageUrl("attachment://" + stripImg.FileName);
+        }
+        else
+        {
+            eb.AddField("Проверки после акта", checksField, inline: false);
+        }
         if (result.GenerationDrop > 0)
         {
             eb.AddField("Справочно (автоматом не применяется)",
@@ -217,17 +237,30 @@ internal sealed class VampireDiablerieCommands
 
         // Публичный ответ, компактный формат (решение владельца 2026-11-12):
         // итог акта виден столу; детали и справка — на месте, но без «до → после».
-        await command.RespondAsync(embed: eb.Build(), ephemeral: false);
+        if (diceStrip is FileAttachment stripFile)
+            await command.RespondWithFileAsync(stripFile, embed: eb.Build(), ephemeral: false);
+        else
+            await command.RespondAsync(embed: eb.Build(), ephemeral: false);
     }
 
-    /// <summary>Строка эйфории для поля «Проверки после акта».</summary>
+    /// <summary>Строка эйфории для поля «Проверки после акта». Показывает,
+    /// из чего сложился пул: добродетель минус голод-урезка (замечание
+    /// владельца 2026-11-13: «съеден голодом» было непонятно).</summary>
     private static string BuildEuphoriaLine(
         VampireDiablerieResolver.EuphoriaPoolInfo poolInfo, int difficulty, int successes)
     {
         var craving = "❌ навязчивое желание повторить (по желанию мастера — последствия в сцене)";
-        return poolInfo.Pool <= 0
-            ? $"Эйфория: пул 0 («{poolInfo.VirtueName}» съеден голодом) → {craving}."
-            : $"Эйфория: «{poolInfo.VirtueName}» {poolInfo.Pool} кубов, сложность {difficulty}, успехов {successes} → " +
+        var hungerCut = Math.Max(0, poolInfo.Hunger - 1);
+        if (poolInfo.Pool <= 0)
+        {
+            return "Эйфория: пул 0 — бросок невозможен (Голод " + poolInfo.Hunger +
+                   " урезал «" + poolInfo.VirtueName + "» " + poolInfo.VirtueValue + ": " +
+                   poolInfo.VirtueValue + " − " + hungerCut + " = 0) → " + craving + ".";
+        }
+        var pool = $"Эйфория: «{poolInfo.VirtueName}» пул {poolInfo.Pool}";
+        if (hungerCut > 0)
+            pool += $" (добродетель {poolInfo.VirtueValue} − голод-урезка {hungerCut})";
+        return $"{pool}, сложность {difficulty}, успехов {successes} → " +
               (successes > 0 ? "✅ сдержался." : $"{craving}.");
     }
 
@@ -258,14 +291,21 @@ internal sealed class VampireDiablerieCommands
         };
     }
 
-    /// <summary>Имя листа + принадлежность (игрок / NPC / человек).</summary>
-    private static string DescribeParticipant(VampireCharacter c)
+    /// <summary>Имя листа + принадлежность (игрок / NPC / человек). Имя игрока
+    /// берём как оно отображается на сервере (ник/глоб. имя), а не username из
+    /// листа; fallback — username (замечание владельца 2026-11-13 про
+    /// «(игрок domen_)»).</summary>
+    private static string DescribeParticipant(VampireCharacter c, SocketSlashCommand command)
     {
         if (c.IsHuman)
             return $"«{c.CharacterName}» — 🚶 человек";
         var kind = c.IsNpc ? "🧛 NPC" : "🧛 персонаж";
-        var owner = string.IsNullOrWhiteSpace(c.PlayerName) ? "" : $" (игрок {c.PlayerName})";
-        return $"«{c.CharacterName}» — {kind}{owner}";
+        if (c.IsNpc || string.IsNullOrWhiteSpace(c.PlayerName))
+            return $"«{c.CharacterName}» — {kind}";
+        var guild = command.Channel as SocketGuildChannel;
+        var display = guild?.GetUser(c.PlayerId)?.DisplayName;
+        var owner = string.IsNullOrWhiteSpace(display) ? c.PlayerName : display;
+        return $"«{c.CharacterName}» — {kind} (игрок {owner})";
     }
 
     /// <summary>

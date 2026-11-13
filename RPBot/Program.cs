@@ -8964,7 +8964,11 @@ await Task.CompletedTask;
                                                 }
                                                 catch { /* best-effort */ }
                                             }
-                                            await QueueVampireDebounceForGuildAsync(component);
+                                            // Debounce-пересинхронизация для help-кнопок не нужна:
+                                            // справка ничего не меняет на листе. Раньше здесь ставился
+                                            // debounce, из-за которого клик «Закрыть» на эфемерном окне
+                                            // порождал в логах лишнюю [vtm-sync] пересинхронизацию листа
+                                            // (замечание владельца 2026-11-13).
                                             return;
                                         }
                     if (cid.StartsWith("vtm_wiz:", StringComparison.Ordinal))

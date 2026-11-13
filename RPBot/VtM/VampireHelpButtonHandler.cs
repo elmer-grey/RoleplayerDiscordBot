@@ -85,8 +85,22 @@ namespace RPBot.VtM
                         return;
                     }
                     case "close":
-                        try { await component.Message.DeleteAsync(); }
-                        catch { /* Удалено / нет прав — игнор. */ }
+                        if (component.Message != null)
+                        {
+                            try { await component.Message.DeleteAsync(); }
+                            catch { /* Удалено / нет прав — игнор. */ }
+                        }
+                        else
+                        {
+                            // Ephemeral-окно (например, /v_help): component.Message == null,
+                            // Discord не даёт REST-удаление ephemeral — кнопкой окно не убрать.
+                            // Отвечаем, чтобы не появлялось «Приложение не отвечает»
+                            // (замечание владельца 2026-11-13).
+                            try { await component.RespondAsync(
+                                "ℹ️ Это окно закрыть кнопкой нельзя (эфемерное сообщение) — " +
+                                "просто сверни его сам.", ephemeral: true); }
+                            catch { /* уже ответили — игнор. */ }
+                        }
                         return;
                     default:
                         await RespondOrFollowupAsync(component, $"⚠️ Неизвестное действие: {action}", deferred);

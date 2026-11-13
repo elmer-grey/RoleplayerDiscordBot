@@ -223,9 +223,10 @@ public static class VampireDiablerieResolver
         if (attacker.Virtues != null && attacker.Virtues.TryGetValue(virtueName, out var v))
             value = v;
         value = Math.Clamp(value, 0, VampireDicePool.MaxSingleAttribute);
+        var virtueRawValue = value;
         var hunger = Math.Clamp(attacker.Hunger, 0, VampireDicePool.MaxHunger);
         value = Math.Max(0, Math.Min(value, value - Math.Max(0, hunger - 1)));
-        return new EuphoriaPoolInfo(value, virtueName, instinctDriven);
+        return new EuphoriaPoolInfo(value, virtueName, virtueRawValue, hunger, instinctDriven);
     }
 
     private static void ValidateHumanity(int value, string paramName)
@@ -240,9 +241,14 @@ public static class VampireDiablerieResolver
     }
 
     /// <summary>Пул авто-проверки эйфории: значение добродетели (после
-    /// голод-урезки), имя добродетели и признак «Инстинкты».</summary>
+    /// голод-урезки), имя и «сырое» значение добродетели (до урезки), текущий
+    /// Голод и признак «Инстинкты». Сырые числа нужны, чтобы в ответе
+    /// /v_diablerie показывать, из чего сложился пул (замечание владельца
+    /// 2026-11-13: сообщение «съеден голодом» непонятно).</summary>
     public sealed record EuphoriaPoolInfo(
         int Pool,
         string VirtueName,
+        int VirtueValue,
+        int Hunger,
         bool InstinctDriven);
 }
