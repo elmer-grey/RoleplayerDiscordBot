@@ -12,6 +12,15 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// Round 5 — PredictionService: баг 5 (сдвиг BetsCloseAtUtc при offline)
+/// и баг 6/7 (статус offline/online в embed'е и на кнопках).
+///
+/// PersistentPrediction — private, поэтому проверяем offline-поля через
+/// ActivePrediction (public) и JSON-формат файла predictions_state.json
+/// (пишем JSON руками и читаем обратно через System.Text.Json, чтобы
+/// убедиться, что SaveStateAsync/LoadStateAsync сохраняют наши поля).
+/// </summary>
 [Collection("BotConfig")]
 public class PredictionOfflineShiftTests : IsolatedDataTestBase
 {

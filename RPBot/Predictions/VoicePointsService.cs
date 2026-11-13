@@ -20,7 +20,10 @@ namespace RPBot
         private readonly DiscordSocketClient _client;
         private readonly PointsService _points;
         private readonly Func<ulong, ServerConfig?> _getServerConfig;
-                private readonly object _shutdownLock = new();
+            // ✅ pred-parallelization: вместо жёстко зашитого cfg.EventVoiceChannelID проверяем,
+            // активно ли событие на канале — костяшки начисляются в ЛЮБОМ event-активном голосовом канале.
+            private readonly Func<ulong, ulong, bool> _isActiveEventOnChannel;
+                    private readonly object _shutdownLock = new();
                 private int _shutdownStarted; // 0 = running, 1 = shutting down (Interlocked guard)
 
                 private const int BasePointsPerTick = 10;
@@ -36,6 +39,11 @@ namespace RPBot
                 // Переключатель режима: достаточно поменять значение здесь
                 private const TimerMode CurrentMode = TimerMode.PerUserTimer;
 
+                // Коалесцирование сейвов: пер-юзер-лупы не сохраняют баланс каждые 5 минут
+                // по отдельности (это десятки SaveAsync за тик), а лишь помечают dirty-сейв,
+                // который выполняется один раз за SaveCoalesceInterval.
+                private int _savePending; // 0 = нет планируемого сейва, 1 = есть
+
                 private readonly ConcurrentDictionary<ulong, ConcurrentDictionary<ulong, UserState>> _userStates = new();
                 private readonly CancellationTokenSource _cts = new();
                 private volatile bool _disposed;
@@ -48,11 +56,12 @@ namespace RPBot
                     public CancellationTokenSource? TimerCts { get; set; }
                 }
 
-                public VoicePointsService(DiscordSocketClient client, PointsService points, Func<ulong, ServerConfig?> getServerConfig, string logPath)
+                public VoicePointsService(DiscordSocketClient client, PointsService points, Func<ulong, ServerConfig?> getServerConfig, Func<ulong, ulong, bool> isActiveEventOnChannel)
                 {
                     _client = client;
                     _points = points;
                     _getServerConfig = getServerConfig;
+                    _isActiveEventOnChannel = isActiveEventOnChannel;
 
                     _client.UserVoiceStateUpdated += OnUserVoiceStateUpdatedAsync;
                     _client.GuildScheduledEventStarted += OnGuildScheduledEventStartedAsync;
@@ -138,14 +147,15 @@ namespace RPBot
 
                 var guildId = guildEvent.Guild.Id;
                 var cfg = _getServerConfig(guildId);
-                if (cfg == null || !cfg.PredictionsEnabled || cfg.EventVoiceChannelID == 0)
+                                if (cfg == null || !cfg.PredictionsEnabled)
                     return Task.CompletedTask;
 
                 if (guildEvent.Channel is not SocketVoiceChannel voice)
                     return Task.CompletedTask;
 
-                if (voice.Id != cfg.EventVoiceChannelID)
-                    return Task.CompletedTask;
+                                // ✅ pred-parallelization: теперь костяшки начисляются в любом event-канале.
+                                if (!_isActiveEventOnChannel(guildId, voice.Id))
+                                    return Task.CompletedTask;
 
                 var guildStates = _userStates.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, UserState>());
                 foreach (var u in voice.ConnectedUsers.Where(x => !x.IsBot))
@@ -169,24 +179,30 @@ namespace RPBot
             foreach (var guild in _client.Guilds)
             {
                 var cfg = _getServerConfig(guild.Id);
-                if (cfg == null || !cfg.PredictionsEnabled || cfg.EventVoiceChannelID == 0)
+                        if (cfg == null || !cfg.PredictionsEnabled)
                     continue;
 
-                var eventVoice = guild.GetVoiceChannel(cfg.EventVoiceChannelID);
-                if (eventVoice == null)
-                    continue;
+                        // ✅ pred-parallelization: для каждой гильдии обходим ВСЕ активные события
+                        // и начисляем костяшки в их каналах (раньше был только один cfg.EventVoiceChannelID).
+                        var activeEventChannels = guild.Events
+                            .Where(e => e.Status == GuildScheduledEventStatus.Active && e.Channel is SocketVoiceChannel)
+                            .Select(e => (SocketVoiceChannel)e.Channel!)
+                            .ToList();
 
-                var guildStates = _userStates.GetOrAdd(guild.Id, _ => new ConcurrentDictionary<ulong, UserState>());
+                        var guildStates = _userStates.GetOrAdd(guild.Id, _ => new ConcurrentDictionary<ulong, UserState>());
 
-                foreach (var user in eventVoice.ConnectedUsers.Where(u => !u.IsBot))
-                {
-                    if (guildStates.ContainsKey(user.Id))
-                        continue;
+                        foreach (var channel in activeEventChannels)
+                        {
+                            foreach (var user in channel.ConnectedUsers.Where(u => !u.IsBot))
+                            {
+                                if (guildStates.ContainsKey(user.Id))
+                                    continue;
 
-                    StartTrackingUser(guild.Id, user.Id, cfg.EventVoiceChannelID, guildStates);
+                                StartTrackingUser(guild.Id, user.Id, channel.Id, guildStates);
+                            }
+                        }
+                    }
                 }
-            }
-        }
 
         private async Task OnUserVoiceStateUpdatedAsync(SocketUser user, SocketVoiceState before, SocketVoiceState after)
         {
@@ -201,28 +217,92 @@ namespace RPBot
 
             var guildId = guild.Id;
             var cfg = _getServerConfig(guildId);
-            if (cfg == null || !cfg.PredictionsEnabled || cfg.EventVoiceChannelID == 0)
+                        if (cfg == null || !cfg.PredictionsEnabled)
                 return;
 
-            var eventChannelId = cfg.EventVoiceChannelID;
-            var guildStates = _userStates.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, UserState>());
+                        var guildStates = _userStates.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, UserState>());
 
-            // Пользователь покинул ивент-канал
-            if (after.VoiceChannel == null || after.VoiceChannel.Id != eventChannelId)
+                        // ✅ pred-parallelization: определяем, в каком канале сейчас пользователь
+                        // и активен ли там event. Если активен — начисляем; если нет — удаляем из трекинга.
+                        var afterChannel = after.VoiceChannel;
+                        var beforeChannel = before.VoiceChannel;
+
+                        // Пользователь ушёл из ивент-канала и не пришёл в другой ивент-канал — стопаем трекинг.
+                        if (beforeChannel != null && _isActiveEventOnChannel(guildId, beforeChannel.Id))
+                        {
+                            // Если пользователь перешёл в другой voice-канал, который тоже event-активный —
+                            // перерегистрируем на новый канал (новый NextAwardUtc).
+                            if (afterChannel != null && afterChannel.Id != beforeChannel.Id && _isActiveEventOnChannel(guildId, afterChannel.Id))
+                            {
+                                if (guildStates.TryRemove(user.Id, out var oldState))
+                                {
+                                    // Bug audit-leaks #2: Cancel+Dispose — иначе CTS течёт при каждом переходе.
+                                    try { oldState?.TimerCts?.Cancel(); } catch { }
+                                    try { oldState?.TimerCts?.Dispose(); } catch { }
+                                }
+                                StartTrackingUser(guildId, user.Id, afterChannel.Id, guildStates);
+                                return;
+                            }
+
+                            // Иначе — пользователь покинул ивент-канал.
+                            if (guildStates.TryRemove(user.Id, out var oldState2))
+                            {
+                                // Bug audit-leaks #2: Cancel+Dispose — иначе CTS течёт при каждом выходе.
+                                try { oldState2?.TimerCts?.Cancel(); } catch { }
+                                try { oldState2?.TimerCts?.Dispose(); } catch { }
+                                await LogAsync($"VOICE_TRACK_STOP guild={guildId} user={user.Id} channel={beforeChannel.Id}");
+                            }
+                            return;
+                        }
+
+                        // Пользователь вошёл в ивент-канал (или ранее не был в нём) — начинаем трекинг.
+                        if (afterChannel != null && _isActiveEventOnChannel(guildId, afterChannel.Id))
+                        {
+                            if (!guildStates.ContainsKey(user.Id))
+                            {
+                                StartTrackingUser(guildId, user.Id, afterChannel.Id, guildStates);
+                            }
+                        }
+                    }
+
+        /// <summary>
+        /// Планирует один коалесцированный сейв баланса: первая пометка dirty запускает
+        /// отложенный SaveAsync через SaveCoalesceInterval, последующие пометки в это
+        /// окно просто игнорируются. Экономит сотни лишних записей points.json за тик.
+        /// </summary>
+        private void ScheduleSaveAsync()
+        {
+            if (_disposed)
+                return;
+
+            if (Interlocked.Exchange(ref _savePending, 1) != 0)
+                return;
+
+            _ = Task.Run(async () =>
             {
-                if (guildStates.TryRemove(user.Id, out var oldState))
+                try
                 {
-                    oldState.TimerCts?.Cancel();
-                    await LogAsync($"VOICE_TRACK_STOP guild={guildId} user={user.Id} channel={eventChannelId}");
+                    await Task.Delay(SaveCoalesceInterval).ConfigureAwait(false);
                 }
-                return;
-            }
+                catch
+                {
+                    // Delay без токена не бросает, но подстрахуемся
+                }
 
-            // Пользователь зашёл в ивент-канал
-            if (!guildStates.ContainsKey(user.Id))
-            {
-                StartTrackingUser(guildId, user.Id, eventChannelId, guildStates);
-            }
+                Interlocked.Exchange(ref _savePending, 0);
+
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await _points.SaveAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // SaveAsync уже логирует свои ошибки
+                }
+            });
         }
 
         private void StartTrackingUser(ulong guildId, ulong userId, ulong eventChannelId, ConcurrentDictionary<ulong, UserState> guildStates)
@@ -265,22 +345,30 @@ namespace RPBot
                     if (!guildStates.TryGetValue(userId, out var currentState)) break;
 
                     var cfg = _getServerConfig(guildId);
-                    if (cfg == null || !cfg.PredictionsEnabled || cfg.EventVoiceChannelID == 0)
+                                        if (cfg == null || !cfg.PredictionsEnabled)
                         break;
 
-                    // Проверяем, что пользователь всё ещё в нужном голосовом канале
-                    var socketGuild = _client.GetGuild(guildId);
-                    var guildUser = socketGuild?.GetUser(userId);
-                    if (guildUser?.VoiceChannel == null || guildUser.VoiceChannel.Id != cfg.EventVoiceChannelID)
-                    {
-                        guildStates.TryRemove(userId, out _);
-                        break;
-                    }
+                                        // ✅ pred-parallelization: проверяем наличие активного события на канале,
+                                        // за которым следим (state.VoiceChannelId). Если событие кончилось — стопаем трекинг.
+                                        if (!_isActiveEventOnChannel(guildId, state.VoiceChannelId))
+                                        {
+                                            guildStates.TryRemove(userId, out _);
+                                            break;
+                                        }
+
+                                        // Проверяем, что пользователь всё ещё в нужном голосовом канале
+                                        var socketGuild = _client.GetGuild(guildId);
+                                        var guildUser = socketGuild?.GetUser(userId);
+                                        if (guildUser?.VoiceChannel == null || guildUser.VoiceChannel.Id != state.VoiceChannelId)
+                                        {
+                                            guildStates.TryRemove(userId, out _);
+                                            break;
+                                        }
 
                     var amount = CalculatePointsForUser(guildUser, BasePointsPerTick);
                     _points.Add(guildId, userId, amount);
                     var balance = _points.GetBalance(guildId, userId);
-                    await _points.SaveAsync().ConfigureAwait(false);
+                    ScheduleSaveAsync();
 
                     currentState.NextAwardUtc = DateTimeOffset.UtcNow + TickInterval;
                 }
@@ -308,7 +396,7 @@ namespace RPBot
                         var guildStates = g.Value;
 
                         var cfg = _getServerConfig(guildId);
-                        if (cfg == null || !cfg.PredictionsEnabled || cfg.EventVoiceChannelID == 0)
+                                                if (cfg == null || !cfg.PredictionsEnabled)
                             continue;
 
                         var socketGuild = _client.GetGuild(guildId);
@@ -322,17 +410,25 @@ namespace RPBot
                             if (now < state.NextAwardUtc)
                                 continue;
 
-                            var guildUser = socketGuild.GetUser(userId);
-                            if (guildUser?.VoiceChannel == null || guildUser.VoiceChannel.Id != cfg.EventVoiceChannelID)
-                            {
-                                guildStates.TryRemove(userId, out _);
-                                continue;
-                            }
+                                                    // ✅ pred-parallelization: трекаем канал по state, а не по cfg.
+                                                    // Также проверяем, что событие всё ещё активно на этом канале.
+                                                    if (!_isActiveEventOnChannel(guildId, state.VoiceChannelId))
+                                                    {
+                                                        guildStates.TryRemove(userId, out _);
+                                                        continue;
+                                                    }
+
+                                                    var guildUser = socketGuild.GetUser(userId);
+                                                    if (guildUser?.VoiceChannel == null || guildUser.VoiceChannel.Id != state.VoiceChannelId)
+                                                    {
+                                                        guildStates.TryRemove(userId, out _);
+                                                        continue;
+                                                    }
 
                             var amount = CalculatePointsForUser(guildUser, BasePointsPerTick);
                             _points.Add(guildId, userId, amount);
                             var balance = _points.GetBalance(guildId, userId);
-                            await _points.SaveAsync().ConfigureAwait(false);
+                            ScheduleSaveAsync();
 
                             state.NextAwardUtc = now + TickInterval;
                             guildStates[userId] = state;

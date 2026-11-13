@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -15,6 +15,27 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// Round 6 — PredictionService: регрессионные тесты для race conditions
+/// и исправлений атомарной записи.
+///
+/// R6-Bug3: PlaceBetAsync vs MonitorLoopAsync — после фикса PlaceBetAsync
+/// захватывает p.Sync.WaitAsync() ДО проверки времени, так что гонка
+/// (MonitorLoopAsync ставит IsLocked=true между проверкой и блокировкой)
+/// исключена. Тест симулирует гонку: много потоков одновременно
+/// пытаются сделать ставку, пока время закрытия уже подошло.
+/// До фикса: некоторые ставки могли пройти в окне гонки. После фикса —
+/// не больше одной (или ноль) на одного пользователя, и все они
+/// проходят через тот же SemaphoreSlim.
+///
+/// R6-Bug5: SaveHistoryAsync/SaveStatsAsync/SaveAchievementsAsync
+/// идут через SafeJsonIO.WriteAtomicAsync, а не через File.WriteAllTextAsync.
+/// Тест проверяет, что после серии записей файл валиден и .tmp не остаётся.
+///
+/// R6-Bug1: predictionService.PredictionResolved / PredictionCancelled
+/// срабатывают на resolve/cancel и подписчик может почистить
+/// связанный UI-state.
+/// </summary>
 [Collection("BotConfig")]
 public class Round6PredictionRegressionTests : IsolatedDataTestBase
 {
@@ -62,7 +83,8 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
     public async Task Bug3_PlaceBet_LockBeforeCheck_NoPlaceAfterDeadline()
     {
         var pts = new PointsService(Path.Combine(TempDir, "points.json"));
-        var svc = new PredictionService(NewClient(), pts, "");
+        var svc = new PredictionService(NewClient(), pts);
+
 
         // Создаём ActivePrediction напрямую через рефлексию: нам не нужен
         // полноценный Discord-канал, только объект с BetsCloseAtUtc в прошлом.
@@ -84,26 +106,33 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
             Bets = new Dictionary<ulong, PredictionBet>(),
         };
 
-        // Закидываем в _active через рефлексию.
-        var activeField = typeof(PredictionService).GetField("_active", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var activeDict = (ConcurrentDictionary<ulong, ActivePrediction>)activeField.GetValue(svc)!;
-        activeDict[pred.GuildId] = pred;
+            // ✅ pred-parallelization: _active — вложенный словарь
+            // ConcurrentDictionary<ulong /*guild*/, ConcurrentDictionary<ulong /*channel*/, ActivePrediction>>.
+            var activeField = typeof(PredictionService).GetField("_active", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var activeDict = (ConcurrentDictionary<ulong, ConcurrentDictionary<ulong, ActivePrediction>>)activeField.GetValue(svc)!;
+            activeDict[pred.GuildId] = new ConcurrentDictionary<ulong, ActivePrediction>(
+                new[] { new KeyValuePair<ulong, ActivePrediction>(pred.ChannelId, pred) });
 
-        var pointsService = pts;
-        // Зачисляем много юзеров, чтобы хватило очков.
-        for (ulong u = 1; u <= 50; u++)
-            pointsService.Add(pred.GuildId, u, 1000);
+            var pointsService = pts;
+            // Зачисляем много юзеров, чтобы хватило очков.
+            for (ulong u = 1; u <= 50; u++)
+                pointsService.Add(pred.GuildId, u, 1000);
 
-        // Атакуем PlaceBetAsync из 50 потоков. До фикса: каждый из них
-        // сначала проверял время (уже истекло), но перед `Sync.WaitAsync()`
-        // монитор мог ещё не поставить IsLocked, и в гонке проходили ставки.
-        // После фикса: `Sync.WaitAsync()` захватывается первым, и хотя бы
-        // однократно при попытке первый поток увидит истёкший дедлайн,
-        // поставит IsLocked=true, и весь следующий трафик отклонится.
-        var placeBetMethod = typeof(PredictionService).GetMethod("PlaceBetAsync")!;
+            // Атакуем PlaceBetAsync из 50 потоков. До фикса: каждый из них
+            // сначала проверял время (уже истекло), но перед `Sync.WaitAsync()`
+            // монитор мог ещё не поставить IsLocked, и в гонке проходили ставки.
+            // После фикса: `Sync.WaitAsync()` захватывается первым, и хотя бы
+            // однократно при попытке первый поток увидит истёкший дедлайн,
+            // поставит IsLocked=true, и весь следующий трафик отклонится.
+            // ✅ pred-parallelization: ищем overload с (ActivePrediction, ulong, int, long)
+            // — main API, на нём проверяется race condition, как и до рефакторинга.
+            var placeBetMethod = typeof(PredictionService).GetMethods()
+                .First(m => m.Name == "PlaceBetAsync"
+                    && m.GetParameters().Length == 4
+                    && m.GetParameters()[0].ParameterType == typeof(ActivePrediction));
         var tasks = Enumerable.Range(1, 50).Select(async i =>
         {
-            return await (Task<(bool, string)>)placeBetMethod.Invoke(svc, new object[] { pred.GuildId, (ulong)i, 1, 50L })!;
+                    return await (Task<(bool, string)>)placeBetMethod.Invoke(svc, new object[] { pred, (ulong)i, 1, 50L })!;
         }).ToArray();
         await Task.WhenAll(tasks);
 
@@ -138,7 +167,8 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
     public async Task Bug5_HistoryStatsAchievements_AllAtomic_NoRemainsTmp()
     {
         var pts = new PointsService(Path.Combine(TempDir, "points.json"));
-        var svc = new PredictionService(NewClient(), pts, "");
+        var svc = new PredictionService(NewClient(), pts);
+
 
         var historyPath = (string)HistoryFilePathField.GetValue(svc)!;
         var statsPath = (string)StatsFilePathField.GetValue(svc)!;
@@ -203,10 +233,11 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
     // -----------------------------------------------------------------------
 
     [Fact]
-    public void Bug1_PredictionResolvedAndCancelled_EventsFire()
+        public async Task Bug1_PredictionResolvedAndCancelled_EventsFireAsync()
     {
         var pts = new PointsService(Path.Combine(TempDir, "points.json"));
-        var svc = new PredictionService(NewClient(), pts, "");
+        var svc = new PredictionService(NewClient(), pts);
+
 
         var resolvedGuilds = new List<ulong>();
         var cancelledGuilds = new List<ulong>();
@@ -229,43 +260,52 @@ public class Round6PredictionRegressionTests : IsolatedDataTestBase
             BetsCloseAtUtc = DateTimeOffset.UtcNow.AddMinutes(3),
             Bets = new Dictionary<ulong, PredictionBet>(),
         };
-        var activeField = typeof(PredictionService).GetField("_active", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var activeDict = (ConcurrentDictionary<ulong, ActivePrediction>)activeField.GetValue(svc)!;
-        activeDict[pred.GuildId] = pred;
+            // ✅ pred-parallelization: _active — вложенный словарь.
+            var activeField = typeof(PredictionService).GetField("_active", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var activeDict = (ConcurrentDictionary<ulong, ConcurrentDictionary<ulong, ActivePrediction>>)activeField.GetValue(svc)!;
+            activeDict[pred.GuildId] = new ConcurrentDictionary<ulong, ActivePrediction>(
+                new[] { new KeyValuePair<ulong, ActivePrediction>(pred.ChannelId, pred) });
 
-        // Дёргаем ResolveAsync и CancelAsync напрямую.
-        var resolveMethod = typeof(PredictionService).GetMethod("ResolveAsync")!;
-        var cancelMethod = typeof(PredictionService).GetMethod("CancelAsync")!;
+            // Дёргаем ResolveAsync и CancelAsync напрямую.
+            // ✅ pred-parallelization: теперь есть перегрузка с ActivePrediction — основная.
+            var resolveMethod = typeof(PredictionService).GetMethods()
+                .First(m => m.Name == "ResolveAsync"
+                    && m.GetParameters()[0].ParameterType == typeof(ActivePrediction));
+            var cancelMethod = typeof(PredictionService).GetMethods()
+                .First(m => m.Name == "CancelAsync"
+                    && m.GetParameters()[0].ParameterType == typeof(ActivePrediction));
 
-        // Resolve (won't actually post result to channel since ChannelId=0)
-        var resolveTask = (Task)resolveMethod.Invoke(svc, new object[] { pred.GuildId, (ulong)77, true, 1 })!;
-        try { resolveTask.GetAwaiter().GetResult(); } catch { /* expected: channel=0 */ }
+            // Resolve (won't actually post result to channel since ChannelId=0)
+            var resolveTask = (Task)resolveMethod.Invoke(svc, new object[] { pred, (ulong)77, true, 1 })!;
+                        try { await resolveTask; } catch { /* expected: channel=0 */ }
 
-        // Cancel с новым прогнозом.
-        activeDict[pred.GuildId] = new ActivePrediction
-        {
-            GuildId = pred.GuildId,
-            CreatorId = pred.CreatorId,
-            ChannelId = 0,
-            Title = "events test 2",
-            Outcomes = new List<PredictionOutcome>
+            // Cancel с новым прогнозом.
+            var pred2 = new ActivePrediction
             {
-                new() { Id = 1, Name = "A", TotalStake = 0 },
-                new() { Id = 2, Name = "B", TotalStake = 0 },
-            },
-            CreatedAtUtc = DateTimeOffset.UtcNow,
-            BetsCloseAtUtc = DateTimeOffset.UtcNow.AddMinutes(3),
-            Bets = new Dictionary<ulong, PredictionBet>(),
-        };
-        var cancelTask = (Task)cancelMethod.Invoke(svc, new object?[] { pred.GuildId, (ulong)77, true, null })!;
-        try { cancelTask.GetAwaiter().GetResult(); } catch { /* expected: channel=0 */ }
+                GuildId = pred.GuildId,
+                CreatorId = pred.CreatorId,
+                ChannelId = 0,
+                Title = "events test 2",
+                Outcomes = new List<PredictionOutcome>
+                {
+                    new() { Id = 1, Name = "A", TotalStake = 0 },
+                    new() { Id = 2, Name = "B", TotalStake = 0 },
+                },
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                BetsCloseAtUtc = DateTimeOffset.UtcNow.AddMinutes(3),
+                Bets = new Dictionary<ulong, PredictionBet>(),
+            };
+            activeDict[pred.GuildId] = new ConcurrentDictionary<ulong, ActivePrediction>(
+                new[] { new KeyValuePair<ulong, ActivePrediction>(pred2.ChannelId, pred2) });
+                        var cancelTask = (Task)cancelMethod.Invoke(svc, new object[] { pred2, (ulong)77, true, null! })!;
+                        try { await cancelTask; } catch { /* expected: channel=0 */ }
 
-        Assert.Contains(pred.GuildId, resolvedGuilds);
-        Assert.Contains(pred.GuildId, cancelledGuilds);
+            Assert.Contains(pred.GuildId, resolvedGuilds);
+            Assert.Contains(pred.GuildId, cancelledGuilds);
 
-        svc.Shutdown();
+            svc.Shutdown();
+        }
     }
-}
 
 /// <summary>
 /// Минимальная обёртка, чтобы reflection из Round6PredictionRegressionTests

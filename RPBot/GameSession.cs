@@ -2,6 +2,7 @@ using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using RPBot;
+using RPBot.Common;
 using RPBot.Startup;
 using RPBot.Util;
 using System;
@@ -41,6 +42,8 @@ namespace RPBot
                 public bool IsStopped => EndTime.HasValue;
                 public List<RollStatistic> Rolls { get; set; } = new();
                 public string EventDescription { get; set; } = string.Empty;
+                /// <summary>Обложка Discord-события (если сессия начата от события). Пишется в Google Sheets (столбец K).</summary>
+                public string EventCoverImageUrl { get; set; } = string.Empty;
                 public ulong ControlMessageId { get; set; }
                 /// <summary>Канал, в котором было отправлено сообщение управления. Записывается при создании control message.</summary>
                 public ulong ControlChannelId { get; set; }
@@ -165,8 +168,11 @@ namespace RPBot
             }
         }
 
-        private static async Task SaveSessionsAsync()
+        public static async Task SaveSessionsAsync()
         {
+            // diag triple-save-bug снят: источник множественных сейвов локализован и
+            // исправлен (утечка PersistenceFlushLoopAsync при in-process рестартах —
+            // StopPersistenceFlushLoop теперь вызывается в CleanupServices).
             try
             {
                 var dataDir = Path.GetDirectoryName(_sessionsStatePath);
@@ -204,7 +210,7 @@ namespace RPBot
                             }
                             finally
                             {
-                                lockHandle?.Dispose();
+                                SafeJsonIO.ReleaseLock(lockHandle, _sessionsStatePath);
                             }
 
                             if (sessionsToSave.Count > 0)
@@ -236,6 +242,7 @@ namespace RPBot
                     session.StartTime,
                     session.ActiveStartTime,
                     session.EventDescription,
+                    session.EventCoverImageUrl,
                     session.GameComment,
                     session.EventId,
                     session.ControlMessageId,
@@ -307,6 +314,7 @@ namespace RPBot
                             continue;
                         }
                         var eventDescription = elem.TryGetProperty("EventDescription", out var ed) ? ed.GetString() : null;
+                        var eventCoverUrl = elem.TryGetProperty("EventCoverImageUrl", out var ecu) ? ecu.GetString() : null;
                         var gameComment = elem.TryGetProperty("GameComment", out var gc) ? gc.GetString() : null;
                         var eventId = elem.TryGetProperty("EventId", out var eid) && eid.ValueKind != System.Text.Json.JsonValueKind.Null ? (ulong?)eid.GetUInt64() : null;
                         var controlMessageId = elem.GetProperty("ControlMessageId").GetUInt64();
@@ -370,6 +378,7 @@ namespace RPBot
                                                     StartTime = startTime,
                                                                                                     ActiveStartTime = isPaused ? startTime : (activeStartTime == startTime ? DateTime.Now : activeStartTime),
                                                                                                     EventDescription = eventDescription ?? string.Empty,
+                                                                                                    EventCoverImageUrl = eventCoverUrl ?? string.Empty,
                                                                                                     GameComment = gameComment ?? string.Empty,
                                                                                                     EventId = eventId,
                                                                                                     ControlMessageId = controlMessageId,
@@ -495,13 +504,18 @@ namespace RPBot
                                     {
                                         try
                                         {
-                                            var guild = client.GetGuild(guildId);
-                                            if (guild == null)
-                                            {
-                                                BotLogger.Warn(LogCategory.Session, $"[STALE] Гильдия {guildId} недоступна для сессии {session.SessionId} — пропускаю.");
-                                                continue;
-                                            }
-                                            var guildEvent = await guild.GetEventAsync(session.EventId.Value).ConfigureAwait(false);
+                                                                                if (!session.EventId.HasValue)
+                                                                                {
+                                                                                    BotLogger.Warn(LogCategory.Session, $"[STALE] У сессии {session.SessionId} не задан EventId — пропускаю.");
+                                                                                    continue;
+                                                                                }
+                                                                                var guild = client.GetGuild(guildId);
+                                                                                if (guild == null)
+                                                                                {
+                                                                                    BotLogger.Warn(LogCategory.Session, $"[STALE] Гильдия {guildId} недоступна для сессии {session.SessionId} — пропускаю.");
+                                                                                    continue;
+                                                                                }
+                                                                                var guildEvent = await guild.GetEventAsync(session.EventId.Value).ConfigureAwait(false);
                                             if (guildEvent == null)
                                             {
                                                 // Кэш SocketGuild.GetEventAsync может возвращать null, даже если событие живёт.
@@ -711,6 +725,7 @@ namespace RPBot
         SocketGuildUser master,
                 string? gameComment = null,
                 string? eventDescription = null,
+                string? eventCoverUrl = null,
         ulong? eventId = null,
         ulong channelId = 0)
         {
@@ -750,6 +765,7 @@ namespace RPBot
                     MasterId = master?.Id ?? 0,
                     GameComment = gameComment ?? string.Empty,
                     EventDescription = eventDescription ?? string.Empty,
+                    EventCoverImageUrl = eventCoverUrl ?? string.Empty,
                     StartTime = DateTime.Now,
                                     ActiveStartTime = DateTime.Now,
                                     EventId = eventId,
@@ -1031,6 +1047,7 @@ namespace RPBot
                 guildEvent.Name,
                 creator,
                 eventDescription: guildEvent.Description,
+                eventCoverUrl: guildEvent.GetCoverImageUrl(),
                 eventId: guildEvent.Id);
 
             if (session == null)
@@ -1079,7 +1096,12 @@ namespace RPBot
             SocketUser? masterUser = null,
             string? gameComment = null)
         {
-            await command.DeferAsync();
+            try { await command.DeferAsync(); }
+            catch (Exception ex)
+            {
+                DeferFailureLogger.Log("StartGame", ex, command);
+                return;
+            }
             var guildId = (command.Channel as SocketGuildChannel)?.Guild.Id;
             if (guildId == null) return;
 
@@ -1213,9 +1235,62 @@ namespace RPBot
                     case "confirm_stop":
                     case "cancel_stop":
                     case "toggle_rolls":
-                        await component.DeferAsync();
-                        break;
-                }
+                        {
+                            // 🩹 perf: 10062-retry для кнопок — после Gateway Reconnect или
+                            // если бот рестартовался между нажатием и обработкой, первый
+                            // DeferAsync возвращает 10062 Unknown interaction. Делаем до 2
+                            // ретраев с короткой паузой. Также SLOW-детектор: замеряем
+                            // время DeferAsync, пишем gcPause/gen счётчики, чтобы видеть
+                            // GC vs IO-причину.
+                            bool deferred = false;
+                            Exception? lastEx = null;
+                            for (int attempt = 0; attempt <= 2 && !deferred; attempt++)
+                            {
+                                try
+                                {
+                                    var gcBefore = RPBot.Common.GcMetrics.Take();
+                                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                                    await component.DeferAsync();
+                                    sw.Stop();
+                                    deferred = true;
+                                    if (attempt > 0)
+                                    {
+                                        BotLogger.Info(LogCategory.Cmd,
+                                            $"[GameSessionButton:DeferAsync:{parts[0]}] succeeded на попытке {attempt + 1}/3 для interaction={component.Id} (был 10062 ранее).");
+                                    }
+                                    else if (sw.Elapsed.TotalMilliseconds > 100)
+                                    {
+                                        BotLogger.Warn(LogCategory.Cmd,
+                                            $"[GameSessionButton:DeferAsync:{parts[0]}] SLOW attempt=1/3 took={sw.Elapsed.TotalMilliseconds:F0}ms " +
+                                            $"interaction={component.Id} " +
+                                            $"{RPBot.Common.GcMetrics.DeltaSince(gcBefore)} " +
+                                            $"— возможна IO/GC пауза.");
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    lastEx = ex;
+                                    bool isHttpNotFound = ex is Discord.Net.HttpException httpEx
+                                        && httpEx.HttpCode == System.Net.HttpStatusCode.NotFound;
+                                    bool isSslBroken = ex is System.Net.Http.HttpRequestException httpReq
+                                        && (httpReq.InnerException is System.IO.IOException
+                                            || httpReq.InnerException is System.Net.Sockets.SocketException
+                                            || (httpReq.InnerException?.Message?.Contains("SSL") ?? false)
+                                            || (httpReq.Message?.Contains("SSL") ?? false));
+                                    bool retriable = isHttpNotFound || isSslBroken;
+                                    if (!retriable || attempt == 2)
+                                    {
+                                        DeferFailureLogger.Log("GameSessionButton", ex, component, parts[0]);
+                                        return;
+                                    }
+                                    var delayMs = attempt == 0 ? 150 : 350;
+                                    try { await Task.Delay(delayMs); } catch { }
+                                }
+                            }
+                            if (!deferred) return;
+                            break;
+                        }
+                    }
 
                 switch (parts[0])
                 {
@@ -1329,7 +1404,7 @@ namespace RPBot
                             if (user != null)
                             {
                                 var reminderMessage = await channel.SendMessageAsync(
-                                    $"{user.Mention}, игра на паузе с {pauseStartTime:HH:mm} (уже {totalMinutes} мин)");
+                                    $"{user.Mention}, игра на паузе с {DiscordTimeFormatter.TimeOnly(pauseStartTime)} (уже {totalMinutes} мин)");
 
                                 session.PauseReminderMessageId = reminderMessage.Id;
 
@@ -1394,7 +1469,12 @@ namespace RPBot
 
         public async Task HandleEditModal(SocketModal modal)
         {
-            await modal.DeferAsync();
+            try { await modal.DeferAsync(); }
+            catch (Exception ex)
+            {
+                DeferFailureLogger.Log("EditGameModal", ex, modal, modal.Data.CustomId);
+                return;
+            }
             var guildId = (modal.Channel as SocketGuildChannel)?.Guild.Id;
             if (guildId == null) return;
 
@@ -1816,7 +1896,10 @@ namespace RPBot
 
                 if (session.IsPaused)
                 {
-                    session.PauseReminderCTS?.Cancel();
+                    // Bug audit-leaks #5: Cancel+Dispose — раньше был только Cancel, CTS текла.
+                    try { session.PauseReminderCTS?.Cancel(); } catch { }
+                    try { session.PauseReminderCTS?.Dispose(); } catch { }
+                    session.PauseReminderCTS = null;
                     var lastPause = session.PausePeriods.LastOrDefault();
                     if (lastPause.Start != default)
                         session.PausePeriods[^1] = (lastPause.Start, DateTime.Now);
@@ -2167,10 +2250,14 @@ namespace RPBot
                             _stoppedSessions.TryRemove(session.GuildId, out _);
                         }
 
-                        try
-                        {
-                            var guild = _client.GetGuild(session.GuildId);
-                            if (guild == null) return;
+                                                // ✅ Persistence-fix: флаш после удаления сессии, чтобы
+                                                // не было окна, когда файл содержит удалённую сессию.
+                                                _ = Task.Run(() => SaveSessionsAsync());
+
+                                                try
+                                                {
+                                                    var guild = _client.GetGuild(session.GuildId);
+                                                    if (guild == null) return;
 
                             // Используем ControlChannelId — точный канал control message (напоминания о паузе тоже там)
                             var channelId = session.ControlChannelId != 0
@@ -2257,11 +2344,64 @@ namespace RPBot
                 return;
             }
 
-            var sem = GetGuildSemaphore(guildId.Value);
-            await sem.WaitAsync();
-            try
-            {
-                LogDebug($"Обработка кнопки статистики для гильдии {guildId}");
+                    // 🩹 perf: PreDefer с 10062-retry + SLOW-детектором. Раньше эта кнопка делала
+                    // RespondAsync напрямую после SemaphoreSlim.WaitAsync() — если сеть к Discord
+                    // тормозила >3с, мы получали "Cannot respond after 3 seconds" и exception
+                    // падали в лог без шанса отправить пользователю ответ. Теперь сначала ACK,
+                    // потом вся логика, потом Edit/Followup.
+                    var customId = component.Data.CustomId;
+                    bool deferred = false;
+                    Exception? lastDeferEx = null;
+                    for (int attempt = 0; attempt <= 2 && !deferred; attempt++)
+                    {
+                        try
+                        {
+                            var gcBefore = RPBot.Common.GcMetrics.Take();
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            await component.DeferAsync(ephemeral: true);
+                            sw.Stop();
+                            deferred = true;
+                            if (attempt > 0)
+                            {
+                                BotLogger.Info(LogCategory.Cmd,
+                                    $"[GameSessionButton:DeferAsync:stats:{customId}] succeeded на попытке {attempt + 1}/3 для interaction={component.Id} (был 10062 ранее).");
+                            }
+                            else if (sw.Elapsed.TotalMilliseconds > 100)
+                            {
+                                BotLogger.Warn(LogCategory.Cmd,
+                                    $"[GameSessionButton:DeferAsync:stats:{customId}] SLOW attempt=1/3 took={sw.Elapsed.TotalMilliseconds:F0}ms " +
+                                    $"interaction={component.Id} " +
+                                    $"{RPBot.Common.GcMetrics.DeltaSince(gcBefore)} " +
+                                    $"— возможна IO/GC пауза.");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            lastDeferEx = ex;
+                            bool isHttpNotFound = ex is Discord.Net.HttpException httpEx
+                                && httpEx.HttpCode == System.Net.HttpStatusCode.NotFound;
+                            bool isSslBroken = ex is System.Net.Http.HttpRequestException httpReq
+                                && (httpReq.InnerException is System.IO.IOException
+                                    || httpReq.InnerException is System.Net.Sockets.SocketException
+                                    || (httpReq.InnerException?.Message?.Contains("SSL") ?? false)
+                                    || (httpReq.Message?.Contains("SSL") ?? false));
+                            bool retriable = isHttpNotFound || isSslBroken;
+                            if (!retriable || attempt == 2)
+                            {
+                                DeferFailureLogger.Log("GameSessionButton", ex, component, $"stats:{customId}");
+                                return;
+                            }
+                            var delayMs = attempt == 0 ? 150 : 350;
+                            try { await Task.Delay(delayMs); } catch { }
+                        }
+                    }
+                    if (!deferred) return;
+
+                    var sem = GetGuildSemaphore(guildId.Value);
+                    await sem.WaitAsync();
+                    try
+                    {
+                        LogDebug($"Обработка кнопки статистики для гильдии {guildId}");
 
                         // Ищем среди активных и в архиве (на случай, если сессия уже завершена
                         // и бот успел перезагрузиться, прежде чем пользователь нажал кнопку).
@@ -2279,7 +2419,7 @@ namespace RPBot
                         {
                             LogWarn($"[STATS] Сессия для сообщения статистики {component.Message.Id} не найдена (ни активная, ни в архиве)");
                             try { await component.Message.DeleteAsync(); } catch { }
-                            await component.RespondAsync("❌ Сессия не найдена.\n\nВозможно, она была очищена или архив был удалён.", ephemeral: true);
+                                                    try { await component.FollowupAsync("❌ Сессия не найдена.\n\nВозможно, она была очищена или архив был удалён.", ephemeral: true); } catch { }
                             return;
                         }
 

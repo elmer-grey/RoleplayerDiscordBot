@@ -1,4 +1,4 @@
-using Discord.WebSocket;
+﻿using Discord.WebSocket;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -37,14 +37,34 @@ public ulong? SuperUserRoleId { get; set; } = null;
 public bool PredictionsEnabled { get; set; } = true;
         // Использовать ли картинки при выводе бросков, если они доступны
         public bool RollPicturesEnabled { get; set; } = true;
-// Голосовой канал события (event), в котором начисляются костяшки
-public ulong EventVoiceChannelID { get; set; }
+        // Slash-команды бота, разрешаемые в созданных ботом комнатах: фича убрана —
+        // PUT application command permissions запрещён бот-токену (Discord 20001);
+        // владелец управляет видимостью команд через настройки интеграции Discord.
+        // DEPRECATED 2026-10-19: свойство оставлено для совместимости чтения старых config.json,
+        // в логике больше не используется.
+        public List<string> VoiceRoomCommandNames { get; set; } = new List<string> { "roll", "roll20", "roll_pictures" };
+// Голосовой канал события (event), в котором начисляются костяшки.
+        // ✅ pred-parallelization: DEPRECATED — раньше на гильдии был только один прогноз,
+        // привязанный к этому каналу. Теперь прогнозы работают в ЛЮБОМ voice-канале,
+        // где активно событие (один event — один прогноз, несколько events — несколько).
+        // Поле оставлено для обратной совместимости с конфигами и для случаев,
+        // где мастер хочет явно указать «дефолтный» канал (например, для announcements).
+        [Obsolete("EventVoiceChannelID устарело. Костяшки и прогнозы теперь работают в любом voice-канале, где активно событие. Поле оставлено только для обратной совместимости с конфигами.")]
+        public ulong EventVoiceChannelID { get; set; }
 
         // === TELEGRAM (уведомления о событиях) ===
         public bool TelegramEnabled { get; set; } = false;
         public string? TelegramBotToken { get; set; } = null;
         public long TelegramChatId { get; set; } = 0;
             public int TelegramMessageThreadId { get; set; } = 0;
+
+        // === TELEGRAM-ЗЕРКАЛО (посты канала → Discord) ===
+        /// <summary>Вкл/выкл зеркалирования постов Telegram-канала в Discord (TelegramMirrorService).</summary>
+        public bool TelegramMirrorEnabled { get; set; } = false;
+        /// <summary>Discord-канал приёма зеркалируемых постов (текстовый или ветка).</summary>
+        public ulong TelegramMirrorChannelID { get; set; } = 0;
+        /// <summary>База ссылки на ТГ-канал для приписки (например https://t.me/my_channel); пусто — приписка без ссылки.</summary>
+        public string? TelegramMirrorLink { get; set; } = null;
 
         /// <summary>
         /// Маппинг Discord userId (строка) → имя мастера для Google Sheets.

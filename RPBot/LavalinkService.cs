@@ -119,12 +119,18 @@ namespace RPBot
                     // SuppressPrepareLog=true), а пользователю лог показывается именно здесь,
                     // внутри Этапа 4, рядом с реальным запуском Lavalink.
                     Log("[Music] DI-контейнер собран, DiscordClientWrapper подписан на события ✓");
-                    await StartYtCipherProcessAsync(cancellationToken);
-                    var ready = await StartLavalinkProcessAsync(cancellationToken);
-                    await StartHostedServicesAsync(cancellationToken);
-                    Log("[Music] AudioServiceHost запущен после Lavalink ✓");
-                    return ready;
-                }
+                            var ytCipherOk = await StartYtCipherProcessAsync(cancellationToken);
+                            if (_config.YtCipherAutoStart && !ytCipherOk)
+                            {
+                                Log("[Music] ⚠️ yt-cipher НЕ поднялся (AutoStart=true). /play для YouTube будет падать с ошибкой cipher. " +
+                                    "Проверь: deno установлен, server.ts доступен, порт свободен. Если yt-cipher уже поднят через systemd " +
+                                    "(/etc/systemd/system/yt-cipher.service) — можно проигнорировать.");
+                            }
+                            var ready = await StartLavalinkProcessAsync(cancellationToken);
+                            await StartHostedServicesAsync(cancellationToken);
+                            Log("[Music] AudioServiceHost запущен после Lavalink ✓");
+                            return ready;
+                        }
 
         /// <summary>
         /// Пересобирает DI-контейнер с актуальным Discord-клиентом.
@@ -152,21 +158,35 @@ namespace RPBot
             }
         }
 
-        private async Task StartYtCipherProcessAsync(CancellationToken cancellationToken)
+        private async Task<bool> StartYtCipherProcessAsync(CancellationToken cancellationToken)
         {
-            if (!_config.YtCipherAutoStart) return;
+                    if (!_config.YtCipherAutoStart) return true; // AutoStart выключен — внешний ответственен
 
             if (_ytCipherProcess is { HasExited: false })
             {
                 Log("[Music] yt-cipher уже запущен.");
-                return;
+                        return true;
             }
 
-            var denoExe = ResolveDeno();
+                    // Pre-check: если на порту уже отвечает /metrics — yt-cipher поднят извне (systemd).
+                    // Не плодим второй процесс на том же порту.
+                    try
+                    {
+                        using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+                        var probeResp = await probe.GetAsync($"http://127.0.0.1:{_config.YtCipherPort}/metrics", cancellationToken);
+                        if (probeResp.IsSuccessStatusCode)
+                        {
+                            Log($"[Music] yt-cipher уже отвечает на 127.0.0.1:{_config.YtCipherPort}/metrics (внешний запуск) — свой процесс не стартую.");
+                            return true;
+                        }
+                    }
+                    catch { /* порт свободен / ничего не отвечает — продолжаем запуск своего */ }
+
+                    var denoExe = ResolveDeno();
             if (denoExe is null)
             {
-                Log("[Music] deno не найден — yt-cipher не будет запущен.");
-                return;
+                        Log("[Music] ❌ deno не найден — yt-cipher не будет запущен. Установите Deno: https://deno.land/ или `curl -fsSL https://deno.land/install.sh | sh`.");
+                        return false;
             }
 
             var ytCipherDir = BotConfig.ResolvePath(_config.YtCipherPath);
@@ -183,8 +203,8 @@ namespace RPBot
             }
             if (!File.Exists(serverTs))
             {
-                Log($"[Music] server.ts не найден: {serverTs} — yt-cipher не будет запущен.");
-                return;
+                        Log($"[Music] ❌ server.ts не найден: {serverTs} — yt-cipher не будет запущен. Проверьте Music.YtCipherPath в config.json.");
+                        return false;
             }
 
             var psi = new ProcessStartInfo
@@ -207,15 +227,15 @@ namespace RPBot
                 _ytCipherProcess = Process.Start(psi);
                 if (_ytCipherProcess is null)
                 {
-                    Log("[Music] Не удалось запустить yt-cipher процесс.");
-                    return;
+                            Log("[Music] ❌ Не удалось запустить yt-cipher процесс (Process.Start вернул null).");
+                            return false;
                 }
                 Log($"[Music] yt-cipher PID={_ytCipherProcess.Id}");
             }
             catch (Exception ex)
             {
-                Log($"[Music] Ошибка запуска yt-cipher: {ex.Message}");
-                return;
+                        Log($"[Music] ❌ Ошибка запуска yt-cipher: {ex.Message}");
+                        return false;
             }
 
             // Ждём готовности — до 20 сек
@@ -228,13 +248,15 @@ namespace RPBot
                 try
                 {
                     var resp = await http.GetAsync(url, cancellationToken);
-                    if (resp.IsSuccessStatusCode) { Log("[Music] yt-cipher готов ✓"); return; }
+                                if (resp.IsSuccessStatusCode) { Log("[Music] yt-cipher готов ✓"); return true; }
                 }
                 catch { }
                 await Task.Delay(1000, cancellationToken);
             }
-            Log("[Music] yt-cipher не ответил в отведённое время.");
-        }
+                        Log($"[Music] ❌ yt-cipher не ответил на {url} за 20 сек. PID={_ytCipherProcess?.Id}, Exited={_ytCipherProcess?.HasExited}. " +
+                            "Проверьте логи процесса yt-cipher (systemctl status yt-cipher / journalctl -u yt-cipher).");
+                        return false;
+                    }
 
         private static string? ResolveDeno()
         {
@@ -490,9 +512,12 @@ namespace RPBot
             CancellationToken cancellationToken = default)
         {
             if (_audioService is null || user.VoiceChannel is null)
-                return null;
+                    {
+                        Log($"[Music] JoinAndAwaitVoice: short-circuit — _audioService={(_audioService is null ? "null" : "ok")}, user.VoiceChannel={(user.VoiceChannel is null ? "null" : user.VoiceChannel.Id.ToString())}, guildId={user.Guild.Id}, userId={user.Id}");
+                        return null;
+                    }
 
-            var guildId = user.Guild.Id;
+                    var guildId = user.Guild.Id;
             var targetChannelId = user.VoiceChannel.Id;
             var client = _discordClient;
             var selfId = client.CurrentUser?.Id ?? 0;
@@ -564,8 +589,24 @@ namespace RPBot
             }
 
             // Получаем плеер (он должен быть уже создан JoinAsync; если нет — создастся)
-            try { return await _audioService.Players.GetPlayerAsync<NotifyingPlayer>(guildId, cancellationToken); }
-            catch (Exception ex) { Log($"[Music] JoinAndAwaitVoice: GetPlayerAsync — {ex.Message}"); return null; }
+            // Lavalink создаёт плеер только после получения и VOICE_STATE_UPDATE, и VOICE_SERVER_UPDATE.
+            // В Discord эти два события приходят почти одновременно, но с задержкой до ~1с.
+            // Если GetPlayerAsync вернул null сразу — ждём ещё до 15с, периодически повторяя.
+            for (int attempt = 0; attempt < 60; attempt++)
+            {
+                try {
+                    var p = await _audioService.Players.GetPlayerAsync<NotifyingPlayer>(guildId, cancellationToken);
+                    if (p is not null)
+                    {
+                        if (attempt > 0) Log($"[Music] JoinAndAwaitVoice: GetPlayerAsync OK на попытке {attempt + 1}, state={p.State}");
+                        return p;
+                    }
+                }
+                catch (Exception ex) { Log($"[Music] JoinAndAwaitVoice: GetPlayerAsync попытка {attempt+1} — {ex.Message}"); }
+                await Task.Delay(250, cancellationToken);
+            }
+            Log($"[Music] JoinAndAwaitVoice: GetPlayerAsync вернул null после 60 попыток (15с ожидания) guildId={guildId}");
+            return null;
         }
 
         // ─── Health-probe ─────────────────────────────────────────────────
@@ -621,8 +662,21 @@ namespace RPBot
         public IEnumerable<KeyValuePair<ulong, MusicPlayerState>> GetAllStates()
             => _playerStates;
 
-        /// <summary>Удаляет состояние (вызывается при Stop).</summary>
-        public void RemoveState(ulong guildId) => _playerStates.TryRemove(guildId, out _);
+        /// <summary>
+        /// Удаляет состояние (вызывается при Stop) и корректно гасит фоновые
+        /// таймеры, иначе AutoPauseTimer/AutoStopTimer удерживают ссылку на
+        /// state и callback'и могут выстрелить уже после удаления.
+        /// </summary>
+        public void RemoveState(ulong guildId)
+        {
+            if (_playerStates.TryRemove(guildId, out var state))
+            {
+                state.AutoPauseTimer?.Dispose();
+                state.AutoStopTimer?.Dispose();
+                state.AutoPauseTimer = null;
+                state.AutoStopTimer = null;
+            }
+        }
 
         // ─── Воспроизведение ──────────────────────────────────────────────
 
@@ -754,29 +808,36 @@ namespace RPBot
             string query,
             CancellationToken cancellationToken = default)
         {
+            Log($"[Music] PlayRichAsync ENTER: user={user.Id} guild={user.Guild.Id} query='{query}'");
             if (_audioService is null)
                 return new PlayResult { Message = "❌ Музыкальный сервис не инициализирован." };
 
             if (user.VoiceChannel is null)
+            {
+                Log($"[Music] PlayRichAsync: user.VoiceChannel is null");
                 return new PlayResult { Message = "❌ Ты должен быть в голосовом канале." };
+            }
 
             var guildId = user.Guild.Id;
             var voiceChannel = user.VoiceChannel;
 
             NotifyingPlayer? player;
-            try { player = await _audioService.Players.GetPlayerAsync<NotifyingPlayer>(guildId, cancellationToken); }
-            catch { player = null; }
+            try { player = await _audioService.Players.GetPlayerAsync<NotifyingPlayer>(guildId, cancellationToken);
+                  Log($"[Music] PlayRichAsync: GetPlayerAsync(1)={(player is null ? "null" : $"state={player.State}")}"); }
+            catch (Exception ex) { Log($"[Music] PlayRichAsync: GetPlayerAsync(1) threw — {ex.Message}"); player = null; }
 
             bool freshJoin = player is null;
+            Log($"[Music] PlayRichAsync: freshJoin={freshJoin}");
             if (player is null)
             {
                 try
                 {
                     player = await JoinAndAwaitVoiceAsync(user, TimeSpan.FromSeconds(15), cancellationToken);
+                    Log($"[Music] PlayRichAsync: JoinAndAwaitVoice вернул {(player is null ? "null" : $"player state={player.State}")}");
                     if (player is null)
                         return new PlayResult { Message = "❌ Ошибка подключения: не дождались voice state от Discord. Попробуй ещё раз." };
                 }
-                catch (Exception ex) { return new PlayResult { Message = $"❌ Ошибка подключения: {ex.Message}" }; }
+                catch (Exception ex) { Log($"[Music] PlayRichAsync: JoinAndAwaitVoiceAsync threw — {ex.Message}"); return new PlayResult { Message = $"❌ Ошибка подключения: {ex.Message}" }; }
             }
 
                         if (player is null)
@@ -790,12 +851,27 @@ namespace RPBot
             }
 
             // Для YouTube-плейлистов (URL содержит list=) используем загрузку всего плейлиста
-            if (IsPlaylistUrl(query))
-                return await LoadAndQueuePlaylistAsync(player, guildId, query, cancellationToken);
+                        if (IsPlaylistUrl(query))
+                            return await LoadAndQueuePlaylistAsync(player, guildId, query, cancellationToken);
 
-            var track = await _audioService.Tracks.LoadTrackAsync(query, TrackSearchMode.None, cancellationToken: cancellationToken);
-            if (track is null)
-                return new PlayResult { Message = $"❌ Трек не найден: `{query}`" };
+                        Log($"[Music] PlayRichAsync: идёт LoadTrackAsync query='{query}'");
+                        object? trackObj;
+                        try
+                        {
+                            trackObj = await _audioService.Tracks.LoadTrackAsync(query, TrackSearchMode.None, cancellationToken: cancellationToken);
+                            Log($"[Music] PlayRichAsync: LoadTrackAsync вернул {(trackObj is null ? "null" : trackObj.GetType().Name)}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"[Music] PlayRichAsync: LoadTrackAsync БРОСИЛ ИСКЛЮЧЕНИЕ — {ex.GetType().Name}: {ex.Message}");
+                            return new PlayResult { Message = $"❌ Ошибка загрузки трека: {ex.Message}" };
+                        }
+                        if (trackObj is null)
+                        {
+                            Log($"[Music] PlayRichAsync: LoadTrackAsync вернул null. query='{query}'");
+                            return new PlayResult { Message = $"❌ Трек не найден: `{query}`" };
+                        }
+                        dynamic track = trackObj;
 
             var state = GetOrCreateState(guildId);
 

@@ -1,8 +1,9 @@
-﻿using Discord;
+using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
 using RPBot;
+using RPBot.Common;
 using System;
 using System.Collections.Concurrent;
 using System.IO;
@@ -26,15 +27,65 @@ namespace RPBot
                 private static readonly ConcurrentDictionary<ulong, DateTime> _lastRollTime = new();
         private static readonly TimeSpan _rollCooldown = TimeSpan.FromSeconds(2);
 
+                        // 🩹 perf: кэш PNG для /roll20 (одиночный куб). Файл читается с диска ОДИН раз
+                        // за сессию бота, дальше byte[] отдаётся через FileAttachment → нет file-lock
+                        // на Windows и нет disk-IO при повторных бросках. Ключ = полный путь.
+                        private static readonly ConcurrentDictionary<string, byte[]> _roll20PngCache =
+                            new(StringComparer.OrdinalIgnoreCase);
+
         private static bool IsOnCooldown(ulong userId)
         {
             if (_lastRollTime.TryGetValue(userId, out var last))
-                return DateTime.UtcNow - last < _rollCooldown;
+            {
+                var remain = _rollCooldown - (DateTime.UtcNow - last);
+                if (remain > TimeSpan.Zero)
+                {
+                    BotLogger.Info(LogCategory.Cmd, $"[Roll] cooldown HIT user={userId} осталось={remain.TotalMilliseconds:F0}мс");
+                    return true;
+                }
+            }
             return false;
         }
 
         private static void UpdateCooldown(ulong userId)
             => _lastRollTime[userId] = DateTime.UtcNow;
+
+        // 🩹 net-retry: Cloudflare/Discord изредка рвут keep-alive посреди multipart-заливки —
+        // «HttpRequestException: Error while copying content to a stream» (18.10 наблюдалось
+        // дважды: 16:30 и 17:31, броски 2d6). Все загружаемые PNG — MemoryStream (byte[]-кэш
+        // или strip-склейка), поэтому один ретрай со сбросом Position переживает разрыв
+        // соединения без потери результата броска.
+        // 🩹 retry-closed-stream: ретрай НЕ может переиспользовать переданный MemoryStream —
+        // HTTP-слой Discord.NET закрывает стрим вложения сразу после отправки, в т.ч.
+        // НЕуспешной (обрыв посреди multipart: HttpRequestException уже при dispose).
+        // Тогда retry упирался в stream.Position=0 закрытого стрима → ObjectDisposedException
+        // «Ошибка при броске. Подробности в логах» (2026-10-20 23:29, Gri_go, 3d6). Снимаем
+        // payload в byte[] один раз на входе и на каждую попытку отдаём свежий MemoryStream.
+        private static async Task SendFilesWithRetryAsync(
+            SocketSlashCommand command,
+            MemoryStream stream,
+            string fileName,
+            string? text = null,
+            Embed[]? embeds = null)
+        {
+            var payload = stream.ToArray();
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var attachment = new FileAttachment(new MemoryStream(payload, writable: false), fileName);
+                    await command.FollowupWithFilesAsync(
+                        attachments: new[] { attachment },
+                        text: text,
+                        embeds: embeds).ConfigureAwait(false);
+                    return;
+                }
+                catch (HttpRequestException) when (attempt == 0)
+                {
+                    try { await Task.Delay(300).ConfigureAwait(false); } catch { }
+                }
+            }
+        }
         private string? ValidateRollInput(string input)
         {
             if (string.IsNullOrWhiteSpace(input))
@@ -145,16 +196,85 @@ namespace RPBot
             }
         }
 
+        /// <summary>
+        /// Отправляет ephemeral-сообщение и через 5 секунд удаляет его.
+        /// Используется для кулдауна: 'Подождите немного перед следующим броском.'
+        /// видно только автору, и через 5 сек исчезает само.
+        /// </summary>
+        private static async Task SendEphemeralCooldownAsync(SocketSlashCommand command, string text)
+        {
+            try
+            {
+                var msg = await command.FollowupAsync(text, ephemeral: true).ConfigureAwait(false);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(5000).ConfigureAwait(false);
+                        await msg.DeleteAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                });
+            }
+            catch
+            {
+                // ephemeral может быть запрещён в этом канале / истёк токен — не критично.
+            }
+        }
+
+                /// <summary>
+                /// Отправляет ephemeral Followup с уведомлением о паузе (видно только автору).
+                /// Если pauseMsg == null — ничего не делает.
+                /// Применяется после основного Followup (PNG или текст результата), чтобы:
+                ///   1) ACK «Бот думает...» не удалялся и пользователь понимал, что slash отработал;
+                ///   2) текст о паузе и Followup с результатом жили независимо, без гонки;
+                ///   3) ephemeral не путал текст в общем канале.
+                /// </summary>
+                private static async Task TrySendPauseFollowupAsync(SocketSlashCommand command, string? pauseMsg)
+                {
+                    if (pauseMsg == null) return;
+                    try
+                    {
+                        await command.FollowupAsync(pauseMsg, ephemeral: true).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // ephemeral может быть запрещён в этом канале / истёк токен — не критично.
+                    }
+                }
+
         [Command("roll")]
         public async Task RollDice(SocketSlashCommand command, string input)
         {
             // Сразу освобождаем шлюз и подтверждаем взаимодействие. Это нужно, чтобы Discord
             // не показал «Приложение не отвечает», даже если дальнейшая обработка залипнет.
-            try { await command.DeferAsync().ConfigureAwait(false); }
-            catch (Exception ex)
+            //
+            // Если предварительный ACK уже выполнен в Program.OnSlashCommandExecuted
+            // (ранний defer для тяжёлых команд — см. Program._preDeferCommands),
+            // повторно DeferAsync НЕ зовём: он упадёт с «Cannot defer an already deferred interaction».
+                        if (Program.IsPreDeferFailed(command.Id))
+                        {
+                            // 🩹 perf: PreDefer окончательно не прошёл (3 ретрая 10062 — interaction
+                            // не синхронизирован). Не пытаемся выполнить бросок — Discord всё равно
+                            // уже отвалился, и Followup-ответ не доставится. Просто выходим.
+                            Program.ClearPreDeferFailed(command.Id);
+                            return;
+                        }
+                        var alreadyDeferred = Program.IsPreDeferDone(command.Id);
+            if (alreadyDeferred)
             {
-                BotLogger.Error(LogCategory.Cmd, $"[RollDice:DeferAsync] {ex.GetType().Name}: {ex.Message}");
-                return;
+                Program.ClearPreDeferDone(command.Id);
+            }
+            else
+            {
+                try { await command.DeferAsync().ConfigureAwait(false); }
+                catch (Exception ex)
+                {
+                    DeferFailureLogger.Log("RollDice", ex, command, input);
+                    return;
+                }
             }
 
             string user = command.User?.GlobalName ?? "<unknown>";
@@ -186,7 +306,7 @@ namespace RPBot
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[RollDice:{input}] user={user} guild={guildId} {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("RollDice", ex, $"user={user} guild={guildId} input={input}").ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("RollDice", ex, $"user={user} guild={guildId} input={input}", LogCategory.Rolls).ConfigureAwait(false); } catch { }
                 try { await command.FollowupAsync("Ошибка при броске. Подробности в логах.", ephemeral: true).ConfigureAwait(false); } catch { }
             }
         }
@@ -195,8 +315,9 @@ namespace RPBot
         {
             if (IsOnCooldown(command.User.Id))
             {
-                // Сообщение НЕ ephemeral: пусть все в канале видят, что участник на кулдауне.
-                await command.FollowupAsync("Подождите немного перед следующим броском.");
+                        // ephemeral кулдаун: видно только автору, через 5 сек удаляется.
+                        BotLogger.Info(LogCategory.Cmd, $"[Roll] send cooldown ephemeral user={command.User.Id} guild={guildId} ch={channelId}");
+                        await SendEphemeralCooldownAsync(command, "Подождите немного перед следующим броском.");
                 return;
             }
             UpdateCooldown(command.User.Id);
@@ -281,74 +402,89 @@ namespace RPBot
                 return;
             }
 
-            if (isStatsChannel)
-            {
-                var sem = GetGuildSemaphore(guildId);
-                await sem.WaitAsync();
-                try
-                {
-                    if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
-                    {
-                        // ✅ Bug 3: пауза НЕ блокирует бросок. Бросок всегда можно совершить;
-                        // глобальный счётчик IncrementRollsToday() инкрементится в
-                        // WriteCompletedRollLog (см. ниже). В session.Rolls пишется
-                        // только если сессия активна и TrackRolls=true.
-                        //
-                        // Однако: если ВСЕ сессии со сбором бросков на паузе — бросок
-                        // покажется без пометки (что было бы странно для пользователя,
-                        // который не понимает, почему ничего не засчиталось). В этом
-                        // случае пишем сообщение, что бросок учтён только глобально.
-                        var activeCollecting = sessions.Values
-                            .Where(s => !s.IsStopped && !s.IsPaused && s.TrackRolls)
-                            .ToList();
-                        var pausedCollecting = sessions.Values
-                            .Where(s => !s.IsStopped && s.IsPaused && s.TrackRolls)
-                            .ToList();
+            string? pauseMsg = null;
 
-                        if (activeCollecting.Count == 0 && pausedCollecting.Count > 0)
+                        if (isStatsChannel)
                         {
-                            var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
-                            await command.FollowupAsync(
-                                $"Игра {names} на паузе. Бросок засчитан только в глобальный счётчик, в сессии он не пойдёт.",
-                                ephemeral: false);
-                            _ = DeleteOriginalResponseSafeAsync(command, 5000);
-                        }
-                        else if (activeCollecting.Count > 0 && pausedCollecting.Count > 0)
-                        {
-                            var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
-                            await command.FollowupAsync(
-                                $"⚠️ Бросок засчитан в активные сессии. Сессии на паузе не учли его: {names}.",
-                                ephemeral: false);
-                            _ = DeleteOriginalResponseSafeAsync(command, 5000);
-                        }
-                    }
-                }
-                finally
-                {
-                    sem.Release();
-                }
-            }
+                            var sem = GetGuildSemaphore(guildId);
+                                        // Таймаут 2 сек, как в Roll20 — если сессия залипла, не держим
+                                        // Discord-interaction >3 сек (это вызовет "Приложение не отвечает").
+                                        bool gotLock = await sem.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                                        if (!gotLock)
+                                        {
+                                            BotLogger.Warn(LogCategory.Cmd, $"[RollDice] семафор сессий занят >2с, пропускаю запись в сессии");
+                                        }
+                                        else
+                                        try
+                                        {
+                                if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
+                                {
+                                    // ✅ Bug 3: пауза НЕ блокирует бросок. Бросок всегда можно совершить;
+                                    // глобальный счётчик IncrementRollsToday() инкрементится в
+                                    // WriteCompletedRollLog (см. ниже). В session.Rolls пишется
+                                    // только если сессия активна и TrackRolls=true.
+                                    //
+                                    // Однако: если ВСЕ сессии со сбором бросков на паузе — бросок
+                                    // покажется без пометки (что было бы странно для пользователя,
+                                    // который не понимает, почему ничего не засчиталось). В этом
+                                    // случае пишем сообщение, что бросок учтён только глобально.
+                                    var activeCollecting = sessions.Values
+                                        .Where(s => !s.IsStopped && !s.IsPaused && s.TrackRolls)
+                                        .ToList();
+                                    var pausedCollecting = sessions.Values
+                                        .Where(s => !s.IsStopped && s.IsPaused && s.TrackRolls)
+                                        .ToList();
 
-            Random random = new Random();
+                                    // ✅ Bug 3: информируем пользователя о пауза-сессиях.
+                                    // Раньше текст отправлялся отдельным Followup + DeleteOriginalFile-
+                                    // SafeAsync(command, 5000). Из-за гонки с PNG-Followup это выглядело
+                                    // как «оповещение о паузе и картинка броска сливаются в один ответ и
+                                    // вместе удаляются». Теперь текст сохраняется в pauseMsg и отправляется
+                                    // ephemeral-Followup ПОСЛЕ PNG — видно только автору, не висит в канале,
+                                    // ACK «Бот думает...» не удаляется.
+                                    if (activeCollecting.Count == 0 && pausedCollecting.Count > 0)
+                                    {
+                                        var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
+                                        pauseMsg = $"Игра {names} на паузе. Бросок засчитан только в глобальный счётчик, в сессии он не пойдёт.";
+                                    }
+                                    else if (activeCollecting.Count > 0 && pausedCollecting.Count > 0)
+                                    {
+                                        var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
+                                        pauseMsg = $"⚠️ Бросок засчитан в активные сессии. Сессии на паузе не учли его: {names}.";
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                                            if (gotLock) sem.Release();
+                            }
+                        }
+
             List<int> results = Enumerable.Range(0, count)
-                .Select(_ => random.Next(min, max + 1))
+                .Select(_ => SecureDice.Next(min, max))
                 .ToList();
 
             var numbersDir = BotConfig.ResolvePath(BotConfig.Current?.NumbersDirectory ?? "Numbers");
             var diceSubfolder = Path.Combine(numbersDir, diceType);
             bool hasImages = !hasRange && Directory.Exists(diceSubfolder);
+            BotLogger.Info(LogCategory.Cmd, $"[Roll] PNG-выбор input='{_input}' diceType='{diceType}' numbersDir='{numbersDir}' diceSub='{diceSubfolder}' rollPicturesEnabled={rollPicturesEnabled} hasRange={hasRange} hasImages={hasImages} modifier={modifier} count={count}");
 
             if (isStatsChannel || isRollChannel)
             {
                 var sem = GetGuildSemaphore(guildId);
-                await sem.WaitAsync();
-                try
+                            bool gotLock = await sem.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                            if (!gotLock)
                 {
-                    if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
-                    {
-                        // ✅ Bug 3: пишем бросок ТОЛЬКО в активные сессии с TrackRolls=true.
-                        // Глобальный счётчик (RollsToday) уже инкрементнут через
-                        // WriteCompletedRollLog ниже.
+                                BotLogger.Warn(LogCategory.Cmd, $"[RollDice] семафор сессий занят >2с, пропускаю запись в сессии");
+                            }
+                            else
+                            try
+                            {
+                                if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
+                                {
+                                    // ✅ Bug 3: пишем бросок ТОЛЬКО в активные сессии с TrackRolls=true.
+                                    // Глобальный счётчик (RollsToday) уже инкрементнут через
+                                    // WriteCompletedRollLog ниже.
                         var activeSessions = sessions.Where(s =>
                             !s.Value.IsStopped &&
                             !s.Value.IsPaused &&
@@ -370,7 +506,7 @@ namespace RPBot
                 }
                 finally
                 {
-                    sem.Release();
+                                                    if (gotLock) sem.Release();
                 }
             }
 
@@ -387,74 +523,114 @@ namespace RPBot
                             .WithImageUrl($"attachment://{Path.GetFileName(filePath)}")
                             .WithColor(GetGradientColor(result, 1, max))
                             .Build();
-                        await command.FollowupWithFileAsync(filePath, embed: embed);
-                        WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
-                        return;
-                    }
+                                            // 🩹 perf + retry-safe: PNG из кэша (см. _roll20PngCache).
+                                            // Стрим живёт до конца всего блока (Followup + pause-сообщение),
+                                            // иначе при HTTP-retry Discord.NET получает "closed Stream".
+                                            var pngBytes = _roll20PngCache.GetOrAdd(filePath, path => File.ReadAllBytes(path));
+                                            using var ms = new MemoryStream(pngBytes, writable: false);
+                                            await SendFilesWithRetryAsync(
+                                                command, ms, Path.GetFileName(filePath), embeds: new[] { embed });
+                                                                                            await TrySendPauseFollowupAsync(command, pauseMsg);
+                                                                                            WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
+                                                                                        return;
+                                                                                    }
                 }
                 else
                 {
-                    var embeds = new List<Embed>();
-                    var files = new List<FileAttachment>();
-                    var textResults = new List<string>();
+                    // Несколько кубов: склеиваем в один strip (требование пользователя).
+                    // Цвет embed — по СРЕДНЕМУ значению (требование пользователя).
+                    // Fallback на multi-embed с отдельными эмбедами — если не удалось склеить
+                    // (например, не хватает части файлов).
+                                    //
+                                    // 🩹 perf: ComposeStrip делается в фоне (Task.Run), чтобы GC-паузы при
+                                    // склейке PNG (10d20 → 168*10 = 1680 px bitmap + PNG-энкод) не
+                                    // блокировали ACK-поток >3 сек и не вызывали "Приложение не отвечает".
+                                    // Defer уже отправлен, фоновый Task.Run — это disk/GC-работа.
+                                    // ВАЖНО: out-параметр missing мы возвращаем через замыкание (массив из 1 элемента).
+                                    var missingBox = new List<int>[] { null! };
+                                    var stripTask = Task.Run(() =>
+                                        DiceStripComposer.ComposeStrip(results, numbersDir, diceType, out missingBox[0]));
+                                    var stripStream = await stripTask.ConfigureAwait(false);
+                                    var missingForStrip = missingBox[0] ?? new List<int>();
 
-                    for (int i = 0; i < results.Count; i++)
-                    {
-                        var result = results[i];
-                        var filePath = Path.Combine(diceSubfolder, $"{result}.png");
+                                    if (stripStream != null)
+                                    {
+                                        // 🩹 RollDice: оставляем stripStream живым до самого конца блока
+                                        // (Followup + pause). Раньше finally { Dispose() } закрывал стрим
+                                        // сразу после await, и при HTTP-retry (Discord.NET перепосылает
+                                        // multipart) прилетало "ObjectDisposedException: Cannot access a
+                                        // closed Stream" → "HttpRequestException: Error while copying
+                                        // content to a stream". Теперь using var держит стрим до возврата
+                                        // из метода. Исходный stripStream приходит из Task.Run в фоне, GC
+                                        // и без того не освободит его преждевременно.
+                                    using var _stripHolder = stripStream;
+                                        try
+                                        {
+                                            var avg = results.Average();
+                                            var embed = new EmbedBuilder()
+                                                .WithImageUrl("attachment://roll_strip.png")
+                                                .WithColor(DiceStripComposer.ColorForAverage(avg, min, max))
+                                                .Build();
 
-                        if (File.Exists(filePath))
-                        {
-                            var uniqueFileName = $"{result}_{i + 1}.png";
-                            files.Add(new FileAttachment(filePath, uniqueFileName));
-                            embeds.Add(new EmbedBuilder()
-                                .WithImageUrl($"attachment://{uniqueFileName}")
-                                .WithColor(GetGradientColor(result, 1, max))
-                                .Build());
-                        }
-                        else
-                        {
-                            textResults.Add(result.ToString());
-                        }
-                    }
+                                            // 🩹 strip-labels-removed (запрос владельца): подписи
+                                            // «Результаты N бросков:» и «Результаты броска
+                                            // (помеха/преимущество):» убраны — strip-картинка
+                                            // с гранями кубиков говорит сама за себя.
+                                            await SendFilesWithRetryAsync(
+                                                command, _stripHolder, "roll_strip.png",
+                                                embeds: new[] { embed });
 
-                    if (files.Count > 0)
-                    {
-                        var combinedMessage = files.Count switch
-                        {
-                            2 => "Результаты броска с помехой/преимуществом:",
-                            _ => $"Результаты {files.Count} бросков:"
-                        };
+                                            await TrySendPauseFollowupAsync(command, pauseMsg);
 
-                        if (textResults.Count > 0)
-                        {
-                            combinedMessage += $"\n(Без картинок: {string.Join(", ", textResults)})";
-                        }
+                                            if (missingForStrip.Count > 0)
+                                                BotLogger.Warn(LogCategory.Rolls,
+                                                    $"[strip] не нашлись файлы для значений: {string.Join(",", missingForStrip)}");
 
-                        await command.FollowupWithFilesAsync(
-                            attachments: files,
-                            text: combinedMessage,
-                            embeds: embeds.ToArray());
-                        WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
-                        return;
-                    }
+                                            WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
+                                            return;
+                                        }
+                                        finally
+                                        {
+                                            // using var _stripHolder сам вызовет Dispose на выходе из метода.
+                                            // Здесь ничего не делаем.
+                                        }
+                                    }
+                                    else
+                                    {
+                                        // Не получилось склеить (вообще нет файлов). Падаем в общий fallback ниже.
+                                        BotLogger.Warn(LogCategory.Rolls,
+                                            $"[strip] для {diceType} нет ни одного PNG, fallback на текст.");
+                                    }
                 }
             }
 
             var resultMessage = BuildRollResponse(results, hasRange, min, max, modifier);
             await command.FollowupAsync(resultMessage);
-            WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
-        }
+                        await TrySendPauseFollowupAsync(command, pauseMsg);
+                        WriteCompletedRollLog(_input, results, hasRange, min, max, modifier);
+                    }
 
         [Command("roll20")]
         public async Task Roll20(SocketSlashCommand command)
         {
             // Сразу подтверждаем взаимодействие, чтобы Discord не показывал «Приложение не отвечает».
-            try { await command.DeferAsync().ConfigureAwait(false); }
-            catch (Exception ex)
+            //
+            // Если предварительный ACK уже выполнен в Program.OnSlashCommandExecuted
+            // (ранний defer для тяжёлых команд — см. Program._preDeferCommands),
+            // повторно DeferAsync НЕ зовём.
+            var alreadyDeferred = Program.IsPreDeferDone(command.Id);
+            if (alreadyDeferred)
             {
-                BotLogger.Error(LogCategory.Cmd, $"[Roll20:DeferAsync] {ex.GetType().Name}: {ex.Message}");
-                return;
+                Program.ClearPreDeferDone(command.Id);
+            }
+            else
+            {
+                try { await command.DeferAsync().ConfigureAwait(false); }
+                catch (Exception ex)
+                {
+                    DeferFailureLogger.Log("Roll20", ex, command, input: null);
+                    return;
+                }
             }
 
             ulong? guildIdNullable = null;
@@ -488,7 +664,7 @@ namespace RPBot
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Roll20] user={userName} guild={guildId} {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Roll20", ex, $"user={userName} guild={guildId}").ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Roll20", ex, $"user={userName} guild={guildId}", LogCategory.Rolls).ConfigureAwait(false); } catch { }
                 try { await command.FollowupAsync("Ошибка при броске d20. Подробности в логах.", ephemeral: true).ConfigureAwait(false); } catch { }
             }
         }
@@ -497,8 +673,9 @@ namespace RPBot
         {
             if (IsOnCooldown(command.User.Id))
             {
-                // Сообщение НЕ ephemeral: пусть все в канале видят, что участник на кулдауне.
-                await command.FollowupAsync("Подождите немного перед следующим броском.");
+                        // ephemeral кулдаун: видно только автору, через 5 сек удаляется.
+                        BotLogger.Info(LogCategory.Cmd, $"[Roll20] send cooldown ephemeral user={command.User.Id} guild={guildId} ch={channelId}");
+                        await SendEphemeralCooldownAsync(command, "Подождите немного перед следующим броском.");
                 return;
             }
             UpdateCooldown(command.User.Id);
@@ -513,91 +690,105 @@ namespace RPBot
             bool isStatsChannel = statsChannelId != 0 && channelId == statsChannelId;
             bool isRollChannel  = rollChannelId  != 0 && channelId == rollChannelId;
 
-            Random random = new Random();
-            int result = random.Next(1, 21);
+            int result = SecureDice.Next(1, 20);
 
-            // Если это канал статистики или канал бросков, проверяем сессии.
-            // Семафор ждём с таймаутом — если он залип, не подвешиваем взаимодействие на >3с.
-            //
-            // ✅ Bug 3: бросок ВСЕГДА совершается. Глобальный счётчик
-            // (RollsToday через IncrementRollsToday ниже) инкрементится
-            // независимо от паузы. В session.Rolls пишется только если
-            // сессия активна и TrackRolls=true.
-            if (isStatsChannel || isRollChannel)
-            {
-                bool gotLock = false;
-                var sem = GetGuildSemaphore(guildId);
-                try
-                {
-                    gotLock = await sem.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                    if (!gotLock)
-                    {
-                        BotLogger.Warn(LogCategory.Cmd, $"[Roll20] семафор сессий занят >2с, пропускаю запись броска");
-                    }
-                    else
-                    {
-                        if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
+            string? pauseMsg = null;
+
+                        // Если это канал статистики или канал бросков, проверяем сессии.
+                        // Семафор ждём с таймаутом — если он залип, не подвешиваем взаимодействие на >3с.
+                        //
+                        // ✅ Bug 3: бросок ВСЕГДА совершается. Глобальный счётчик
+                        // (RollsToday через IncrementRollsToday ниже) инкрементится
+                        // независимо от паузы. В session.Rolls пишется только если
+                        // сессия активна и TrackRolls=true.
+                        if (isStatsChannel || isRollChannel)
                         {
-                            // ✅ Bug 2/4: каждая сессия сама решает, собирает ли она броски (TrackRolls).
-                            var sessionsWithRolls = sessions.Values
-                                .Where(s => s.TrackRolls && !s.IsStopped)
-                                .ToList();
-
-                            // Пишем бросок только в активные (не на паузе) сессии.
-                            var activeCollecting = sessionsWithRolls
-                                .Where(s => !s.IsPaused)
-                                .ToList();
-                            foreach (var session in activeCollecting)
+                            bool gotLock = false;
+                            var sem = GetGuildSemaphore(guildId);
+                            try
                             {
-                                session.Rolls.Add(new RollStatistic
+                                gotLock = await sem.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                                if (!gotLock)
                                 {
-                                    PlayerName = command.User.GlobalName,
-                                    RollValue = result,
-                                    DiceType = "d20"  // ✅ Roll20 всегда d20
-                                });
-                            }
+                                    BotLogger.Warn(LogCategory.Cmd, $"[Roll20] семафор сессий занят >2с, пропускаю запись броска");
+                                }
+                                else
+                                {
+                                    if (GameSessionCommands._sessions.TryGetValue(guildId, out var sessions))
+                                    {
+                                        // ✅ Bug 2/4: каждая сессия сама решает, собирает ли она броски (TrackRolls).
+                                        var sessionsWithRolls = sessions.Values
+                                            .Where(s => s.TrackRolls && !s.IsStopped)
+                                            .ToList();
 
-                            // ✅ Bug 3: информируем пользователя о пауза-сессиях.
-                            var pausedCollecting = sessionsWithRolls
-                                .Where(s => s.IsPaused)
-                                .ToList();
-                            if (pausedCollecting.Any())
+                                        // Пишем бросок только в активные (не на паузе) сессии.
+                                        var activeCollecting = sessionsWithRolls
+                                            .Where(s => !s.IsPaused)
+                                            .ToList();
+                                        foreach (var session in activeCollecting)
+                                        {
+                                            session.Rolls.Add(new RollStatistic
+                                            {
+                                                PlayerName = command.User.GlobalName,
+                                                RollValue = result,
+                                                DiceType = "d20"  // ✅ Roll20 всегда d20
+                                            });
+                                        }
+
+                                        // ✅ Bug 3: информируем пользователя о пауза-сессиях.
+                                        // Раньше текст отправлялся отдельным Followup + DeleteOriginalFile-
+                                        // SafeAsync(command, 5000). Из-за гонки с PNG-Followup это выглядело
+                                        // как «оповещение о паузе и картинка броска сливаются в один ответ и
+                                        // вместе удаляются». Теперь: PNG отправляется в канал ОДИН Followup,
+                                        // текст о паузе идёт вторым ephemeral-Followup (видно только автору),
+                                        // ACK «Бот думает...» не удаляется.
+                                        var pausedCollecting = sessionsWithRolls
+                                            .Where(s => s.IsPaused)
+                                            .ToList();
+                                        if (pausedCollecting.Any())
+                                        {
+                                            var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
+                                            pauseMsg = activeCollecting.Any()
+                                                ? $"⚠️ Бросок засчитан в активные сессии. Сессии на паузе не учли его: {names}."
+                                                : $"Игра {names} на паузе. Бросок засчитан только в глобальный счётчик, в сессии он не пойдёт.";
+                                        }
+                                    }
+                                }
+                            }
+                            finally
                             {
-                                var names = string.Join(", ", pausedCollecting.Select(p => $"«{p.GameName}»"));
-                                string msg = activeCollecting.Any()
-                                    ? $"⚠️ Бросок засчитан в активные сессии. Сессии на паузе не учли его: {names}."
-                                    : $"Игра {names} на паузе. Бросок засчитан только в глобальный счётчик, в сессии он не пойдёт.";
-                                _ = command.FollowupAsync(msg, ephemeral: false);
-                                _ = DeleteOriginalResponseSafeAsync(command, 5000);
+                                if (gotLock) sem.Release();
                             }
                         }
-                    }
-                }
-                finally
-                {
-                    if (gotLock) sem.Release();
-                }
-            }
 
-            // Показываем результат броска (в любом случае)
-            var numbersDir = BotConfig.ResolvePath(BotConfig.Current?.NumbersDirectory ?? "Numbers");
-            var diceSubfolder = Path.Combine(numbersDir, "d20");
-            var filePath = Path.Combine(diceSubfolder, $"{result}.png");
+                        // Показываем результат броска (в любом случае)
+                        var numbersDir = BotConfig.ResolvePath(BotConfig.Current?.NumbersDirectory ?? "Numbers");
+                        var diceSubfolder = Path.Combine(numbersDir, "d20");
+                        var filePath = Path.Combine(diceSubfolder, $"{result}.png");
+                        BotLogger.Info(LogCategory.Cmd, $"[Roll20] PNG-выбор result={result} numbersDir='{numbersDir}' diceSub='{diceSubfolder}' file='{filePath}' rollPicturesEnabled={rollPicturesEnabled} dirExists={Directory.Exists(diceSubfolder)} fileExists={File.Exists(filePath)}");
 
-            if (rollPicturesEnabled && Directory.Exists(diceSubfolder) && File.Exists(filePath))
-            {
-                var embed = new EmbedBuilder()
-                    .WithImageUrl($"attachment://{Path.GetFileName(filePath)}")
-                    .WithColor(GetGradientColor(result, 1, 20))
-                    .Build();
-                await command.FollowupWithFileAsync(filePath, embed: embed);
-            }
-            else
-            {
-                await command.FollowupAsync($"**Результат броска:** {result}");
-            }
-            WriteCompletedRollLog("d20", result);
-        }
+                        if (rollPicturesEnabled && Directory.Exists(diceSubfolder) && File.Exists(filePath))
+                        {
+                            var embed = new EmbedBuilder()
+                                .WithImageUrl($"attachment://{Path.GetFileName(filePath)}")
+                                .WithColor(GetGradientColor(result, 1, 20))
+                                .Build();
+                                        // 🩹 perf + retry-safe: PNG из кэша в byte[] + MemoryStream живёт
+                                        // до конца блока (Followup + pause). Иначе HTTP-retry Discord.NET
+                                        // упирается в "Cannot access a closed Stream".
+                                        var pngBytes = _roll20PngCache.GetOrAdd(filePath, path => File.ReadAllBytes(path));
+                                        using var ms = new MemoryStream(pngBytes, writable: false);
+                                        await SendFilesWithRetryAsync(
+                                            command, ms, Path.GetFileName(filePath), embeds: new[] { embed });
+                                                                                    await TrySendPauseFollowupAsync(command, pauseMsg);
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    await command.FollowupAsync($"**Результат броска:** {result}");
+                                                                                    await TrySendPauseFollowupAsync(command, pauseMsg);
+                                                                                }
+                                                                    WriteCompletedRollLog("d20", result);
+                                                                }
 
         private Color GetGradientColor(int value, int minValue, int maxValue)
         {

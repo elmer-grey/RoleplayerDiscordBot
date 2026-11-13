@@ -71,9 +71,6 @@ namespace RPBot
         private readonly List<string> _pendingLogLines = new List<string>();
         private readonly List<string> _pendingCommandLines = new List<string>();
 
-        // Чтобы не показывать старые ошибки после успешного рестарта
-        private long _errorLogLengthAtRestart = -1;
-
         public BotUI(
             DiscordSocketClient client,
             IBotController botController,
@@ -352,7 +349,7 @@ namespace RPBot
                     // Ждём сигнализации Init внутри UI-потока (best-effort)
         if (!_uiInitialized.Wait(5000))
         {
-        // Техническая диагностика UI: пишем в отдельный UiErrorLog_yyyyMMdd.txt
+                            // Техническая диагностика UI: пишем в отдельный UiLog_yyyyMMdd.txt
         TryAppendErrorToFile("EnsureUiInitialized: UI thread did not initialize within timeout");
         }
 
@@ -374,6 +371,12 @@ namespace RPBot
             lock (_uiLock)
             {
                 if (_uiThread != null && _uiThread.IsAlive) return;
+
+                // Bug audit-leaks #3: отменяем и диспозим предыдущий CTS, иначе течёт
+                // при многократном StartUiThread (теоретически — сейчас он однократный,
+                // но защищаемся от патчей, которые могут перезапускать UI-поток).
+                try { _uiCts?.Cancel(); } catch { }
+                try { _uiCts?.Dispose(); } catch { }
 
                 _uiCts = new CancellationTokenSource();
                 _uiInitialized = new ManualResetEventSlim(false);
@@ -632,7 +635,11 @@ namespace RPBot
         AddCommandOutput($"Канал VtM-листов: {selectedGuild.GetTextChannel(cfg.VtMSheetChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал статистики: {selectedGuild.GetTextChannel(cfg.StatsChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал записей: {selectedGuild.GetTextChannel(cfg.RecordChannelID)?.Name ?? "не задан"}");
-                        AddCommandOutput($"Event-голосовой канал: {selectedGuild.GetVoiceChannel(cfg.EventVoiceChannelID)?.Name ?? "не задан"}");
+                                // ✅ pred-parallelization: помечено как "(deprecated)" — единого event-канала больше нет,
+                                // костяшки и прогнозы работают в любом voice-канале, где активно событие.
+        #pragma warning disable CS0618 // Type or member is obsolete (DEPRECATED для обратной совместимости UI)
+                                AddCommandOutput($"Event-голосовой канал (deprecated): {selectedGuild.GetVoiceChannel(cfg.EventVoiceChannelID)?.Name ?? "не задан"}");
+        #pragma warning restore CS0618
         AddCommandOutput($"Приветственное сообщение: {cfg.WelcomeMessage}");
         AddCommandOutput($"Сообщение для команды LINE: {cfg.LineMessage}");
         AddCommandOutput($"Роль по умолчанию: {cfg.DefaultRoleID}");
@@ -671,7 +678,10 @@ namespace RPBot
         ("swear_filter", "Фильтр мата включён"),
         ("swear_words", "Слова фильтра мата"),
         ("predictions", "Прогнозы включены"),
-        ("roll_pictures", "Картинки для бросков")
+        ("roll_pictures", "Картинки для бросков"),
+        ("tg_mirror", "Зеркало ТГ-канала (вкл/выкл)"),
+        ("tg_mirror_channel", "Канал зеркала ТГ (посты из Telegram)"),
+        ("tg_mirror_link", "Ссылка на ТГ-канал зеркала")
     };
 				
     var labels = keyDefinitions.Select(k => k.label).ToArray();
@@ -693,7 +703,9 @@ namespace RPBot
                         "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
         "stats_channel" => cfg.StatsChannelID.ToString(),
         "record_channel" => cfg.RecordChannelID.ToString(),
-        "event_voice_channel" => cfg.EventVoiceChannelID.ToString(),
+        #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, no-op
+                                            "event_voice_channel" => cfg.EventVoiceChannelID.ToString() + " (deprecated)",
+#pragma warning restore CS0618
         "welcome_message" => cfg.WelcomeMessage ?? "",
         "line_message" => cfg.LineMessage ?? "",
         "default_role" => cfg.DefaultRoleID.ToString(),
@@ -703,6 +715,9 @@ namespace RPBot
         "swear_words" => (cfg.SwearWords != null ? string.Join(',', cfg.SwearWords) : ""),
         "predictions" => cfg.PredictionsEnabled.ToString(),
         "roll_pictures" => cfg.RollPicturesEnabled.ToString(),
+        "tg_mirror" => cfg.TelegramMirrorEnabled.ToString(),
+        "tg_mirror_channel" => cfg.TelegramMirrorChannelID.ToString(),
+        "tg_mirror_link" => (cfg.TelegramMirrorLink ?? ""),
         _ => "Неизвестный ключ"
     };
                     AddCommandOutput(res);
@@ -757,13 +772,14 @@ namespace RPBot
     if (rIndex < 0) { AddCommandOutput("Операция отменена."); return; }
     value = roles[rIndex].Id.ToString();
     }
-    else if (key == "swear_filter" || key == "predictions" || key == "roll_pictures")
+    else if (key == "swear_filter" || key == "predictions" || key == "roll_pictures" || key == "tg_mirror")
     {
     var opts = new[] { "true", "false" };
     string prompt = key switch
     {
         "swear_filter" => "Включить фильтр мата?",
         "predictions" => "Включить прогнозы?",
+        "tg_mirror" => "Включить зеркало Telegram→Discord?",
         _ => "Включить картинки для бросков?"
     };
     int idx = await ShowSelectionDialog(prompt, opts);
@@ -896,25 +912,42 @@ namespace RPBot
             try
             {
                 // ВАЖНО: Настройка консоли ДО инициализации Terminal.Gui
-                Console.CursorVisible = false; // Скрываем курсор сразу
-                Console.Title = "Discord Bot Control Panel";
+                        // На headless VPS (systemd / nohup) Console.Title / SetWindowSize / CursorVisible
+                        // могут кидать InvalidOperationException. Гардим по ОС и по режиму без UI.
+                        bool noUi = Environment.GetEnvironmentVariable("RPBOT_NO_UI") == "1";
+                        bool isWindows = OperatingSystem.IsWindows();
 
-                // Устанавливаем размер консоли, если нужно
-                try
-                {
-                    if (Console.WindowWidth < 100 || Console.WindowHeight < 30)
-                    {
-                        if (OperatingSystem.IsWindows())
+                        try { Console.CursorVisible = false; } catch { /* headless console */ }
+                        if (isWindows) { try { Console.Title = "Discord Bot Control Panel"; } catch { } }
+
+                        // Headless-режим (RPBOT_NO_UI=1): пропускаем Terminal.Gui полностью.
+                        // Без этого Application.Init() зависнет на VPS без /dev/tty.
+                        // Логи идут через BotLogger в файлы и в WebDashboard.
+                        if (noUi)
                         {
-                            Console.SetWindowSize(120, 35);
-                            Console.SetBufferSize(120, 1000);
+                            TryAppendErrorToFile("Start(): RPBOT_NO_UI=1 — Terminal.Gui пропущен");
+                            _isRunning = false;
+                            // Сигнализируем «UI инициализирован», чтобы зависимый код не завис в Wait().
+                            _uiInitialized.Set();
+                            return;
+                }
+
+                        // Устанавливаем размер консоли, если нужно
+                        try
+                        {
+                            if (Console.WindowWidth < 100 || Console.WindowHeight < 30)
+                            {
+                                if (isWindows)
+                                {
+                                    Console.SetWindowSize(120, 35);
+                                    Console.SetBufferSize(120, 1000);
+                                }
+                            }
                         }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AddLog($"Warning: unable to resize console: {ex.Message}");
-                }
+                        catch (Exception ex)
+                        {
+                            AddLog($"Warning: unable to resize console: {ex.Message}");
+                        }
 
                 // Централизованная инициализация Terminal.Gui
                 EnsureUiInitialized();
@@ -1803,7 +1836,9 @@ namespace RPBot
                                             AddCommandOutput($"vtm_sheet_channel: {cfg.VtMSheetChannelID}");
                                             AddCommandOutput($"stats_channel: {cfg.StatsChannelID}");
                                             AddCommandOutput($"record_channel: {cfg.RecordChannelID}");
+                                            #pragma warning disable CS0618
                                             AddCommandOutput($"event_voice_channel: {cfg.EventVoiceChannelID}");
+#pragma warning restore CS0618
                                             AddCommandOutput($"welcome_message: {cfg.WelcomeMessage}");
                                             AddCommandOutput($"line_message: {cfg.LineMessage}");
                                             AddCommandOutput($"default_role: {cfg.DefaultRoleID}");
@@ -1847,7 +1882,9 @@ namespace RPBot
                         "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
                                             "stats_channel" => cfg.StatsChannelID.ToString(),
                                             "record_channel" => cfg.RecordChannelID.ToString(),
-                                            "event_voice_channel" => cfg.EventVoiceChannelID.ToString(),
+                                            #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, no-op
+                                            "event_voice_channel" => cfg.EventVoiceChannelID.ToString() + " (deprecated)",
+#pragma warning restore CS0618
                                             "welcome_message" => cfg.WelcomeMessage ?? "",
                                             "line_message" => cfg.LineMessage ?? "",
                                             "default_role" => cfg.DefaultRoleID.ToString(),
@@ -1857,6 +1894,9 @@ namespace RPBot
                                             "swear_words" => (cfg.SwearWords != null ? string.Join(',', cfg.SwearWords) : ""),
                                             "predictions" => cfg.PredictionsEnabled.ToString(),
                                             "roll_pictures" => cfg.RollPicturesEnabled.ToString(),
+                                            "tg_mirror" => cfg.TelegramMirrorEnabled.ToString(),
+                                            "tg_mirror_channel" => cfg.TelegramMirrorChannelID.ToString(),
+                                            "tg_mirror_link" => (cfg.TelegramMirrorLink ?? ""),
                                             _ => "Неизвестный ключ"
                                         };
                                         AddCommandOutput(res);
@@ -2060,16 +2100,25 @@ namespace RPBot
 
         public Task<bool?> AskYesNoQuestion(string question, string hint, int timeoutSeconds)
         {
-            var tcs = new TaskCompletionSource<bool?>();
-
-            bool previousInputState = _inputEnabled;
-            if (_inputEnabled)
+                    // Headless-режим (RPBOT_NO_UI=1): Terminal.Gui MainLoop не инициализирован —
+                    // возвращаем false, чтобы инициализация пошла по «нет»-ветке
+                    // (ListSlashCommandsAsync без перерегистрации).
+                    if (Application.MainLoop == null || _isDisposed)
             {
-                DisableInput();
-            }
+                        TryAppendErrorToFile("AskYesNoQuestion: Terminal.Gui MainLoop недоступен (NO_UI) — пропускаем диалог.");
+                        return Task.FromResult<bool?>(false);
+                    }
 
-            Application.MainLoop.Invoke(() =>
-            {
+                    var tcs = new TaskCompletionSource<bool?>();
+
+                    bool previousInputState = _inputEnabled;
+                    if (_inputEnabled)
+                    {
+                        DisableInput();
+                    }
+
+                    Application.MainLoop.Invoke(() =>
+                    {
                 try
                 {
                     Console.CursorVisible = false;
@@ -2345,8 +2394,6 @@ namespace RPBot
                 {
                     try
                     {
-                        _errorLogLengthAtRestart = GetErrorLogLength();
-
                         _logLines.Clear();
                         _commandLines.Clear();
                         _logLogicalLines.Clear();
@@ -2386,14 +2433,12 @@ namespace RPBot
             {
                 try
                 {
-                    // По завершении перезапуска не дублируем сообщение о завершении;
-                    // показываем только новые ошибки, если они появились.
-                    var newErrors = ReadErrorLogDelta();
-                    if (!string.IsNullOrWhiteSpace(newErrors))
-                    {
-                        AppendLinesUnsafe(_logLines, _logPanel, FormatLogLines("Ошибки за время перезапуска:"), MaxLogLines);
-                        AppendLinesUnsafe(_logLines, _logPanel, FormatLogLines(newErrors), MaxLogLines);
-                    }
+                    // ✅ Очищено: раньше тут читался дельта-хвост ErrorLog_yyyyMMdd.txt,
+                    // но туда никто не пишет (легаси от старого логгера). Файловые методы
+                    // GetErrorLogPath/GetErrorLogLength/ReadErrorLogDelta удалены, так как
+                    // без писем в этот файл вьювер всегда возвращал пустую строку.
+                    // Реальная трансляция логов в UI идёт через BotLogger._uiSink (см. BotLogger.cs).
+                    _ = initiator;
                 }
                 catch (Exception ex)
                 {
@@ -2580,75 +2625,26 @@ namespace RPBot
         }
 
 // Путь к основному ErrorLog (внутренние ошибки бота), который отображается в UI.
-// Используем тот же шаблон, что и Program.LogError: ErrorLog_yyyyMMdd.txt в LogDirectory.
+// Заглушка на случай, если внешний код ещё ссылается на GetErrorLogPath.
+// Реальный ErrorLog_*.txt больше не пишется: вся диагностика идёт через BotLogger
+// в общий run.log (категория System). Раньше тут был расчёт пути к ErrorLog_yyyyMMdd.txt,
+// но в этот файл никто не пишет (легаси от старого логгера).
 private string GetErrorLogPath()
 {
-    var logDir = BotConfig.Current?.LogDirectory;
-    var resolvedLogDir = BotConfig.ResolvePath(string.IsNullOrWhiteSpace(logDir) ? "Logs" : logDir);
-    Directory.CreateDirectory(resolvedLogDir);
-    var dateSuffix = DateTime.Now.ToString("yyyyMMdd");
-    return Path.Combine(resolvedLogDir, $"ErrorLog_{dateSuffix}.txt");
+    throw new NotSupportedException(
+        "GetErrorLogPath упразднён: см. комментарий в BotLogger.cs. " +
+        "Реальная диагностика идёт через BotLogger.Error/Info.");
 }
 
-private long GetErrorLogLength()
-        {
-            try
-            {
-    var path = GetErrorLogPath();
-                if (!File.Exists(path))
-                    return 0;
-                return new FileInfo(path).Length;
-            }
-            catch
-            {
-                return -1;
-            }
-        }
-
-        private string ReadErrorLogDelta()
-        {
-            try
-            {
-    var path = GetErrorLogPath();
-                if (!File.Exists(path))
-                    return string.Empty;
-
-                var start = _errorLogLengthAtRestart;
-                if (start < 0)
-                    return string.Empty;
-
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                if (fs.Length <= start)
-                    return string.Empty;
-
-                fs.Position = start;
-                using var sr = new StreamReader(fs);
-                return sr.ReadToEnd();
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
-
-        private static void TryAppendErrorToFile(string message)
-        {
-            try
-            {
-    var logPath = GetUiErrorLogPath();
-    File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
-            }
-            catch { }
-        }
-
-private static string GetUiErrorLogPath()
+private static void TryAppendErrorToFile(string message)
 {
-    var logDir = BotConfig.Current?.LogDirectory;
-    var resolvedLogDir = BotConfig.ResolvePath(string.IsNullOrWhiteSpace(logDir) ? "Logs" : logDir);
-    Directory.CreateDirectory(resolvedLogDir);
-    // Отдельный лог ошибок UI по дням: UiErrorLog_yyyyMMdd.txt
-    var dateSuffix = DateTime.Now.ToString("yyyyMMdd");
-    return Path.Combine(resolvedLogDir, $"UiErrorLog_{dateSuffix}.txt");
+    try
+    {
+        // UI-диагностика идёт в общий BotLogger (run.log + категория System),
+        // а не в отдельный файл — всё в одном месте, как и остальные логи бота.
+        BotLogger.Info(LogCategory.System, $"[UI] {message}");
+    }
+    catch { /* и тишина — UI-диагностика не должна валить программу */ }
 }
 
         public void Dispose()

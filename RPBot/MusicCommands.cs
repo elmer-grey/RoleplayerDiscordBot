@@ -1,5 +1,6 @@
 using Discord;
 using Discord.WebSocket;
+using RPBot.Common;
 using RPBot.Music;
 using System;
 using System.Collections.Generic;
@@ -14,7 +15,7 @@ namespace RPBot
     /// Обработчик команды /music и кнопок плеера.
     /// Все ответы пользователю — эфемерные; embed с управлением отправляется в канал.
     /// </summary>
-    public class MusicCommands
+    public class MusicCommands : IDisposable
     {
         private readonly LavalinkService    _lavalink;
         private readonly MusicPlaylistStore? _playlistStore;
@@ -22,6 +23,7 @@ namespace RPBot
         private readonly MusicStats?        _stats;
         private DiscordSocketClient _discord;
         private Timer? _progressTimer;
+        private bool _disposed;
 
         // ── Кэш результатов поиска: ключ = "guildId:userId", значение = список треков + время создания + сообщение
                 // Обращения в норме идут из gateway-callback'ов Discord.NET (один диспатчер),
@@ -358,7 +360,12 @@ namespace RPBot
         public async Task HandleMusicAsync(SocketSlashCommand command)
         {
             // Эфемерный defer — только пользователь видит подтверждение
-            await command.DeferAsync(ephemeral: true);
+            try { await command.DeferAsync(ephemeral: true); }
+            catch (Exception ex)
+            {
+                DeferFailureLogger.Log("Music", ex, command);
+                return;
+            }
 
             _ = Task.Run(async () =>
             {
@@ -711,7 +718,12 @@ namespace RPBot
         public async Task HandleButtonAsync(SocketMessageComponent component)
         {
             var guildId = (component.Channel as SocketGuildChannel)?.Guild.Id;
-            if (guildId is null) { await component.DeferAsync(); return; }
+            if (guildId is null)
+            {
+                try { await component.DeferAsync(); }
+                catch (Exception ex) { DeferFailureLogger.Log("MusicButton", ex, component, "no_guild"); }
+                return;
+            }
 
             // Модальное окно нельзя открыть после DeferAsync — обрабатываем отдельно
             if (component.Data.CustomId == "music_queue_goto")
@@ -720,39 +732,98 @@ namespace RPBot
                 return;
             }
 
-            await component.DeferAsync(ephemeral: true);
+                        // 🩹 perf: 10062-retry для кнопок (после Gateway Reconnect или рестарта бота
+                        // первый DeferAsync возвращает 10062). До 2 ретраев с короткой паузой.
+            {
+                            bool deferred = false;
+                            Exception? lastEx = null;
+                            for (int attempt = 0; attempt <= 2 && !deferred; attempt++)
+                            {
+                                try
+                                {
+                                    var gcBefore = RPBot.Common.GcMetrics.Take();
+                                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                                    await component.DeferAsync(ephemeral: true);
+                                    sw.Stop();
+                                    deferred = true;
+                                    if (attempt > 0)
+                                    {
+                                        BotLogger.Info(LogCategory.Cmd,
+                                            $"[MusicButton:DeferAsync] succeeded на попытке {attempt + 1}/3 для interaction={component.Id} (был 10062 ранее).");
+                                    }
+                                    else if (sw.Elapsed.TotalMilliseconds > 100)
+                                    {
+                                        BotLogger.Warn(LogCategory.Cmd,
+                                            $"[MusicButton:DeferAsync] SLOW attempt=1/3 took={sw.Elapsed.TotalMilliseconds:F0}ms " +
+                                            $"interaction={component.Id} " +
+                                            $"{RPBot.Common.GcMetrics.DeltaSince(gcBefore)} " +
+                                            $"— возможна IO/GC пауза.");
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    lastEx = ex;
+                                    bool isHttpNotFound = ex is Discord.Net.HttpException httpEx
+                                        && httpEx.HttpCode == System.Net.HttpStatusCode.NotFound;
+                                    bool isSslBroken = ex is System.Net.Http.HttpRequestException httpReq
+                                        && (httpReq.InnerException is System.IO.IOException
+                                            || httpReq.InnerException is System.Net.Sockets.SocketException
+                                            || (httpReq.InnerException?.Message?.Contains("SSL") ?? false)
+                                            || (httpReq.Message?.Contains("SSL") ?? false));
+                                    bool retriable = isHttpNotFound || isSslBroken;
+                                    if (!retriable || attempt == 2)
+                                    {
+                                        DeferFailureLogger.Log("MusicButton", ex, component, component.Data.CustomId);
+                                        return;
+                                    }
+                                    var delayMs = attempt == 0 ? 150 : 350;
+                                    try { await Task.Delay(delayMs); } catch { }
+                                }
+                            }
+                            if (!deferred) return;
+                        }
 
             _ = Task.Run(async () =>
             {
-                switch (component.Data.CustomId)
+                            try
                 {
-                    case MusicEmbedBuilder.BtnPausePlay: await ButtonTogglePauseAsync(guildId.Value, component); break;
-                    case MusicEmbedBuilder.BtnSkip:      await ButtonSkipAsync(guildId.Value, component);        break;
-                    case MusicEmbedBuilder.BtnStop:      await ButtonStopAsync(guildId.Value, component);        break;
-                    case MusicEmbedBuilder.BtnLoop:      await ButtonLoopAsync(guildId.Value, component);        break;
-                    case MusicEmbedBuilder.BtnShuffle:   await ButtonShuffleAsync(guildId.Value, component);     break;
-                    case MusicEmbedBuilder.BtnVolDown:   await ButtonVolumeAsync(guildId.Value, component, -10); break;
-                    case MusicEmbedBuilder.BtnVolUp:     await ButtonVolumeAsync(guildId.Value, component, +10); break;
-                    case MusicEmbedBuilder.BtnQueue:     await ButtonToggleQueueAsync(guildId.Value, component); break;
-                    case MusicEmbedBuilder.BtnPrev:      await ButtonPrevAsync(guildId.Value, component);        break;
-                    case "music_autopause_resume":       await ButtonAutoPauseResumeAsync(guildId.Value, component); break;
-                    case "music_autopause_skip":         await ButtonAutoPauseSkipAsync(guildId.Value, component);  break;
-                    case "music_queue_prev":             await ButtonQueuePageAsync(guildId.Value, component, -1);  break;
-                    case "music_queue_next":             await ButtonQueuePageAsync(guildId.Value, component, +1);  break;
-                    default:
-                        if (component.Data.CustomId.StartsWith("music_search_select:"))
-                            await SelectSearchPickAsync(guildId.Value, component);
-                        else if (component.Data.CustomId.StartsWith("playlist_public_yes_"))
-                            await ButtonPlaylistPublicAsync(component, true);
-                        else if (component.Data.CustomId.StartsWith("playlist_public_no_"))
-                            await ButtonPlaylistPublicAsync(component, false);
-                        else if (component.Data.CustomId.StartsWith("playlist_overwrite_yes_"))
-                            await ButtonPlaylistOverwriteYesAsync(component);
-                        else if (component.Data.CustomId.StartsWith("playlist_overwrite_no_"))
-                            await ButtonPlaylistOverwriteNoAsync(component);
-                        break;
-                }
-            });
+                            switch (component.Data.CustomId)
+                            {
+                                case MusicEmbedBuilder.BtnPausePlay: await ButtonTogglePauseAsync(guildId.Value, component); break;
+                                case MusicEmbedBuilder.BtnSkip:      await ButtonSkipAsync(guildId.Value, component);        break;
+                                case MusicEmbedBuilder.BtnStop:      await ButtonStopAsync(guildId.Value, component);        break;
+                                case MusicEmbedBuilder.BtnLoop:      await ButtonLoopAsync(guildId.Value, component);        break;
+                                case MusicEmbedBuilder.BtnShuffle:   await ButtonShuffleAsync(guildId.Value, component);     break;
+                                case MusicEmbedBuilder.BtnVolDown:   await ButtonVolumeAsync(guildId.Value, component, -10); break;
+                                case MusicEmbedBuilder.BtnVolUp:     await ButtonVolumeAsync(guildId.Value, component, +10); break;
+                                case MusicEmbedBuilder.BtnQueue:     await ButtonToggleQueueAsync(guildId.Value, component); break;
+                                case MusicEmbedBuilder.BtnPrev:      await ButtonPrevAsync(guildId.Value, component);        break;
+                                case "music_autopause_resume":       await ButtonAutoPauseResumeAsync(guildId.Value, component); break;
+                                case "music_autopause_skip":         await ButtonAutoPauseSkipAsync(guildId.Value, component);  break;
+                                case "music_queue_prev":             await ButtonQueuePageAsync(guildId.Value, component, -1);  break;
+                                case "music_queue_next":             await ButtonQueuePageAsync(guildId.Value, component, +1);  break;
+                                default:
+                                    if (component.Data.CustomId.StartsWith("music_search_select:"))
+                                        await SelectSearchPickAsync(guildId.Value, component);
+                                    else if (component.Data.CustomId.StartsWith("playlist_public_yes_"))
+                                        await ButtonPlaylistPublicAsync(component, true);
+                                    else if (component.Data.CustomId.StartsWith("playlist_public_no_"))
+                                        await ButtonPlaylistPublicAsync(component, false);
+                                    else if (component.Data.CustomId.StartsWith("playlist_overwrite_yes_"))
+                                        await ButtonPlaylistOverwriteYesAsync(component);
+                                    else if (component.Data.CustomId.StartsWith("playlist_overwrite_no_"))
+                                        await ButtonPlaylistOverwriteNoAsync(component);
+                                    else
+                                        Log($"[MusicButton] неизвестный customId='{component.Data.CustomId}' interaction={component.Id}");
+                                    break;
+                            }
+                            }
+                            catch (Exception ex)
+                            {
+                                Log($"[MusicButton] UNHANDLED customId='{component.Data.CustomId}' interaction={component.Id} → {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
+                                DeferFailureLogger.Log("MusicButton", ex, component, component.Data.CustomId);
+                            }
+                        });
         }
 
         private async Task ButtonAutoPauseResumeAsync(ulong guildId, SocketMessageComponent component)
@@ -828,6 +899,7 @@ namespace RPBot
             var cachedMsg = GetSearchCacheMessage(guildId, userId);
 
             var result = await _lavalink.PlayRichAsync(user, track.Url);
+            Log($"[Music] SelectSearchPickAsync: PlayRichAsync вернул IsNew={result.IsNewTrack} IsQueued={result.IsQueued} Message='{result.Message}' TrackTitle='{result.TrackTitle}'");
             var state = _lavalink.GetOrCreateState(guildId);
             if (state.NowPlayingChannel is null && component.Channel is ITextChannel tc)
                 state.NowPlayingChannel = tc;
@@ -1086,9 +1158,14 @@ namespace RPBot
                 return;
             }
 
-            await modal.DeferAsync(ephemeral: true);
+            try { await modal.DeferAsync(ephemeral: true); }
+            catch (Exception ex)
+            {
+                DeferFailureLogger.Log("MusicGoTo", ex, modal, modal.Data.CustomId);
+                return;
+            }
             var result = await _lavalink.GoToTrackNumberAsync(guildId, trackNumber);
-            await modal.FollowupAsync(result, ephemeral: true);
+                        try { await modal.FollowupAsync(result, ephemeral: true); } catch { }
         }
 
         private async Task ButtonToggleQueueAsync(ulong guildId, SocketMessageComponent component)
@@ -1291,7 +1368,12 @@ namespace RPBot
 
         public async Task HandleMusicPlaylistAsync(SocketSlashCommand command)
         {
-            await command.DeferAsync(ephemeral: true);
+            try { await command.DeferAsync(ephemeral: true); }
+            catch (Exception ex)
+            {
+                DeferFailureLogger.Log("MusicPlaylist", ex, command);
+                return;
+            }
             _ = Task.Run(async () =>
             {
             var action = command.Data.Options
@@ -1638,6 +1720,20 @@ namespace RPBot
         private void Log(string message)
         {
             BotLogger.Info(LogCategory.Music, message);
+        }
+
+        /// <summary>
+        /// Bug audit-leaks #4: освобождает _progressTimer и отписывает
+        /// Discord-события. Идемпотентен. В текущем жизненном цикле MusicCommands
+        /// живёт весь процесс и Dispose вызывается только при полном shutdown.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _progressTimer?.Dispose(); } catch { }
+            _progressTimer = null;
+            try { _discord.UserVoiceStateUpdated -= OnVoiceStateUpdatedAsync; } catch { }
         }
     }
 }

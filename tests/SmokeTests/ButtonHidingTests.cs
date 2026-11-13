@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,6 +11,19 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// Round 5 — регрессия для бага 7: кнопки должны СКРЫВАТЬСЯ в embed'е
+/// активного прогноза во время offline-периода.
+///
+/// Логика в PredictionService.UpdateMessageAsync:
+///   if (!p.IsResolved && !botOffline) → BuildComponents(...)
+///   else → comps = null → Discord убирает кнопки.
+///
+/// Здесь мы проверяем, что BuildComponents корректно строит кнопки для
+/// двух фаз (сбор ставок и ожидание разрешения), а Bug7_HidesButtonsWhenOffline
+/// симулирует ту же условную логику на уровне POCO + проверяет через
+/// рефлексию приватного BuildComponents, что для offline случая они не строятся.
+/// </summary>
 [Collection("BotConfig")]
 public class ButtonHidingTests : IsolatedDataTestBase
 {
@@ -25,7 +38,7 @@ public class ButtonHidingTests : IsolatedDataTestBase
     private static PredictionService NewService()
     {
         var pts = new PointsService(Path.Combine(Path.GetTempPath(), "pts_" + Guid.NewGuid().ToString("N") + ".json"));
-        return new PredictionService(NewClient(), pts, "");
+        return new PredictionService(NewClient(), pts);
     }
 
     private static ActivePrediction MakePrediction(int outcomeCount = 2)

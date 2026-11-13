@@ -17,24 +17,39 @@ namespace RPBot.EventOps
     {
         private readonly DiscordSocketClient _client;
         private readonly Func<IReadOnlyDictionary<ulong, ServerConfig>> _serverConfigsProvider;
-        private readonly TelegramNotifier? _telegramNotifier;
-        private readonly EventAnnouncementStore? _store;
-        private readonly EventNotificationService _eventNotifications;
-        private readonly Func<DiscordSocketClient>? _clientProvider;
+                private readonly EventAnnouncementStore? _store;
+                private readonly EventNotificationService _eventNotifications;
+                private readonly Func<DiscordSocketClient>? _clientProvider;
+                private TelegramNotifier? _telegramNotifier;
+                private readonly object _telegramNotifierLock = new();
 
-        public EventAnnouncer(
-            DiscordSocketClient client,
-            Func<IReadOnlyDictionary<ulong, ServerConfig>> serverConfigsProvider,
-            TelegramNotifier? telegramNotifier,
-            EventAnnouncementStore? store,
-            EventNotificationService eventNotifications)
-        {
-            _client = client;
-            _serverConfigsProvider = serverConfigsProvider;
-            _telegramNotifier = telegramNotifier;
-            _store = store;
-            _eventNotifications = eventNotifications;
-        }
+                public EventAnnouncer(
+                    DiscordSocketClient client,
+                    Func<IReadOnlyDictionary<ulong, ServerConfig>> serverConfigsProvider,
+                    TelegramNotifier? telegramNotifier,
+                    EventAnnouncementStore? store,
+                    EventNotificationService eventNotifications)
+                {
+                    _client = client;
+                    _serverConfigsProvider = serverConfigsProvider;
+                    _telegramNotifier = telegramNotifier;
+                    _store = store;
+                    _eventNotifications = eventNotifications;
+                }
+
+                /// <summary>
+                /// Сеттер для TelegramNotifier — нужен, потому что Program.cs при реконнекте
+                /// пересоздаёт notifier (старый dispose'ится), а EventAnnouncer живёт дольше.
+                /// Без сеттера resync после реконнекта падал с ObjectDisposedException,
+                /// потому что EventAnnouncer продолжал держать старый, уже disposed, notifier.
+                /// </summary>
+                public void SetTelegramNotifier(TelegramNotifier? notifier)
+                {
+                    lock (_telegramNotifierLock)
+                    {
+                        _telegramNotifier = notifier;
+                    }
+                }
 
         /// <summary>
         /// Конструктор с провайдером клиента — для случая, когда клиент пересоздаётся
@@ -132,30 +147,95 @@ namespace RPBot.EventOps
             ITextChannel? announceChannel = null;
             try
             {
-            announceChannel = await client.GetChannelAsync(config.GeneralRGChannelID) as ITextChannel;
-            Log($"[EVENT] AnnounceCreatedInternalAsync: GetChannelAsync returned {announceChannel?.Id.ToString() ?? "null"}");
-            }
-            catch (Exception ex)
-            {
-            Log($"[EVENT] announce GetChannel failed guild={guild.Id} event={guildEvent.Id}: {ex.Message}");
-            // Если провалилось из-за "не залогинен" — попробуем ещё раз через 2с.
-            // REST клиента иногда тупит на старте даже когда ConnectionState=Connected.
-            if (ex.Message?.IndexOf("not logged in", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-            await Task.Delay(2000);
-            try
-            {
-            Log($"[EVENT] AnnounceCreatedInternalAsync retry GetChannelAsync state={client.ConnectionState} login={client.LoginState}");
-            announceChannel = await client.GetChannelAsync(config.GeneralRGChannelID) as ITextChannel;
-            Log($"[EVENT] AnnounceCreatedInternalAsync retry returned {announceChannel?.Id.ToString() ?? "null"}");
-            }
-            catch (Exception ex2)
-            {
-            Log($"[EVENT] announce GetChannel retry failed: {ex2.Message}");
-            }
-            }
-            }
-            if (announceChannel == null) { Log("[EVENT] AnnounceCreatedInternalAsync: announceChannel is null, return"); return; }
+                            var getChannelAttempts = 0;
+                            while (getChannelAttempts < 3)
+                            {
+                                try
+                                {
+                                    announceChannel = await client.GetChannelAsync(config.GeneralRGChannelID) as ITextChannel;
+                                    Log($"[EVENT] AnnounceCreatedInternalAsync: GetChannelAsync returned {announceChannel?.Id.ToString() ?? "null"} (attempt {getChannelAttempts + 1}/3)");
+                                    break;
+                                }
+                                catch (HttpRequestException httpEx) when (getChannelAttempts < 2)
+                                {
+                                    // DNS / TLS / TCP-timeout — ретраим с backoff. На проде ловили
+                                    // "Этот хост неизвестен. (discord.com:443)" в момент между Ready
+                                    // и реальной отправкой. Раньше ловилось только подстрокой
+                                    // "not logged in" и без ретрая; всё остальное (DNS/HTTP) шло
+                                    // на выход без записи в стор → событие терялось до рестарта.
+                                    Log($"[EVENT] announce GetChannel HTTP-fail (attempt {getChannelAttempts + 1}/3) guild={guild.Id} event={guildEvent.Id}: {httpEx.Message}");
+                                    await Task.Delay(TimeSpan.FromSeconds(3 * (getChannelAttempts + 1)));
+                                    getChannelAttempts++;
+                                }
+                                catch (Exception ex) when (ex.Message?.IndexOf("not logged in", StringComparison.OrdinalIgnoreCase) >= 0 && getChannelAttempts < 2)
+                                {
+                                    // REST клиента иногда тупит на старте даже когда ConnectionState=Connected.
+                                    Log($"[EVENT] announce GetChannel 'not logged in' (attempt {getChannelAttempts + 1}/3) guild={guild.Id} event={guildEvent.Id}: {ex.Message}");
+                                    await Task.Delay(2000);
+                                    getChannelAttempts++;
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"[EVENT] announce GetChannel outer-fail guild={guild.Id} event={guildEvent.Id}: {ex.Message}");
+                        }
+
+                        // 🩹 announcer-getchannel-no-retry / announcer-reconnect-15s-giveup:
+                        // даже если announceChannel == null (giveup после 15с ожидания коннекта,
+                        // или DNS-fail без успешного retry), РАНЬШЕ сохраняли минимальный entry в стор.
+                        // Без этого Lifecycle.HandleCreatedAsync не видел entry, retry TryGet за 2с
+                        // не помогал, reminder1h не планировался и событие пропадало. Теперь:
+                        //   - Snapshot LastName/LastStartTimeUtc/LastChannelId/LastLocation/LastCover
+                        //     известны уже на этом этапе (из самого SocketGuildEvent).
+                        //   - AnnounceChannelId/AnnounceMessageId = 0 — заполнятся на SendMessageAsync
+                        //     ниже или при следующем RebroadcastFromStoreAsync.
+                        //   - LastUpdatedMark = "pending_announce" — чтобы RebuildFromStoreAsync на
+                        //     рестарте увидел «событие есть в сторе, но анонс в канал не ушёл»
+                        //     и дослал его.
+                        if (_store != null)
+                        {
+                            try
+                            {
+                                var earlyEntry = _store.TryGet(guild.Id, guildEvent.Id) ?? new EventAnnouncementEntry
+                                {
+                                    GuildId = guild.Id,
+                                    EventId = guildEvent.Id
+                                };
+                                // AnnounceChannelId/AnnounceMessageId = 0 — пока ничего не отправили.
+                                earlyEntry.AnnounceChannelId = announceChannel?.Id ?? 0;
+                                earlyEntry.AnnounceMessageId = 0;
+                                earlyEntry.DmMessageIdsByUserId ??= new Dictionary<ulong, ulong>();
+                                if (serverConfigs.TryGetValue(guild.Id, out var scEarly))
+                                {
+                                    earlyEntry.TelegramChatId = scEarly.TelegramChatId;
+                                    earlyEntry.TelegramMessageThreadId = scEarly.TelegramMessageThreadId;
+                                }
+                                // Snapshot — обязательно до любых return (даже если giveup ниже).
+                                earlyEntry.LastName = guildEvent.Name;
+                                earlyEntry.LastDescription = guildEvent.Description;
+                                earlyEntry.LastStartTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
+                                earlyEntry.LastEndTimeUtc = guildEvent.EndTime.HasValue
+                                    ? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.EndTime.Value.UtcDateTime, DateTimeKind.Utc))
+                                    : (DateTimeOffset?)null;
+                                earlyEntry.LastChannelId = guildEvent.Channel?.Id;
+                                earlyEntry.LastLocation = guildEvent.Location;
+                                earlyEntry.LastCoverImageUrl = guildEvent.GetCoverImageUrl();
+                                earlyEntry.LastCreatorId = guildEvent.Creator?.Id ?? 0;
+                                if (announceChannel == null)
+                                {
+                                    earlyEntry.LastUpdatedMark = "pending_announce";
+                                }
+                                _store.Upsert(earlyEntry);
+                                Log($"[EVENT] AnnounceCreatedInternalAsync: ранний Upsert (announceChannel={(announceChannel != null ? announceChannel.Id.ToString() : "null")}) guild={guild.Id} event={guildEvent.Id}");
+                            }
+                            catch (Exception ex)
+                            {
+                                Log($"[EVENT] AnnounceCreatedInternalAsync: ранний _store.Upsert упал: {ex.Message}");
+                            }
+                        }
+
+                        if (announceChannel == null) { Log("[EVENT] AnnounceCreatedInternalAsync: announceChannel is null, return (entry в стор уже сохранён, см. ранний Upsert)"); return; }
 
             var eventUrl = $"https://discord.com/events/{guild.Id}/{guildEvent.Id}";
             var startLocal = guildEvent.StartTime.ToLocalTime();
@@ -168,7 +248,7 @@ namespace RPBot.EventOps
             if (guildEvent.Channel != null)
             {
             whereText = $"<#{guildEvent.Channel.Id}>";
-            whereTextPlain = guildEvent.Channel.Name;
+                        whereTextPlain = guildEvent.Channel.Name;
             }
             else if (!string.IsNullOrWhiteSpace(guildEvent.Location))
             {
@@ -212,12 +292,87 @@ namespace RPBot.EventOps
             embedBuilder.WithFooter("Чтобы это сообщение видеть и в личке: /event_notify action: Подписаться на уведомления");
             var embed = embedBuilder.Build();
 
-            var announceMsg = await announceChannel.SendMessageAsync(embed: embed);
-            Log($"[EVENT] announce sent discord_channel guild={guild.Id} event={guildEvent.Id} channel={announceChannel.Id} msg={announceMsg.Id}");
-            Log($"[EVENT] AnnounceCreatedInternalAsync: announce message sent, proceeding to telegram/dm/store");
+            // ─── SendMessageAsync с retry ───────────────────────────────────────────
+            // DNS-fail на прод-машине (discord.com:443 → "Этот хост неизвестен") иногда
+            // проходит между GetChannelAsync (использует кеш) и реальным SendMessageAsync
+            // (требует HTTP). Один короткий retry через 3с лечит транзиентный сбой; если
+            // и retry не помог — всё равно регистрируем entry ниже с AnnounceMessageId=0,
+            // чтобы lifecycle HandleCreatedAsync мог поставить reminder1h. Без этого при
+            // DNS-сбое событие пропадало из стора, reminder не уходил никогда.
+            IUserMessage? announceMsg = null;
+            var sendAttempts = 0;
+            while (sendAttempts < 2)
+            {
+                try
+                {
+                    announceMsg = await announceChannel.SendMessageAsync(embed: embed);
+                    Log($"[EVENT] announce sent discord_channel guild={guild.Id} event={guildEvent.Id} channel={announceChannel.Id} msg={announceMsg.Id}");
+                    break;
+                }
+                catch (Exception sendEx) when (sendAttempts == 0)
+                {
+                    Log($"[EVENT] announce SendMessageAsync failed (attempt 1/2) guild={guild.Id} event={guildEvent.Id}: {sendEx.Message}");
+                    await Task.Delay(3000);
+                    sendAttempts++;
+                }
+                catch (Exception sendEx)
+                {
+                    Log($"[EVENT] announce SendMessageAsync окончательно упал (attempt 2/2) guild={guild.Id} event={guildEvent.Id}: {sendEx.Message}");
+                    sendAttempts++;
+                }
+            }
+            Log($"[EVENT] AnnounceCreatedInternalAsync: announce message sent (or failed), proceeding to telegram/dm/store");
 
-            int? tgMessageId = null;
-            var tgHasPhoto = false;
+                        // ─── Upsert в стор СРАЗУ после анонса в канале ─────────────────────
+                        // Раньше Upsert стоял после Telegram и DM-цикла. Если TG или хоть
+                        // один из DM бросал исключение выше своего try/catch — запись в стор
+                        // не появлялась, и HandleCreatedAsync lifecycle-сервиса в Orchestrator
+                        // видел entry == null, не ставил reminder1h. На следующее Updated —
+                        // становилось, но меджу — пропавший reminder. Теперь фиксируем
+                        // минимальный entry (channel/msg/snapshot) сразу после SendMessageAsync
+                        // (audit bug #3). TG и DM-идентификаторы добавляются через
+                        // UpdateEntry ниже своими try/catch — они не должны ломать нам
+                        // регистрацию события в сторе.
+                        int? tgMessageId = null;
+                        var tgHasPhoto = false;
+                        if (_store != null)
+                        {
+                            var entry = _store.TryGet(guild.Id, guildEvent.Id) ?? new EventAnnouncementEntry
+                            {
+                                GuildId = guild.Id,
+                                EventId = guildEvent.Id
+                            };
+                            entry.AnnounceChannelId = announceChannel.Id;
+                            // Если SendMessageAsync упал (DNS-fail, etc) — announceMsg==null,
+                            // но AnnounceChannelId уже валидный. Кладём entry в стор с
+                            // AnnounceMessageId=0, чтобы lifecycle HandleCreatedAsync мог
+                            // поставить reminder1h. Без этого при сетевом сбое событие
+                            // полностью пропадало из стора и reminder не уходил никогда
+                            // (см. audit bug #3 + prod DNS-fail 2026-09-23).
+                            entry.AnnounceMessageId = announceMsg?.Id ?? 0;
+                            entry.DmMessageIdsByUserId = new Dictionary<ulong, ulong>();
+                            if (serverConfigs.TryGetValue(guild.Id, out var sc2))
+                            {
+                                entry.TelegramChatId = sc2.TelegramChatId;
+                                entry.TelegramMessageThreadId = sc2.TelegramMessageThreadId;
+                            }
+                            // Snapshot состояния для будущего diff.
+                            try
+                            {
+                                entry.LastName = guildEvent.Name;
+                                entry.LastDescription = guildEvent.Description;
+                                entry.LastStartTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
+                                entry.LastEndTimeUtc = guildEvent.EndTime.HasValue
+                                    ? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.EndTime.Value.UtcDateTime, DateTimeKind.Utc))
+                                    : (DateTimeOffset?)null;
+                                entry.LastChannelId = guildEvent.Channel?.Id;
+                                entry.LastLocation = guildEvent.Location;
+                                entry.LastCoverImageUrl = guildEvent.GetCoverImageUrl();
+                            }
+                            catch { }
+                            try { _store.Upsert(entry); }
+                            catch (Exception ex) { Log($"[EVENT] AnnounceCreatedInternalAsync: _store.Upsert ранний упал: {ex.Message}"); }
+                        }
             try
             {
             if (_telegramNotifier != null)
@@ -238,26 +393,23 @@ namespace RPBot.EventOps
                         creatorName = mappedCr;
                         else
                         creatorName = guildEvent.Creator.Username;
-                        }
+                                                }
 
-                        var sb = new StringBuilder();
-                        sb.Append("📅 Новое событие: ").Append(guildEvent.Name).Append('\n');
-                        sb.Append("🕒 Когда: ").Append(startMsk.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        sb.Append("📍 Где: ").Append(guild.Name).Append(" → ").Append(whereTextPlain).Append('\n');
-                        if (!string.IsNullOrWhiteSpace(creatorName))
-                            sb.Append("👤 Создал: ").Append(creatorName).Append('\n');
+                                                var descTruncated = !string.IsNullOrWhiteSpace(guildEvent.Description)
+                                                    ? guildEvent.Description.Trim().Length <= 800
+                                                        ? guildEvent.Description.Trim()
+                                                        : guildEvent.Description.Trim().Substring(0, 799) + "…"
+                                                    : null;
 
-                        if (!string.IsNullOrWhiteSpace(guildEvent.Description))
-            {
-                            var desc = guildEvent.Description.Trim();
-                            if (desc.Length > 800) desc = desc.Substring(0, 799) + "…";
-                            sb.Append('\n').Append(desc).Append('\n');
-                        }
-
-                        sb.Append('\n');
-                        sb.Append("🔗 ").Append(eventUrl);
-
-                        var tgText = sb.ToString();
+                                                var tgText = BuildEventTelegramText(
+                                                    header: $"📅 <b>Новое событие:</b> {guildEvent.Name}",
+                                                    whenLineOrLines: new[] { $"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)" },
+                                                                                                    whereText: whereTextPlain,
+                                                    whoLabel: "Создал:",
+                                                    whoText: creatorName,
+                                                    description: descTruncated,
+                                                    changesText: null,
+                                                    eventUrl: eventUrl);
 
                         if (!string.IsNullOrWhiteSpace(imageUrl))
                         {
@@ -312,42 +464,31 @@ namespace RPBot.EventOps
             }
 
             if (_store != null)
-            {
-            var entry = _store.TryGet(guild.Id, guildEvent.Id) ?? new EventAnnouncementEntry
-            {
-            GuildId = guild.Id,
-            EventId = guildEvent.Id
-            };
-            entry.AnnounceChannelId = announceChannel.Id;
-            entry.AnnounceMessageId = announceMsg.Id;
-            entry.DmMessageIdsByUserId = dmMap;
-            if (serverConfigs.TryGetValue(guild.Id, out var sc2))
-            {
-            entry.TelegramChatId = sc2.TelegramChatId;
-            entry.TelegramMessageThreadId = sc2.TelegramMessageThreadId;
-            }
-            if (tgMessageId.HasValue)
-            {
-            entry.TelegramMessageId = tgMessageId.Value;
-            entry.TelegramHasPhoto = tgHasPhoto;
-            }
-            // Сохраняем snapshot состояния для будущего diff (создание/детект изменений).
-            try
-            {
-            entry.LastName = guildEvent.Name;
-            entry.LastDescription = guildEvent.Description;
-            entry.LastStartTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
-            entry.LastEndTimeUtc = guildEvent.EndTime.HasValue
-            ? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.EndTime.Value.UtcDateTime, DateTimeKind.Utc))
-            : (DateTimeOffset?)null;
-            entry.LastChannelId = guildEvent.Channel?.Id;
-            entry.LastLocation = guildEvent.Location;
-            entry.LastCoverImageUrl = guildEvent.GetCoverImageUrl();
-            }
-            catch { }
-            _store.Upsert(entry);
-            }
-        }
+                        {
+                            // Запись уже в сторе (ранний Upsert после SendMessageAsync).
+                            // Досылаем DM-идентификаторы и TG-идентификаторы через UpdateEntry —
+                            // это идемпотентный путь и не должен упасть.
+                            try
+                            {
+                                var entry = _store.TryGet(guild.Id, guildEvent.Id) ?? new EventAnnouncementEntry
+                                {
+                                    GuildId = guild.Id,
+                                    EventId = guildEvent.Id
+                                };
+                                entry.DmMessageIdsByUserId = dmMap;
+                                if (tgMessageId.HasValue)
+                                {
+                                    entry.TelegramMessageId = tgMessageId.Value;
+                                    entry.TelegramHasPhoto = tgHasPhoto;
+                                }
+                                _store.UpdateEntry(entry);
+                            }
+                            catch (Exception ex)
+                            {
+                                Log($"[EVENT] AnnounceCreatedInternalAsync: _store.UpdateEntry (dm/tg) упал: {ex.Message}");
+                            }
+                        }
+                    }
 
         public async Task AnnounceUpdatedInternalAsync(Cacheable<SocketGuildEvent, ulong> beforeCache, SocketGuildEvent guildEvent)
         {
@@ -426,7 +567,7 @@ namespace RPBot.EventOps
             if (guildEvent.Channel != null)
             {
             whereText = $"<#{guildEvent.Channel.Id}>";
-            whereTextPlain = guildEvent.Channel.Name;
+                        whereTextPlain = guildEvent.Channel.Name;
             }
             else if (!string.IsNullOrWhiteSpace(guildEvent.Location))
             {
@@ -462,22 +603,35 @@ namespace RPBot.EventOps
 
             // Сохраняем маркер обновления и состояние в store, чтобы UI мог показать,
             // что анонс был обновлён ботом (а не остался прежним).
-            try
-            {
-            entry.LastUpdatedMark = updatedMark;
-            entry.LastUpdatedAt = DateTime.UtcNow;
-            entry.LastName = guildEvent.Name;
-            entry.LastDescription = guildEvent.Description;
-            entry.LastStartTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
-            entry.LastEndTimeUtc = guildEvent.EndTime.HasValue
-            ? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.EndTime.Value.UtcDateTime, DateTimeKind.Utc))
-            : (DateTimeOffset?)null;
-            entry.LastChannelId = guildEvent.Channel?.Id;
-            entry.LastLocation = guildEvent.Location;
-            entry.LastCoverImageUrl = guildEvent.GetCoverImageUrl();
-            _store.UpdateEntry(entry);
-            }
-            catch { }
+                        //
+                        // ВАЖНО: не затираем LastUpdatedMark, если событие уже в
+                        // финальном/started-статусе. RebuildFromStoreAsync lifecycle'а
+                        // читает эту метку как «completed/cancelled → поставить cleanup24h»
+                        // и «started → …». Если Update затёр бы метку на «Обновлено: …»,
+                        // cleanup никогда бы не сработал (audit bug #1).
+                        // Snapshot-поля (LastName, LastDescription, LastStartTimeUtc, …)
+                        // обновляем в любом случае — они нужны для ресинка и диффа.
+                        try
+                        {
+                            var existingMark = entry.LastUpdatedMark;
+                            entry.LastUpdatedMark = (existingMark == "completed"
+                                                 || existingMark == "cancelled"
+                                                 || existingMark == "started")
+                                ? existingMark
+                                : updatedMark;
+                            entry.LastUpdatedAt = DateTime.UtcNow;
+                            entry.LastName = guildEvent.Name;
+                            entry.LastDescription = guildEvent.Description;
+                            entry.LastStartTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
+                            entry.LastEndTimeUtc = guildEvent.EndTime.HasValue
+                            ? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.EndTime.Value.UtcDateTime, DateTimeKind.Utc))
+                            : (DateTimeOffset?)null;
+                            entry.LastChannelId = guildEvent.Channel?.Id;
+                            entry.LastLocation = guildEvent.Location;
+                            entry.LastCoverImageUrl = guildEvent.GetCoverImageUrl();
+                            _store.UpdateEntry(entry);
+                        }
+                        catch { }
 
             try
             {
@@ -542,40 +696,30 @@ namespace RPBot.EventOps
                         string? creatorName = null;
                         if (guildEvent.Creator != null)
                         {
-                        if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scUp)
-                            && scUp.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedUp) == true
-                            && !string.IsNullOrWhiteSpace(mappedUp))
-                        creatorName = mappedUp;
-                        else
-                        creatorName = guildEvent.Creator.Username;
-                        }
+                                                if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scUp)
+                                                    && scUp.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedUp) == true
+                                                    && !string.IsNullOrWhiteSpace(mappedUp))
+                                                creatorName = mappedUp;
+                                                else
+                                                creatorName = guildEvent.Creator.Username;
+                                                }
 
-                        var sb = new StringBuilder();
-                        sb.Append("📅 Событие обновлено: ").Append(guildEvent.Name).Append('\n');
-                        sb.Append("🕒 Когда: ").Append(startMsk.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        sb.Append("📍 Где: ").Append(guild.Name).Append(" → ").Append(whereTextPlain).Append('\n');
-                        if (!string.IsNullOrWhiteSpace(creatorName))
-                            sb.Append("👤 Создал: ").Append(creatorName).Append('\n');
+                                                var descTruncated = !string.IsNullOrWhiteSpace(guildEvent.Description)
+                                                    ? guildEvent.Description.Trim().Length <= 800
+                                                        ? guildEvent.Description.Trim()
+                                                        : guildEvent.Description.Trim().Substring(0, 799) + "…"
+                                                    : null;
 
-                        if (!string.IsNullOrWhiteSpace(guildEvent.Description))
-                        {
-                            var desc = guildEvent.Description.Trim();
-                            if (desc.Length > 800) desc = desc.Substring(0, 799) + "…";
-                            sb.Append('\n').Append(desc).Append('\n');
-                        }
-
-                        sb.Append('\n');
-                        if (changes.Count > 0)
-                        {
-                            sb.Append("✏️ Изменения:\n");
-                            // changesMsk уже включает префикс "- " для каждой записи (см. FormatChangesMsk),
-                            // поэтому здесь не добавляем "- " ещё раз.
-                            sb.Append(changesMsk).Append('\n');
-                        }
-                        sb.Append("ℹ️ ").Append(updatedMarkMsk).Append('\n');
-                        sb.Append("🔗 ").Append(eventUrl);
-
-                        var tgText = sb.ToString();
+                                                var tgText = BuildEventTelegramText(
+                                                    header: $"📅 <b>Событие обновлено:</b> {guildEvent.Name}",
+                                                    whenLineOrLines: new[] { $"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)" },
+                                                                                                    whereText: whereTextPlain,
+                                                    whoLabel: "Создал:",
+                                                    whoText: creatorName,
+                                                    description: descTruncated,
+                                                    changesText: changes.Count > 0 ? changesMsk : null,
+                                                    eventUrl: eventUrl)
+                                                    + $"\n\nℹ️ {updatedMarkMsk}";
 
                         var (ok, err) = entry.TelegramHasPhoto
                         ? await _telegramNotifier.EditMessageCaptionWithDetailsAsync(guild.Id, entry.TelegramMessageId, tgText)
@@ -659,6 +803,37 @@ namespace RPBot.EventOps
                 catch { }
             }
 
+            // Записываем фактическое время отмены — нужно EventOpsLifecycleService
+            // чтобы отсчитать «+24ч удаление» от момента cancel, а не от
+            // планового LastStartTimeUtc.
+            if (isCancelled)
+            {
+                try
+                {
+                    entry.CancelledAtUtc = DateTimeOffset.UtcNow;
+                    _store.UpdateEntry(entry);
+                }
+                catch { }
+            }
+
+            // Записываем фактическое время завершения — нужно для двух вещей:
+            //   1) При status-from-rest (после рестарта) поле «Завершение» должно
+            //      показывать реальное время окончания, а не момент рестарта.
+            //   2) EventOpsLifecycleService.ScheduleCleanup24h считает «+24ч
+            //      удаление» отсюда, а не от планового LastStartTimeUtc.
+            // Пишем только при первом observed completed — повторные вызовы
+            // (например, после рестарта через status-from-rest) сохранят
+            // оригинальный момент.
+            if (isCompleted && !entry.CompletedAtUtc.HasValue)
+            {
+                try
+                {
+                    entry.CompletedAtUtc = DateTimeOffset.UtcNow;
+                    _store.UpdateEntry(entry);
+                }
+                catch { }
+            }
+
             string whereText;
             string whereTextPlain;
             if (guildEvent.Channel != null)
@@ -700,7 +875,14 @@ namespace RPBot.EventOps
             // записанного в момент started), а не плановое guildEvent.StartTime.
             var actualStartUtc = entry.ActualStartTimeUtc ?? new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc));
             embedBuilder.AddField("🕒 Начало", $"<t:{actualStartUtc.ToUnixTimeSeconds()}:F>", true);
-            embedBuilder.AddField("🛑 Завершение", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", true);
+            // «Завершение» — из сохранённого CompletedAtUtc (записан в момент
+            // первого observed completed). Fallback на DateTimeOffset.UtcNow
+            // нужен только если событие пришло completed минуя started
+            // (ActualStartTimeUtc отсутствует) и CompletedAtUtc ещё не
+            // успели проставить — это редкий кейс, на следующем рестарте
+            // будет исправлено.
+            var completedUtc = entry.CompletedAtUtc ?? DateTimeOffset.UtcNow;
+            embedBuilder.AddField("🛑 Завершение", $"<t:{completedUtc.ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
             if (guildEvent.Creator != null)
             embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
@@ -788,7 +970,78 @@ namespace RPBot.EventOps
                 actualStartMsk = mskActual;
             }
 
-            var tgText = BuildStatusTelegramText(guildEvent, prefix, statusText, whereTextPlain, eventUrl, markMsk, startMsk, isStarted, isCompleted, isCancelled, serverConfigs, actualStartMsk);
+            // Для completed используем фактическое время завершения из
+            // entry.CompletedAtUtc (записано в момент первого observed completed).
+            // Это гарантирует, что TG-сообщение «Завершение» не перезапишется
+            // моментом рестарта при последующих ресинках.
+            DateTime? completedMskParam = null;
+            if (isCompleted && entry.CompletedAtUtc.HasValue
+                && TryGetMoscowTime(entry.CompletedAtUtc.Value.UtcDateTime, out var mskCompleted))
+            {
+                completedMskParam = mskCompleted;
+            }
+
+            var whenLines = new List<string>();
+            string statusHeader;
+
+            if (isStarted)
+            {
+                statusHeader = $"▶️ <b>Событие началось:</b> {guildEvent.Name}";
+                whenLines.Add($"🕒 <b>Начало:</b> {mskNow.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+            }
+            else if (isCompleted)
+            {
+                statusHeader = $"✅ <b>Событие завершено:</b> {guildEvent.Name}";
+                var actualStartMskForTg = actualStartMsk ?? startMsk;
+                                whenLines.Add($"🕒 <b>Начало:</b> {actualStartMskForTg.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                var completedForTg = completedMskParam ?? (mskNow);
+                whenLines.Add($"🛑 <b>Завершение:</b> {completedForTg.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+            }
+            else if (isCancelled)
+            {
+                statusHeader = $"❌ <b>Событие отменено:</b> {guildEvent.Name}";
+                whenLines.Add($"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+            }
+            else
+            {
+                statusHeader = $"📅 <b>{statusText}:</b> {guildEvent.Name}";
+                whenLines.Add($"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                whenLines.Add($"⏳ <b>Статус:</b> {markMsk}");
+            }
+
+            // whoText для status:
+            string? creatorNameStatus = null;
+            if (guildEvent.Creator != null)
+            {
+                if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scSt)
+                    && scSt.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedSt) == true
+                    && !string.IsNullOrWhiteSpace(mappedSt))
+                {
+                    creatorNameStatus = mappedSt;
+                }
+                else
+                {
+                    creatorNameStatus = guildEvent.Creator.Username;
+                }
+            }
+
+            var descTruncatedStatus = !string.IsNullOrWhiteSpace(guildEvent.Description)
+                ? guildEvent.Description.Trim().Length <= 800
+                    ? guildEvent.Description.Trim()
+                    : guildEvent.Description.Trim().Substring(0, 799) + "…"
+                : null;
+
+            var changesForStatus = isCancelled ? $"- {markMsk}" : null;
+
+            var tgText = BuildEventTelegramText(
+                header: statusHeader,
+                whenLineOrLines: whenLines,
+                whereText: whereTextPlain,
+                whoLabel: (isStarted || isCompleted || isCancelled) ? "Мастер:" : "Создал:",
+                whoText: creatorNameStatus,
+                description: descTruncatedStatus,
+                changesText: changesForStatus,
+                eventUrl: eventUrl);
 
             bool ok;
                         string? error = null;
@@ -801,15 +1054,20 @@ namespace RPBot.EventOps
                         }
                         else
                         {
-                        var sentId = await _telegramNotifier.SendMessageReturningMessageIdAsync(guild.Id, tgText);
-                        ok = sentId.HasValue;
+                        var sentResult = await _telegramNotifier.SendMessageWithReasonAsync(guild.Id, tgText);
+                        ok = sentResult.messageId.HasValue;
+                        var sentId = sentResult.messageId;
                         if (sentId.HasValue)
                         {
                         entry.TelegramMessageId = sentId.Value;
                         entry.TelegramHasPhoto = false;
                         _store.Upsert(entry);
                         }
-                        Log($"[EVENT] status {status} telegram {(ok ? "sent" : "skip/fail")} guild={guild.Id} event={guildEvent.Id} msg={(sentId ?? 0)}");
+                        string sendOutcome;
+                        if (ok) sendOutcome = "sent";
+                        else if (string.IsNullOrEmpty(sentResult.error)) sendOutcome = "skipped: no-config";
+                        else sendOutcome = $"fail — {sentResult.error}";
+                        Log($"[EVENT] status {status} telegram {sendOutcome} guild={guild.Id} event={guildEvent.Id} msg={(sentId ?? 0)}");
                         }
             }
             }
@@ -820,7 +1078,17 @@ namespace RPBot.EventOps
 
             if (isCancelled || isCompleted)
             {
-            try { _store.Remove(guild.Id, guildEvent.Id); } catch { }
+                // Помечаем запись финальным статусом и сохраняем в стор —
+            // удаление произойдёт позже в EventOpsLifecycleService.RunCleanup24hAsync
+            // через 24ч. Так запись переживёт рестарт бота (RebuildFromStoreAsync
+            // по LastUpdatedMark поставит cleanup24h на восстановление).
+            try
+            {
+                entry.LastUpdatedMark = status;
+                entry.LastUpdatedAt = DateTime.UtcNow;
+                _store.UpdateEntry(entry);
+            }
+            catch { }
             }
         }
 
@@ -849,8 +1117,26 @@ namespace RPBot.EventOps
             var guild = client.GetGuild(entry.GuildId);
             if (guild == null)
             {
-                Log($"[EVENT] status-from-rest {status} skipped (guild not in cache) guild={entry.GuildId} event={entry.EventId}");
-                return;
+                Log($"[EVENT] status-from-rest {status} skipped (guild not in cache) guild={entry.GuildId} event={entry.EventId}, retrying up to 15s");
+                // Guild мог ещё не попасть в кэш после рестарта/ready. Ждём до 15с
+                // — если за это время появится, перерисуем анонс. Если нет — выходим;
+                // cleanup24h всё равно поставится через RebuildFromStoreAsync.
+                // Без этого фикса guild-not-in-cache при resync completed приводит к
+                // тому, что анонс остаётся со старым embed, а участники видят
+                // «событие активно», хотя в Discord оно уже завершено.
+                var deadline = DateTime.UtcNow.AddSeconds(15);
+                while (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(500);
+                    guild = client.GetGuild(entry.GuildId);
+                    if (guild != null) break;
+                }
+                if (guild == null)
+                {
+                    Log($"[EVENT] status-from-rest {status} giveup (guild still not in cache) guild={entry.GuildId} event={entry.EventId}");
+                    return;
+                }
+                Log($"[EVENT] status-from-rest {status} retry ok guild={entry.GuildId} event={entry.EventId}");
             }
 
             if (entry.DmMessageIdsByUserId == null)
@@ -869,23 +1155,48 @@ namespace RPBot.EventOps
             var markMsk = $"{prefix} {statusText}: {mskNow:dd.MM.yyyy HH:mm} (по МСК)";
 
             // Канал анонса: для embed используем Discord-упоминание канала из REST (ChannelId).
-            string whereText;
-            string whereTextPlain;
-            if (restEvent.ChannelId.HasValue && restEvent.ChannelId.Value != 0)
+                        // Для TG — пытаемся достать имя через guild.GetTextChannelAsync; если не
+                        // получилось — fallback на ID (редкий кейс, лучше показать что-то, чем
+                        // ничего). Audit cosmetic #1: раньше TG-блок печатал «1399301816017096874»
+                        // сырым ID-ом канала.
+                        string whereText;
+                        string whereTextPlain;
+                        string? channelName = null;
+                        if (restEvent.ChannelId.HasValue && restEvent.ChannelId.Value != 0)
             {
-                whereText = $"<#{restEvent.ChannelId.Value}>";
-                whereTextPlain = restEvent.ChannelId.Value.ToString();
-            }
-            else if (!string.IsNullOrWhiteSpace(restEvent.Location))
-            {
-                whereText = restEvent.Location;
-                whereTextPlain = whereText;
-            }
-            else
-            {
-                whereText = "не указано";
-                whereTextPlain = whereText;
-            }
+                            whereText = $"<#{restEvent.ChannelId.Value}>";
+                            try
+                            {
+                                            // Сначала пробуем Rest (доступно и offline-friendly),
+                                            // затем Socket (на случай если REST не успел закэшировать
+                                            // канал на старте сессии — имя уже могло появиться).
+                                            var ch = await client.Rest.GetChannelAsync(restEvent.ChannelId.Value);
+                                            if (ch is IGuildChannel gc && !string.IsNullOrWhiteSpace(gc.Name))
+                                                channelName = gc.Name;
+                                            else
+                                            {
+                                                try
+                                                {
+                                                    var sockCh = await client.GetChannelAsync(restEvent.ChannelId.Value) as SocketChannel;
+                                                    if (sockCh is IGuildChannel sg && !string.IsNullOrWhiteSpace(sg.Name))
+                                                        channelName = sg.Name;
+                                                }
+                                                catch { /* имя канала недоступно — оставляем ID */ }
+                                            }
+                                        }
+                                        catch { /* имя канала недоступно — оставляем ID */ }
+                                        whereTextPlain = channelName ?? restEvent.ChannelId.Value.ToString();
+                                    }
+                        else if (!string.IsNullOrWhiteSpace(restEvent.Location))
+                        {
+                            whereText = restEvent.Location;
+                            whereTextPlain = whereText;
+                        }
+                        else
+                        {
+                            whereText = "не указано";
+                            whereTextPlain = whereText;
+                        }
 
             string? coverUrl = restEvent.CoverImageId != null
                 ? $"https://cdn.discordapp.com/guild-events/{restEvent.Id}/{restEvent.CoverImageId}.png?size=1024"
@@ -922,7 +1233,18 @@ namespace RPBot.EventOps
             {
                 var actualStartUtc = entry.ActualStartTimeUtc ?? restEvent.StartTime;
                 embedBuilder.AddField("🕒 Начало", $"<t:{actualStartUtc.ToUnixTimeSeconds()}:F>", true);
-                embedBuilder.AddField("🛑 Завершение", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", true);
+                // «Завершение» — из сохранённого entry.CompletedAtUtc
+                // (записывается при первом observed completed, переживает рестарт).
+                // Если null — это первый resync completed-события после рестарта:
+                // фиксируем момент «сейчас» в стор, чтобы при повторных рестартах
+                // число не «плавало». Fallback ниже — только если setter стора упал.
+                if (!entry.CompletedAtUtc.HasValue)
+                {
+                    entry.CompletedAtUtc = DateTimeOffset.UtcNow;
+                    try { _store.UpdateEntry(entry); } catch { }
+                }
+                var completedUtc = entry.CompletedAtUtc ?? DateTimeOffset.UtcNow;
+                embedBuilder.AddField("🛑 Завершение", $"<t:{completedUtc.ToUnixTimeSeconds()}:F>", true);
             }
             else if (isCancelled)
             {
@@ -993,45 +1315,61 @@ namespace RPBot.EventOps
                         entry.TelegramMessageThreadId = liveCfg.TelegramMessageThreadId;
                     }
 
-                    var sb = new System.Text.StringBuilder();
-                    sb.Append(prefix).Append(' ').Append(statusText).Append(": ").Append(restEvent.Name).Append('\n');
+                                        // Готовим список строк «Когда/Начало/Завершение» и шапку под единый формат.
+                                        var whenLines = new List<string>();
+                                        string header;
 
-                    if (isStarted)
-                    {
-                        sb.Append("🕒 Начало: ").Append(mskNow.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                    }
-                    else if (isCompleted)
-                    {
-                        var startMskActual = actualStartMsk ?? startMsk;
-                        sb.Append("🕒 Начало: ").Append(startMskActual.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        sb.Append("🛑 Завершение: ").Append(mskNow.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                    }
-                    else
-                    {
-                        sb.Append("🕒 Когда: ").Append(startMsk.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                    }
+                                        if (isStarted)
+                                        {
+                                            header = $"▶️ <b>Событие началось:</b> {restEvent.Name}";
+                                            whenLines.Add($"🕒 <b>Начало:</b> {mskNow.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                                        }
+                                        else if (isCompleted)
+                                        {
+                                            header = $"✅ <b>Событие завершено:</b> {restEvent.Name}";
+                                            var startMskActual = actualStartMsk ?? startMsk;
+                                            whenLines.Add($"🕒 <b>Начало:</b> {startMskActual.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                                            DateTime completedMsk;
+                                            if (entry.CompletedAtUtc.HasValue
+                                                && TryGetMoscowTime(entry.CompletedAtUtc.Value.UtcDateTime, out var mskCompletedRest))
+                                            {
+                                                completedMsk = mskCompletedRest;
+                                            }
+                                            else
+                                            {
+                                                completedMsk = TryGetMoscowTime(DateTime.UtcNow, out var mskNowC) ? mskNowC : DateTime.Now;
+                                            }
+                                            whenLines.Add($"🛑 <b>Завершение:</b> {completedMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                                        }
+                                        else if (isCancelled)
+                                        {
+                                            header = $"❌ <b>Событие отменено:</b> {restEvent.Name}";
+                                            whenLines.Add($"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                                        }
+                                        else
+                                        {
+                                            // Fallback — никогда не сюда в норме, но пусть будет.
+                                            header = $"📅 <b>{statusText}:</b> {restEvent.Name}";
+                                            whenLines.Add($"🕒 <b>Когда:</b> {startMsk.ToString("dd.MM.yyyy HH:mm")} (по МСК)");
+                                        }
 
-                    sb.Append("📍 Где: ").Append(guild.Name).Append(" → ").Append(whereTextPlain).Append('\n');
+                                        var descTruncated = !string.IsNullOrWhiteSpace(restEvent.Description)
+                                            ? restEvent.Description.Trim().Length <= 800
+                                                ? restEvent.Description.Trim()
+                                                : restEvent.Description.Trim().Substring(0, 799) + "…"
+                                            : null;
 
-                    if (!string.IsNullOrWhiteSpace(displayName))
-                        sb.Append(isStarted ? "👤 Мастер: " : "👤 Создал: ").Append(displayName).Append('\n');
+                                        var changesTruncated = isCancelled ? $"- {markMsk}" : null;
 
-                    if (!string.IsNullOrWhiteSpace(restEvent.Description))
-                    {
-                        var desc = restEvent.Description.Trim();
-                        if (desc.Length > 800) desc = desc.Substring(0, 799) + "…";
-                        sb.Append('\n').Append(desc).Append('\n');
-                    }
-
-                    sb.Append('\n');
-                    if (isCancelled)
-                    {
-                        sb.Append("✏️ Изменения:\n");
-                        sb.Append("- ").Append(markMsk).Append('\n');
-                    }
-                    sb.Append("🔗 ").Append(eventUrl);
-
-                    var tgText = sb.ToString();
+                                        var tgText = BuildEventTelegramText(
+                                            header: header,
+                                            whenLineOrLines: whenLines,
+                                                                                    whereText: whereTextPlain,
+                                            whoLabel: isStarted ? "Мастер:" : "Создал:",
+                                            whoText: displayName,
+                                            description: descTruncated,
+                                            changesText: changesTruncated,
+                                            eventUrl: eventUrl);
 
                     bool ok;
                     string? error = null;
@@ -1040,19 +1378,36 @@ namespace RPBot.EventOps
                         (ok, error) = entry.TelegramHasPhoto
                             ? await _telegramNotifier.EditMessageCaptionWithDetailsAsync(entry.GuildId, entry.TelegramMessageId, tgText)
                             : await _telegramNotifier.EditMessageTextWithDetailsAsync(entry.GuildId, entry.TelegramMessageId, tgText);
-                        Log($"[EVENT] status-from-rest {status} telegram {(ok ? "ok" : $"fail — {error}")} guild={entry.GuildId} event={entry.EventId} msg={entry.TelegramMessageId}");
-                    }
-                    else
-                    {
-                        var sentId = await _telegramNotifier.SendMessageReturningMessageIdAsync(entry.GuildId, tgText);
-                        ok = sentId.HasValue;
-                        if (sentId.HasValue)
-                        {
-                            entry.TelegramMessageId = sentId.Value;
-                            entry.TelegramHasPhoto = false;
-                        }
-                        Log($"[EVENT] status-from-rest {status} telegram {(ok ? "sent" : "skip/fail")} guild={entry.GuildId} event={entry.EventId} msg={(sentId ?? 0)}");
-                    }
+                                            // ✅ bug-fix: раздельно уровни — ok это Info, fail это Warn
+                                            // (особенно ObjectDisposedException, который раньше молча
+                                            // проскакивал как info и не привлекал внимания).
+                                            if (ok)
+                                                Log($"[EVENT] status-from-rest {status} telegram ok guild={entry.GuildId} event={entry.EventId} msg={entry.TelegramMessageId}");
+                                            else
+                                                LogWarn($"[EVENT] status-from-rest {status} telegram fail — {error} guild={entry.GuildId} event={entry.EventId} msg={entry.TelegramMessageId}");
+                                        }
+                                        else
+                                        {
+                                            var sentResult = await _telegramNotifier.SendMessageWithReasonAsync(entry.GuildId, tgText);
+                                            ok = sentResult.messageId.HasValue;
+                                            var sentId = sentResult.messageId;
+                                            if (sentId.HasValue)
+                                            {
+                                                entry.TelegramMessageId = sentId.Value;
+                                                entry.TelegramHasPhoto = false;
+                                            }
+                                            string sendOutcome;
+                                            if (ok) sendOutcome = "sent";
+                                            else if (string.IsNullOrEmpty(sentResult.error)) sendOutcome = "skipped: no-config";
+                                                                                        else sendOutcome = $"fail — {sentResult.error}";
+                                                                                        // ok/sent/skipped — info; fail — warn (особенно
+                                                                                        // для disposed-notifier, который раньше выглядел
+                                                                                        // как обычное info-сообщение).
+                                                                                        if (ok || sendOutcome.StartsWith("skipped"))
+                                                                                            Log($"[EVENT] status-from-rest {status} telegram {sendOutcome} guild={entry.GuildId} event={entry.EventId} msg={(sentId ?? 0)}");
+                                                                                        else
+                                                                                            LogWarn($"[EVENT] status-from-rest {status} telegram {sendOutcome} guild={entry.GuildId} event={entry.EventId} msg={(sentId ?? 0)}");
+                                                                                    }
                 }
                 catch (Exception ex)
                 {
@@ -1060,132 +1415,16 @@ namespace RPBot.EventOps
                 }
             }
 
-            // Помечаем и убираем из store для финальных статусов.
+            // Помечаем запись финальным статусом и сохраняем в стор.
+            // Удаление произойдёт позже в EventOpsLifecycleService.RunCleanup24hAsync
+            // через 24ч — это даёт шанс пережить рестарт бота.
             entry.LastUpdatedMark = status;
-            entry.LastUpdatedAt = DateTime.UtcNow;
-            try { _store.UpdateEntry(entry); } catch { }
-            if (isCancelled || isCompleted)
-            {
-                try { _store.Remove(entry.GuildId, entry.EventId); } catch { }
-            }
-        }
-
-                    /// <summary>
-                    /// Собирает текст Телеграм-сообщения для изменения статуса события
-                    /// в формате «Шапка → Когда/Где/Кто → пустая строка → описание →
-                    /// пустая строка → [изменения] + метка + ссылка».
-                    /// Для started/completed блок «Изменения» не выводится — сам факт
-                    /// старта/завершения уже виден в шапке. Для cancelled — метка
-                    /// отмены попадает в «Изменения» как доп. контекст.
-                    /// Имя мастера при status='started' берётся из активной сессии,
-                    /// затем из MasterNameMap, иначе — из Creator.Username.
-                    /// Имя создателя для остальных статусов — из MasterNameMap,
-                    /// иначе — из Creator.Username.
-                    /// </summary>
-                    private static string BuildStatusTelegramText(
-                        SocketGuildEvent guildEvent,
-                        string prefix,
-                        string statusText,
-                        string whereTextPlain,
-                        string eventUrl,
-                        string markMsk,
-                        DateTime startMsk,
-                        bool isStarted,
-                        bool isCompleted,
-                        bool isCancelled,
-                        IReadOnlyDictionary<ulong, ServerConfig>? serverConfigs,
-                        DateTime? actualStartMsk = null)
-                    {
-                        var sb = new System.Text.StringBuilder();
-                        sb.Append(prefix).Append(' ').Append(statusText).Append(": ").Append(guildEvent.Name).Append('\n');
-
-                        // Для started/completed — показываем «Начало» (фактическое время старта)
-                        // и «Завершение» (фактическое время завершения). Для started
-                        // используем момент сейчас, а не плановое startMsk — иначе
-                        // пользователь видит путаницу «вроде началось, а время будущее».
-                        if (isStarted)
-                        {
-                            var startedMskNow = TryGetMoscowTime(DateTime.UtcNow, out var mskNowStarted) ? mskNowStarted : DateTime.Now;
-                            sb.Append("🕒 Начало: ").Append(startedMskNow.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        }
-                        else if (isCompleted)
-                        {
-                            // «Начало» показываем фактическое (когда событие реально стартовало),
-                            // а не плановое. Если ActualStartTimeUtc не сохранилось
-                            // (например, бот пропустил started) — fallback на плановое.
-                            var startMskActual = actualStartMsk ?? startMsk;
-                            sb.Append("🕒 Начало: ").Append(startMskActual.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                            var completedMskNow = TryGetMoscowTime(DateTime.UtcNow, out var mskNowCompleted) ? mskNowCompleted : DateTime.Now;
-                            sb.Append("🛑 Завершение: ").Append(completedMskNow.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        }
-                        else
-                        {
-                            sb.Append("🕒 Когда: ").Append(startMsk.ToString("dd.MM.yyyy HH:mm")).Append(" (по МСК)\n");
-                        }
-
-                        sb.Append("📍 Где: ").Append(guildEvent.Guild?.Name ?? "?").Append(" → ").Append(whereTextPlain).Append('\n');
-
-                        string? displayName = null;
-                        if (guildEvent.Creator != null)
-                        {
-                            var creatorIdStr = guildEvent.Creator.Id.ToString();
-
-                            if (isStarted)
-                            {
-                                // Для started имя берём из активной сессии.
-                                if (GameSessionCommands._sessions.TryGetValue(guildEvent.Guild!.Id, out var guildSessions))
-                                {
-                                    var linked = guildSessions.Values.FirstOrDefault(s => s.EventId == guildEvent.Id && !s.IsStopped);
-                                    if (linked != null && !string.IsNullOrWhiteSpace(linked.MasterName))
-                                        displayName = linked.MasterName;
-                                }
-                            }
-
-                            if (displayName == null
-                                && serverConfigs != null
-                                && serverConfigs.TryGetValue(guildEvent.Guild!.Id, out var sc)
-                                && sc.MasterNameMap?.TryGetValue(creatorIdStr, out var mapped) == true
-                                && !string.IsNullOrWhiteSpace(mapped))
-                            {
-                                displayName = mapped;
-                            }
-
-                            displayName ??= guildEvent.Creator.Username;
-
-                            sb.Append(isStarted ? "👤 Мастер: " : "👤 Создал: ").Append(displayName).Append('\n');
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(guildEvent.Description))
-                        {
-                            var desc = guildEvent.Description.Trim();
-                            if (desc.Length > 800) desc = desc.Substring(0, 799) + "…";
-                            sb.Append('\n').Append(desc).Append('\n');
-                        }
-
-                        sb.Append('\n');
-                        // Блок «Изменения» для started/completed опускаем: сам факт
-                        // старта/завершения уже виден в шапке. Для cancelled —
-                        // показываем метку отмены в «Изменениях», чтобы пользователь
-                        // видел контекст, что событие было именно отменено.
-                        if (isCancelled)
-                        {
-                            sb.Append("✏️ Изменения:\n");
-                            sb.Append("- ").Append(markMsk).Append('\n');
-                        }
-                        sb.Append("🔗 ").Append(eventUrl);
-
-                        return sb.ToString();
+                        entry.LastUpdatedAt = DateTime.UtcNow;
+                        try { _store.UpdateEntry(entry); } catch { }
                     }
 
-                    private static string Truncate(string? value, int max)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return string.Empty;
-            value = value.Trim();
-            return value.Length <= max ? value : value.Substring(0, max - 1) + "…";
-        }
-
-        /// <summary>
-        /// Преобразует список изменений в МСК-вариант.
+                    /// <summary>
+                    /// Преобразует список изменений в МСК-вариант.
         /// Заменяет все вхождения dd.MM.yyyy HH:mm → dd.MM.yyyy HH:mm (по МСК).
         /// Diff-функции используют startLocal при формировании текста, так что на
         /// летнее/зимнее время преобразование этих строк должно быть точным.
@@ -1239,6 +1478,13 @@ namespace RPBot.EventOps
         private static bool TryGetMoscowTime(DateTime utc, out DateTime msk)
             => MoscowTime.TryConvertFromUtc(utc, out msk);
 
+                private static string Truncate(string? value, int max)
+                {
+                    if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+                    value = value.Trim();
+                    return value.Length <= max ? value : value.Substring(0, max - 1) + "…";
+                }
+
         private static void Log(string msg)
         {
             try { BotLogger.Info(LogCategory.Discord, msg); }
@@ -1252,6 +1498,18 @@ namespace RPBot.EventOps
             return Task.CompletedTask;
             }
 
+                /// <summary>
+                /// Warn-уровень для не-критичных ошибок публикации — например,
+                /// Telegram fail с disposed-notifier или сетевой таймаут.
+                /// Info скрывал их среди обычных событий, и регрессии не
+                /// привлекали внимания при разборе логов.
+                /// </summary>
+                private static void LogWarn(string msg)
+                {
+                    try { BotLogger.Warn(LogCategory.Discord, msg); }
+                    catch { Console.Error.WriteLine($"[LogWarn-fallback] {msg}"); }
+                }
+
         /// <summary>
         /// Diff между двумя живыми объектами SocketGuildEvent.
         /// </summary>
@@ -1259,27 +1517,41 @@ namespace RPBot.EventOps
         /// Сравнение текущего события с последним сохранённым snapshot.
         /// Возвращает true, если состояние идентично (нечего обновлять).
         /// Используется для подавления дублей при resync.
-        /// </summary>
-        private static bool IsUnchangedSinceLastUpdate(EventAnnouncementEntry snapshot, SocketGuildEvent current)
-        {
-            // Если у записи нет snapshot — это не resync, а реальное обновление.
-            if (snapshot.LastName == null && snapshot.LastStartTimeUtc == null)
-            return false;
+                ///
+                /// Сравниваются «содержательные» поля анонса: имя / описание / плановое
+                /// начало и конец / канал / локация / обложка.
+                /// Не сравниваем Status / Creator / EntityType — статус обрабатывается
+                /// в AnnounceStatusChangedInternalAsync отдельным путём; Creator поменять
+                /// нельзя (это просто для информации).
+                /// </summary>
+                private static bool IsUnchangedSinceLastUpdate(EventAnnouncementEntry snapshot, SocketGuildEvent current)
+                {
+                    // Если у записи нет snapshot — это не resync, а реальное обновление.
+                    if (snapshot.LastName == null && snapshot.LastStartTimeUtc == null)
+                    return false;
 
-            if (!string.Equals(snapshot.LastName, current.Name, StringComparison.Ordinal))
+                    if (!string.Equals(snapshot.LastName, current.Name, StringComparison.Ordinal))
             return false;
-            if (!string.Equals(snapshot.LastDescription ?? string.Empty, current.Description ?? string.Empty, StringComparison.Ordinal))
+                    if (!string.Equals(snapshot.LastDescription ?? string.Empty, current.Description ?? string.Empty, StringComparison.Ordinal))
             return false;
-            if (snapshot.LastStartTimeUtc.HasValue && snapshot.LastStartTimeUtc.Value.UtcDateTime != current.StartTime.UtcDateTime)
+                    if (snapshot.LastStartTimeUtc.HasValue && snapshot.LastStartTimeUtc.Value.UtcDateTime != current.StartTime.UtcDateTime)
             return false;
-            if (snapshot.LastChannelId != (current.Channel?.Id ?? 0))
-            return false;
-            if (!string.Equals(snapshot.LastLocation ?? string.Empty, current.Location ?? string.Empty, StringComparison.Ordinal))
-            return false;
-            if (!string.Equals(snapshot.LastCoverImageUrl ?? string.Empty, current.GetCoverImageUrl() ?? string.Empty, StringComparison.Ordinal))
-            return false;
-            return true;
-        }
+                    // 🩹 unchanged-detector: добавили сравнение LastEndTimeUtc — раньше сдвиг
+                    // только конца события (без сдвига начала) проскакивал как «unchanged»
+                    // и AnnounceUpdatedInternalAsync выходил без редактирования embed.
+                    if (snapshot.LastEndTimeUtc.HasValue && current.EndTime.HasValue
+                        && snapshot.LastEndTimeUtc.Value.UtcDateTime != current.EndTime.Value.UtcDateTime)
+                    return false;
+                    if (!snapshot.LastEndTimeUtc.HasValue && current.EndTime.HasValue)
+                    return false;
+                    if (snapshot.LastChannelId != (current.Channel?.Id ?? 0))
+                    return false;
+                    if (!string.Equals(snapshot.LastLocation ?? string.Empty, current.Location ?? string.Empty, StringComparison.Ordinal))
+                    return false;
+                    if (!string.Equals(snapshot.LastCoverImageUrl ?? string.Empty, current.GetCoverImageUrl() ?? string.Empty, StringComparison.Ordinal))
+                    return false;
+                    return true;
+                }
 
         private static void DiffBeforeVsAfter(
             SocketGuildEvent before,
@@ -1390,5 +1662,66 @@ namespace RPBot.EventOps
             changesDiscord.Add("Изображение изменено");
             }
         }
-    }
-}
+
+                    /// <summary>
+                    /// Единый шаблон Telegram-сообщения об анонсе события (для create/update/
+                    /// started/completed/cancelled/reminder). Все метки — жирным (HTML), ссылка
+                    /// кликабельная, формат одинаков во всех путях. Это исправляет разнобой,
+                    /// когда TG-блоки create/status/reminder выглядели по-разному (жирные то
+                    /// были, то нет; ссылка то URL, то текст «🔗 https://...»).
+                    /// </summary>
+                    /// <param name="header">Шапка. Уже с эмодзи и экранированными HTML-тегами (например, «📅 Новое событие: X»).</param>
+                    /// <param name="whenLineOrLines">Одна или несколько строк блока «Когда» (могут быть «Начало»/«Завершение»). Уже с жирной меткой «<b>…</b>».</param>
+                    /// <param name="whereText">Канал/локация — plain text (уже с #channel-name или текстом, без экранирования).</param>
+                    /// <param name="whoLabel">«Мастер:» / «Создал:» (зависит от контекста).</param>
+                    /// <param name="whoText">Имя мастера/создателя, null если не нужно.</param>
+                    /// <param name="description">Описание (для create/update), null если нет.</param>
+                    /// <param name="changesText">Блок «Изменения» (для update), null если не нужен. Без префикса «✏️ Изменения:» — он добавляется здесь.</param>
+                    /// <param name="eventUrl">Ссылка на событие.</param>
+                    internal static string BuildEventTelegramText(
+                        string header,
+                        IEnumerable<string> whenLineOrLines,
+                        string whereText,
+                        string whoLabel,
+                        string? whoText,
+                        string? description,
+                        string? changesText,
+                        string eventUrl)
+                    {
+                        var sb = new StringBuilder();
+
+                        // 1) Шапка + пустая строка.
+                        sb.Append(header).Append('\n').Append('\n');
+
+                        // 2) Когда / Где / Кто — жирные метки.
+                        foreach (var line in whenLineOrLines)
+                        {
+                            if (string.IsNullOrEmpty(line)) continue;
+                            sb.Append(line).Append('\n');
+                        }
+                        sb.Append("📍 <b>Где:</b> ").Append(whereText).Append('\n');
+                        if (!string.IsNullOrWhiteSpace(whoText))
+                        {
+                            sb.Append("👤 <b>").Append(whoLabel).Append("</b> ").Append(whoText).Append('\n');
+                        }
+
+                        // 3) Пустая строка + описание (если есть).
+                        if (!string.IsNullOrWhiteSpace(description))
+                        {
+                            sb.Append('\n').Append(description.Trim()).Append('\n');
+                        }
+
+                        // 4) Изменения (если есть).
+                        if (!string.IsNullOrWhiteSpace(changesText))
+                        {
+                            sb.Append('\n').Append("✏️ <b>Изменения:</b>\n").Append(changesText).Append('\n');
+                        }
+
+                        // 5) Пустая строка + кликабельная ссылка.
+                        sb.Append('\n');
+                        sb.Append("🔗 <a href=\"").Append(eventUrl).Append("\">Ссылка на событие в Discord</a>");
+
+                        return sb.ToString();
+                    }
+                }
+            }

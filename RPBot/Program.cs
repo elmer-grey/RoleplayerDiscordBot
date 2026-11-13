@@ -1,4 +1,4 @@
-using Discord;
+﻿using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +10,7 @@ using RPBot.Startup;
 using RPBot.Util;
 using RPBot.VtM;
 using RPBot.Web;
+using RPBot.Common;
 using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
@@ -84,6 +85,7 @@ namespace RPBot
         private ReconnectionService? _reconnectionService;
         private ConnectionPredictor? _connectionPredictor;
         private StatusNotifier? _statusNotifier;
+        private LogDayRolloverService? _logDayRollover;
 private PointsService _pointsService;
         private PointsUserIndex _pointsUserIndex;
 private PredictionService? _predictionService;
@@ -92,8 +94,9 @@ private VoicePointsService? _voicePointsService;
         private EventAnnouncementStore? _eventAnnouncementStore;
         private EventOpsOrchestrator? _eventOpsOrchestrator;
         private RPBot.EventOps.EventOpsRemigrationService? _eventOpsRemigrator;
+        private RPBot.EventOps.EventOpsLifecycleService? _eventOpsLifecycle;
         private EventAnnouncer? _eventAnnouncer;
-        private WebDashboardService? _webDashboard;
+        private IWebDashboard? _webDashboard;
 private GoogleSheetsService? _googleSheetsService;
 private LavalinkService? _lavalinkService;
 private MusicCommands? _musicCommands;
@@ -135,17 +138,214 @@ private Task? _dailyRestartTask;
         public static Action<string>? CommandLogSink { get; private set; }
         public static Func<ulong, ServerConfig?>? ServerConfigResolver { get; private set; }
 
-        // Флаг, что мы внутри Program.Main — это первый запуск, и AttachSink
+        /// <summary>
+        /// Команды, для которых <see cref="Discord.WebSocket.SocketSlashCommand.DeferAsync"/>
+        /// выполняется заранее — в самом начале <see cref="OnSlashCommandExecuted"/>,
+        /// чтобы исключить «Cannot defer an interaction after 3 seconds!» на проде.
+        /// </summary>
+        private static readonly HashSet<string> _preDeferCommands = new(StringComparer.Ordinal)
+        {
+                    // ВНИМАНИЕ: легкие команды сюда НЕ добавлять — PreDefer сам идёт
+                    // в Discord API за 200-500мс (Cloudflare), что отъедает 1/6 от окна ACK.
+                    // Если команда укладывается в 3с без PreDefer — оставляем обычный путь.
+                    // roll/roll20 и подобные обрабатываются быстро и
+                    // PreDefer для них создаёт SLOW-предупреждения и риск таймаута ACK.
+                    // settings убран: после DeferAsync RespondAsync внутри SettingsCommand
+                    // падает «Cannot respond twice to the same interaction» (interaction
+                    // уже ACK-нут pre-defer, а RespondAsync с new message дважды нельзя).
+                    // Реальный лаг dispatch ~200мс (замер DispatchLag), окно 3с хватает.
+                };
+
+        /// <summary>
+        /// Interaction-токены, для которых уже выполнен предварительный defer.
+        /// Нужен, чтобы сам обработчик команды (<see cref="RollDiceCommands"/>) не звал
+        /// <c>DeferAsync</c> повторно. Хранится недолго — до прихода в обработчик.
+        /// </summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, byte> _preDeferDone = new();
+
+        /// <summary>Отметить interaction-токен как предварительно задеференный.</summary>
+        internal static void MarkPreDeferDone(ulong interactionId) => _preDeferDone[interactionId] = 1;
+
+        /// <summary>Был ли предварительный defer выполнен для этого interaction.</summary>
+        public static bool IsPreDeferDone(ulong interactionId) => _preDeferDone.ContainsKey(interactionId);
+
+        /// <summary>Снять отметку после того, как обработчик её увидел.</summary>
+        public static bool ClearPreDeferDone(ulong interactionId) => _preDeferDone.TryRemove(interactionId, out _);
+
+                /// <summary>
+                /// Interaction-токены, для которых предварительный defer провалился (10062 / TimeoutException).
+                /// Если PreDefer упал — interaction уже мёртв, повторный DeferAsync в обработчике
+                /// только заставит пользователя ждать 3 секунды до «Приложение не отвечает».
+                /// </summary>
+                private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, byte> _preDeferFailed = new();
+
+                /// <summary>Отметить interaction как «PreDefer упал».</summary>
+                internal static void MarkPreDeferFailed(ulong interactionId) => _preDeferFailed[interactionId] = 1;
+
+                /// <summary>Упал ли предварительный defer для этого interaction.</summary>
+                public static bool IsPreDeferFailed(ulong interactionId) => _preDeferFailed.ContainsKey(interactionId);
+
+                /// <summary>Снять отметку после того, как обработчик её увидел.</summary>
+                public static bool ClearPreDeferFailed(ulong interactionId) => _preDeferFailed.TryRemove(interactionId, out _);
+
+                /// <summary>
+                /// Момент последнего успешного реконнекта (UTC). Используется, чтобы дать Discord шанс
+                /// синхронизировать сессию после Gateway Reconnect — иначе первый defer может уйти
+                /// до того, как Discord успел зарегистрировать нашу сессию, и он ответит 10062.
+                /// </summary>
+                private static DateTime _lastReconnectUtc = DateTime.MinValue;
+
+                /// <summary>Сколько времени (UTC) прошло с последнего реконнекта.</summary>
+                private static TimeSpan TimeSinceLastReconnect => DateTime.UtcNow - _lastReconnectUtc;
+
+                /// <summary>Время последнего успешного REST keep-alive пинга (UTC).</summary>
+                private static DateTime _lastKeepAliveUtc = DateTime.MinValue;
+
+                /// <summary>Отметить момент реконнекта; вызывается из ReconnectionService / OnReady.</summary>
+                internal static void MarkReconnectCompleted() { _lastReconnectUtc = DateTime.UtcNow; }
+
+                                // 🩹 perf: Manual GC. По умолчанию .NET запускает GC.Collect() редко, и
+                                // когда память наконец собирается — пауза может быть >3 сек, что
+                                                                // приводит к "Приложение не отвечает" в Discord. Стратегия:
+                                                                //  • каждые 30 с — мягкая сборка (Optimized, blocking:false, compacting:false)
+                                                                //    в фоне — короткие паузы <100 мс.
+                                                                //  • каждые 5 минут — ПОЛНАЯ сборка с compaction LOH (blocking:true),
+                                                                //    устраняет фрагментацию LOH от больших PNG (>85 КБ) и предотвращает
+                                                                //    внезапные Gen2-паузы >3 с.
+                                                                //  • замер паpz GC (Total_Pause / кол-во сборок / алоцированные байты) —
+                                                                //    пишется в лог каждую итерацию, чтобы видеть реальную картину.
+                                                                private static CancellationTokenSource? _gcLoopCts;
+                                                                private static Task? _gcLoopTask;
+                                                                private const int GcLoopPeriodSeconds = 1800; // 30 мин — период замера и компактизации (было 5 мин)
+                                                                                                                                private const int GcCompactIntervalSeconds = 1800; // 30 мин — между полными compaction-прогонами
+                                                                // Состояние для замеров.
+                                                                private static long _lastAllocatedBytes;
+                                                                private static int _lastGen0, _lastGen1, _lastGen2;
+                                                                private static TimeSpan _lastTotalPause;
+                                                                private static readonly System.Diagnostics.Stopwatch _gcWatch = new();
+
+                                                                internal static void StartManualGcLoop()
+                                                                {
+                                                                    if (_gcLoopTask != null) return;
+                                                                                                                                    try
+                                                                                                                                    {
+                                                                                                                                        BotLogger.Info(LogCategory.System, $"[GC] StartManualGcLoop called");
+                                                                                                                                        _gcLoopCts = new CancellationTokenSource();
+                                                                                                                                        var ct = _gcLoopCts.Token;
+                                                                                                                                        _gcWatch.Restart();
+                                                                                                                                        _lastAllocatedBytes = GC.GetTotalAllocatedBytes(precise: true);
+                                                                                                                                        _lastGen0 = GC.CollectionCount(0);
+                                                                                                                                        _lastGen1 = GC.CollectionCount(1);
+                                                                                                                                        _lastGen2 = GC.CollectionCount(2);
+                                                                                                                                        _lastTotalPause = GC.GetTotalPauseDuration();
+                                                                    _gcLoopTask = Task.Run(async () =>
+                                                                    {
+                                                                        var compactInterval = TimeSpan.FromSeconds(GcCompactIntervalSeconds);
+                                                                        DateTime nextCompactAt = DateTime.UtcNow + compactInterval;
+                                                                        try
+                                                                        {
+                                                                            while (!ct.IsCancellationRequested)
+                                                                            {
+                                                                                try { await Task.Delay(TimeSpan.FromSeconds(GcLoopPeriodSeconds), ct).ConfigureAwait(false); }
+                                                                                catch (OperationCanceledException) { return; }
+
+                                                                                bool doCompact = DateTime.UtcNow >= nextCompactAt;
+                                                                                var sw = System.Diagnostics.Stopwatch.StartNew();
+                                                                                try
+                                                                                {
+                                                                                    if (doCompact)
+                                                                                    {
+                                                                                        // Полная сборка с компактизацией LOH — изредка,
+                                                                                        // в фоне. Укладываемся обычно в 100-400 мс, но
+                                                                                        // без неё LOH фрагментируется и рано или поздно
+                                                                                        // случается пауза >3 сек.
+                                                                                        GC.Collect(2, GCCollectionMode.Default, blocking: true, compacting: true);
+                                                                                    }
+                                                                                    else
+                                                                                    {
+                                                                                        GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: false);
+                                                                                    }
+                                                                                }
+                                                                                catch (Exception ex)
+                                                                                {
+                                                                                    BotLogger.Warn(LogCategory.System, $"[GC] manual loop failed: {ex.Message}");
+                                                                                    continue;
+                                                                                }
+                                                                                sw.Stop();
+
+                                                                                // Замер после сборки.
+                                                                                var afterPause = GC.GetTotalPauseDuration();
+                                                                                var afterGen0 = GC.CollectionCount(0);
+                                                                                var afterGen1 = GC.CollectionCount(1);
+                                                                                var afterGen2 = GC.CollectionCount(2);
+                                                                                var allocatedNow = GC.GetTotalAllocatedBytes(precise: true);
+                                                                                var heap0 = GC.GetTotalMemory(forceFullCollection: false);
+                                                                                _gcWatch.Restart();
+
+                                                                                var pauseDelta = afterPause - _lastTotalPause;
+                                                                                var allocDeltaMb = (allocatedNow - _lastAllocatedBytes) / 1024d / 1024d;
+                                                                                var heapMb = heap0 / 1024d / 1024d;
+                                                                                BotLogger.Info(LogCategory.System,
+                                                                                    $"[GC] iter compact={doCompact} allocDelta={allocDeltaMb:F1}MB " +
+                                                                                    $"gen0={afterGen0 - _lastGen0} gen1={afterGen1 - _lastGen1} gen2={afterGen2 - _lastGen2} " +
+                                                                                    $"heap={heapMb:F1}MB " +
+                                                                                    $"pauseDelta={pauseDelta.TotalMilliseconds:F0}ms totalPause={afterPause.TotalMilliseconds:F0}ms " +
+                                                                                    $"iterMs={sw.Elapsed.TotalMilliseconds:F0}");
+
+                                                                                _lastAllocatedBytes = allocatedNow;
+                                                                                _lastGen0 = afterGen0;
+                                                                                _lastGen1 = afterGen1;
+                                                                                _lastGen2 = afterGen2;
+                                                                                _lastTotalPause = afterPause;
+
+                                                                                if (doCompact) nextCompactAt = DateTime.UtcNow + compactInterval;
+                                                                            }
+                                                                        }
+                                                                        catch (Exception ex)
+                                                                        {
+                                                                            BotLogger.Error(LogCategory.System, $"[GC] loop crashed: {ex}");
+                                                                        }
+                                                                    });
+                                                                    BotLogger.Info(LogCategory.System, $"[GC] manual loop запущен, период={GcLoopPeriodSeconds}с, compaction={GcCompactIntervalSeconds}с");
+                                                                                                                                        }
+                                                                                                                                        catch (Exception ex)
+                                                                                                                                        {
+                                                                                                                                            BotLogger.Error(LogCategory.System, $"[GC] StartManualGcLoop crashed: {ex.GetType().Name}: {ex.Message}");
+                                                                                                                                        }
+                                                                                                                                    }
+
+                                internal static void StopManualGcLoop()
+                                {
+                                    try { _gcLoopCts?.Cancel(); } catch { }
+                                    _gcLoopCts = null;
+                                    _gcLoopTask = null;
+                                }
+
+                // Флаг, что мы внутри Program.Main — это первый запуск, и AttachSink
         // к StartupRenderer.Instance должен произойти один раз. На рестарте
         // мы НЕ добавляем sinks повторно — иначе в UI одна и та же строка
         // появляется N раз (по разу на каждый сохранённый UiSink-экземпляр).
         private static bool _startupSinksAttached = false;
+        // Флаг, что BotLogger уже инициализирован (в constructor Program). Используется,
+        // чтобы RunBotAsync() не вызывал Initialize() повторно — иначе будет две сессионные
+        // папки с одним именем и маркеры restart побьются.
+        private static bool _loggerInitialized = false;
         private static readonly List<RPBot.Startup.IStartupSink> _attachedSinks = new();
 
         private void CleanupServices()
         {
             try
             {
+                // Persistence-flush fix: гасим луп флаша при чистке инстанса. Раньше он
+                // переживал Dispose (Task.Run со своим CTS никем не отменялся) — каждый
+                // in-process рестарт добавлял ещё один живой луп, и через несколько
+                // рестартов каждые 5 минут «Сохранено …» писали 5-6 параллельных
+                // экземпляров PersistenceFlushLoopAsync. Это же был «второй писатель»
+                // points.json: протухший луп сейвил старый инстанс _pointsService
+                // с устаревшим состоянием, перетирая свежий баланс.
+                StopPersistenceFlushLoop();
+                StopTelegramMirrorService();
+
                 if (_reconnectionService != null)
                 {
                     try
@@ -184,6 +384,18 @@ private Task? _dailyRestartTask;
                     try { _voicePointsService.Shutdown(); } catch { }
                     _voicePointsService = null;
                 }
+
+                // Race-points-fix: финальный сейв баланса после остановки луп — при
+                // in-process рестарте новый Program.LoadAsync() перечитает файл СЮДА,
+                // и без этого сейва начисления, попавшие в коалесц-окно, потерялись бы.
+                try
+                {
+                    _pointsService?.SaveAsync().GetAwaiter().GetResult();
+                }
+                catch { }
+                // Финальный сейв выполняем синхронно и один раз — после него старый
+                // инстанс больше не пишет points.json, и LoadAsync нового Program
+                // читает актуальный файл.
 
             }
             catch (Exception ex)
@@ -284,99 +496,113 @@ private Task? _dailyRestartTask;
         }
         private async Task HandlePredictionBetButton(SocketMessageComponent component, string[] parts)
         {
-            // customId: pred_bet:<guildId>
-            if (parts.Length < 2) return;
-            if (!ulong.TryParse(parts[1], out var guildId)) return;
+            // customId: pred_bet:<guildId>:<channelId>
+                        // ✅ pred-parallelization: добавлен channelId, т.к. кнопка привязана к конкретному
+                        // prediction-каналу, а не ко всей гильдии.
+                        if (parts.Length < 3) return;
+                        if (!ulong.TryParse(parts[1], out var guildId)) return;
+                        if (!ulong.TryParse(parts[2], out var channelId)) return;
 
-            var user = component.User as SocketGuildUser;
-            if (user == null)
-            {
-                await component.RespondAsync("Только участники сервера могут ставить.", ephemeral: true);
-                return;
-            }
-        try
-            {
-                _pointsUserIndex.UpsertFromUser(guildId, user);
-                _ = Task.Run(() => _pointsUserIndex.SaveAsync());
-            }
-            catch { }
-            var predictionService = _predictionService;
-            var active = predictionService?.GetActive(guildId);
-            if (active == null || active.IsResolved)
-            {
-                try { await component.RespondAsync("Сейчас нет активного прогноза.", ephemeral: true); } catch { }
-                ScheduleDeleteOriginalResponse(component);
-                return;
-            }
+                        var user = component.User as SocketGuildUser;
+                        if (user == null)
+                        {
+                            await component.RespondAsync("Только участники сервера могут ставить.", ephemeral: true);
+                            return;
+                        }
+                    try
+                        {
+                            _pointsUserIndex.UpsertFromUser(guildId, user);
+                            _ = Task.Run(() => _pointsUserIndex.SaveAsync());
+                        }
+                        catch { }
+                                // 🩹 perf: PreDefer с ретраем — раньше кнопка делала RespondAsync напрямую,
+                                // и при сетевом джиттере >3с пользователь не получал ответа.
+                                if (!await Common.ComponentPreDefer.TryDeferAsync(component, "pred_bet"))
+                                    return;
 
-            var balance = _pointsService.GetBalance(guildId, component.User.Id);
-            var cb = new ComponentBuilder()
-                .WithButton($"Продолжить (баланс: {balance})", customId: $"pred_bet_confirm:{guildId}", style: ButtonStyle.Primary);
+                                var predictionService = _predictionService;
+                                var active = predictionService?.GetActive(guildId, channelId);
+                                if (active == null || active.IsResolved)
+                                {
+                                    try { await component.FollowupAsync("Сейчас нет активного прогноза в этом канале.", ephemeral: true); } catch { }
+                                    ScheduleDeleteOriginalResponse(component);
+                                    return;
+                                }
 
-            try { await component.RespondAsync($"Ваш текущий баланс: {balance}.", ephemeral: true, components: cb.Build()); } catch { }
-            ScheduleDeleteOriginalResponse(component);
-        }
+                                var balance = _pointsService.GetBalance(guildId, component.User.Id);
+                                var cb = new ComponentBuilder()
+                                    .WithButton($"Продолжить (баланс: {balance})", customId: $"pred_bet_confirm:{guildId}:{channelId}", style: ButtonStyle.Primary);
+
+                                try { await component.FollowupAsync($"Ваш текущий баланс: {balance}.", ephemeral: true, components: cb.Build()); } catch { }
+                                ScheduleDeleteOriginalResponse(component);
+                            }
 
         private async Task HandlePredictionBetConfirmButton(SocketMessageComponent component, string[] parts)
-        {
-            // customId: pred_bet_confirm:<guildId>
-            if (parts.Length < 2) return;
-            if (!ulong.TryParse(parts[1], out var guildId)) return;
+                {
+                    // customId: pred_bet_confirm:<guildId>:<channelId>
+                                // ✅ pred-parallelization: добавлен channelId — кнопка живёт в конкретном канале,
+                                // и обработчик modal'а должен знать, в каком именно.
+                                if (parts.Length < 3) return;
+                                if (!ulong.TryParse(parts[1], out var guildId)) return;
+                                if (!ulong.TryParse(parts[2], out var channelId)) return;
 
-            var user = component.User as SocketGuildUser;
-            if (user == null)
-            {
-                await component.RespondAsync("Только участники сервера могут ставить.", ephemeral: true);
-                return;
-            }
+                                var user = component.User as SocketGuildUser;
+                                if (user == null)
+                                {
+                                    await component.RespondAsync("Только участники сервера могут ставить.", ephemeral: true);
+                                    return;
+                                }
 
-            _pendingBetUi[$"{guildId}:{component.User.Id}"] = component;
+                                // Note: PreDefer не делаем здесь — кнопка открывает Modal через
+                                // RespondWithModalAsync, а после Defer это запрещено Discord API.
 
-            var active = _predictionService?.GetActive(guildId);
-            PredictionBet? existingBet = null;
-            var hasExistingBet = active != null && active.Bets.TryGetValue(component.User.Id, out existingBet);
+                                _pendingBetUi[$"{guildId}:{component.User.Id}"] = component;
 
-            // Open modal to input bet
-            Modal modal;
-            if (hasExistingBet && existingBet != null)
-            {
-                // ✅ Обновлено: динамический поиск имени исхода
-                var existingOutcome = active!.GetOutcomeById(existingBet!.OutcomeId);
-                var existingOutcomeName = existingOutcome?.Name ?? $"Исход {existingBet.OutcomeId}";
+                        var active = _predictionService?.GetActive(guildId, channelId);
+                        PredictionBet? existingBet = null;
+                        var hasExistingBet = active != null && active.Bets.TryGetValue(component.User.Id, out existingBet);
 
-                modal = new ModalBuilder()
-                    .WithTitle("Увеличить ставку")
-                    .WithCustomId($"pred_bet_add_modal:{guildId}")
-                    .AddTextInput($"Ваш исход: {existingOutcomeName}", "amount", TextInputStyle.Short, placeholder: "Сколько ещё поставить")
-                    .Build();
-            }
-            else
-            {
-                // ✅ Обновлено: показываем список исходов с названиями
-                var outcomeCount = active?.Outcomes.Count ?? 2;
-                var outcomesList = active != null 
-                    ? string.Join(", ", active.Outcomes.Select(o => $"{o.Id}: {o.Name}"))
-                    : "1: Исход 1, 2: Исход 2";
+                        // Open modal to input bet
+                        Modal modal;
+                        if (hasExistingBet && existingBet != null)
+                        {
+                            // ✅ Обновлено: динамический поиск имени исхода
+                            var existingOutcome = active!.GetOutcomeById(existingBet!.OutcomeId);
+                            var existingOutcomeName = existingOutcome?.Name ?? $"Исход {existingBet.OutcomeId}";
 
-                var useCompactOutcomeLabels = active?.UseCompactOutcomeLabels ?? false;
-                var outcomePlaceholder = useCompactOutcomeLabels
-                    ? $"Выберите 1-{outcomeCount}"
-                    : outcomeCount == 2 ? "1 или 2" : $"1 до {outcomeCount}";
+                            modal = new ModalBuilder()
+                                .WithTitle("Увеличить ставку")
+                                .WithCustomId($"pred_bet_add_modal:{guildId}:{channelId}")
+                                .AddTextInput($"Ваш исход: {existingOutcomeName}", "amount", TextInputStyle.Short, placeholder: "Сколько ещё поставить")
+                                .Build();
+                        }
+                        else
+                        {
+                            // ✅ Обновлено: показываем список исходов с названиями
+                            var outcomeCount = active?.Outcomes.Count ?? 2;
+                            var outcomesList = active != null 
+                                ? string.Join(", ", active.Outcomes.Select(o => $"{o.Id}: {o.Name}"))
+                                : "1: Исход 1, 2: Исход 2";
 
-                var label = useCompactOutcomeLabels
-                    ? "Исход"
-                    : $"Исход ({outcomesList})";
+                            var useCompactOutcomeLabels = active?.UseCompactOutcomeLabels ?? false;
+                            var outcomePlaceholder = useCompactOutcomeLabels
+                                ? $"Выберите 1-{outcomeCount}"
+                                : outcomeCount == 2 ? "1 или 2" : $"1 до {outcomeCount}";
 
-                modal = new ModalBuilder()
-                    .WithTitle("Сделать ставку")
-                    .WithCustomId($"pred_bet_modal:{guildId}")
-                    .AddTextInput(label, "outcome", TextInputStyle.Short, placeholder: outcomePlaceholder, maxLength: 2)
-                    .AddTextInput("Сумма", "amount", TextInputStyle.Short, placeholder: "Количество костяшек")
-                    .Build();
-            }
+                            var label = useCompactOutcomeLabels
+                                ? "Исход"
+                                : $"Исход ({outcomesList})";
 
-            await component.RespondWithModalAsync(modal);
-        }
+                            modal = new ModalBuilder()
+                                .WithTitle("Сделать ставку")
+                                .WithCustomId($"pred_bet_modal:{guildId}:{channelId}")
+                                .AddTextInput(label, "outcome", TextInputStyle.Short, placeholder: outcomePlaceholder, maxLength: 2)
+                                .AddTextInput("Сумма", "amount", TextInputStyle.Short, placeholder: "Количество костяшек")
+                                .Build();
+                        }
+
+                        await component.RespondWithModalAsync(modal);
+                    }
 
         /// <summary>
         /// Проверяет наличие активного события на указанном голосовом канале
@@ -419,12 +645,13 @@ private Task? _dailyRestartTask;
                     return;
                 }
 
-                var existingPrediction = _predictionService?.GetActive(guildId);
-                if (existingPrediction != null)
-                {
-                    await component.RespondAsync("На этом сервере уже есть активный прогноз. Дождитесь его завершения или отмените.", ephemeral: true);
-                    return;
-                }
+                // ✅ pred-parallelization: ищем прогноз именно в канале команды (а не любой на гильдии).
+                                var existingPrediction = _predictionService?.GetActive(guildId, channelId);
+                                if (existingPrediction != null)
+                                {
+                                    await component.RespondAsync("В этом голосовом канале уже есть активный прогноз. Дождитесь его завершения или отмените.", ephemeral: true);
+                                    return;
+                                }
 
                 if (outcomesCount == 3)
                 {
@@ -461,7 +688,7 @@ private Task? _dailyRestartTask;
             }
             catch (Exception ex)
             {
-                await PredictionErrorLogger.LogAsync("HandlePredictionOutcomesButton", ex, $"guild={guildId} channel={channelId} count={outcomesCount}").ConfigureAwait(false);
+                await PredictionErrorLogger.LogAsync("HandlePredictionOutcomesButton", ex, $"guild={guildId} channel={channelId} count={outcomesCount}", LogCategory.Predict).ConfigureAwait(false);
                 try { await component.RespondAsync("Произошла ошибка при открытии формы. Попробуйте ещё раз.", ephemeral: true); } catch { }
             }
         }
@@ -500,7 +727,7 @@ private Task? _dailyRestartTask;
             }
             catch (Exception ex)
             {
-                await PredictionErrorLogger.LogAsync("HandlePredictionContinueStep2Button", ex, $"guild={guildId} channel={channelId} user={component.User.Id}").ConfigureAwait(false);
+                await PredictionErrorLogger.LogAsync("HandlePredictionContinueStep2Button", ex, $"guild={guildId} channel={channelId} user={component.User.Id}", LogCategory.Predict).ConfigureAwait(false);
                 try { await component.RespondAsync("Произошла ошибка. Попробуйте начать сначала.", ephemeral: true); } catch { }
             }
         }
@@ -512,24 +739,29 @@ private Task? _dailyRestartTask;
             if (!ulong.TryParse(parts[1], out var guildId)) return;
             if (!int.TryParse(parts[2], out var page)) return;
 
-            try
-            {
-                // Используем метод из Program.Prediction.cs (partial class)
-                var embed = BuildHistoryEmbed(guildId, page);
-                var components = BuildHistoryComponents(guildId, page);
+                    // 🩹 perf: PreDefer с ретраем — раньше UpdateAsync падал с TimeoutException,
+                    // если история грузится долго (большой объём).
+                    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "pred_history_page"))
+                        return;
 
-                await component.UpdateAsync(msg =>
-                {
-                    msg.Embed = embed;
-                    msg.Components = components?.Build();
-                });
+                    try
+                    {
+                        // Используем метод из Program.Prediction.cs (partial class)
+                        var embed = BuildHistoryEmbed(guildId, page);
+                        var components = BuildHistoryComponents(guildId, page);
+
+                        await component.ModifyOriginalResponseAsync(msg =>
+                        {
+                            msg.Embed = embed;
+                            msg.Components = components?.Build();
+                        });
             }
-            catch (Exception ex)
-            {
-                await PredictionErrorLogger.LogAsync("HandlePredictionHistoryPageButton", ex, $"guild={guildId} page={page}").ConfigureAwait(false);
-                try { await component.RespondAsync("Ошибка при переключении страницы.", ephemeral: true); } catch { }
-            }
-        }
+                    catch (Exception ex)
+                    {
+                        await PredictionErrorLogger.LogAsync("HandlePredictionHistoryPageButton", ex, $"guild={guildId} page={page}", LogCategory.Predict).ConfigureAwait(false);
+                        try { await component.FollowupAsync("Ошибка при переключении страницы.", ephemeral: true); } catch { }
+                    }
+                }
 
         private void ScheduleDeleteOriginalResponse(SocketInteraction interaction, int delaySeconds = 30)
         {
@@ -585,59 +817,87 @@ private Task? _dailyRestartTask;
 
         private async Task HandlePredictionCancelButton(SocketMessageComponent component, string[] parts)
         {
-            // customId: pred_cancel:<guildId>
-            if (parts.Length < 2) return;
-            if (!ulong.TryParse(parts[1], out var guildId)) return;
+            // customId: pred_cancel:<guildId>:<channelId>
+                        // ✅ pred-parallelization: добавлен channelId — кнопка привязана к конкретному прогнозу в канале.
+                        if (parts.Length < 3) return;
+                        if (!ulong.TryParse(parts[1], out var guildId)) return;
+                        if (!ulong.TryParse(parts[2], out var channelId)) return;
 
-            var user = component.User as SocketGuildUser;
-            var isAdmin = user?.GuildPermissions.Administrator ?? false;
+                                // 🩹 perf: PreDefer с ретраем.
+                                if (!await Common.ComponentPreDefer.TryDeferAsync(component, "pred_cancel"))
+                                    return;
 
-            var resolverId = user?.Id ?? 0UL;
-            var predictionService = _predictionService;
-            if (predictionService == null)
-            {
-                try { await component.RespondAsync("Сервис прогнозов недоступен.", ephemeral: true); } catch { }
-                return;
-            }
-            var (ok, error) = await predictionService.CancelAsync(guildId, resolverId, isAdmin);
-                        if (ok)
+                                var user = component.User as SocketGuildUser;
+                                var isAdmin = user?.GuildPermissions.Administrator ?? false;
+
+                                var resolverId = user?.Id ?? 0UL;
+                                var predictionService = _predictionService;
+                                if (predictionService == null)
+                                {
+                                    try { await component.FollowupAsync("Сервис прогнозов недоступен.", ephemeral: true); } catch { }
+                                    return;
+                                }
+
+                                var activePrediction = predictionService.GetActive(guildId, channelId);
+                                if (activePrediction == null)
+                                {
+                                    try { await component.FollowupAsync("В этом канале нет активного прогноза.", ephemeral: true); } catch { }
+                                    return;
+                                }
+
+                                var (ok, error) = await predictionService.CancelAsync(activePrediction, resolverId, isAdmin);
+                                            if (ok)
+                                    {
+                                                try { await component.ModifyOriginalResponseAsync(msg => { msg.Content = "Прогноз отменён"; msg.Components = new ComponentBuilder().Build(); }); } catch { }
+                                    }
+                                            else
+                                            {
+                                                try { await component.FollowupAsync(error, ephemeral: true); } catch { }
+                                            }
+                                        }
+
+                    private async Task HandlePredictionResolveButton(SocketMessageComponent component, string[] parts)
+                    {
+                        // customId: pred_resolve:<guildId>:<channelId>:<outcomeId>
+                        if (parts.Length < 4) return;
+                        if (!ulong.TryParse(parts[1], out var guildId)) return;
+                        if (!ulong.TryParse(parts[2], out var channelId)) return;
+                        if (!int.TryParse(parts[3], out var outcomeId)) return;
+
+                                            // 🩹 perf: PreDefer с ретраем — раньше ResolveAsync мог тормозить и
+                                            // RespondAsync падал с TimeoutException. Теперь ACK первым.
+                                            if (!await Common.ComponentPreDefer.TryDeferAsync(component, "pred_resolve"))
+                                                return;
+
+                                            var user = component.User as SocketGuildUser;
+                                            var isAdmin = user?.GuildPermissions.Administrator ?? false;
+
+                                            var resolverId = user?.Id ?? 0UL;
+                                            var predictionService = _predictionService;
+                                            if (predictionService == null)
+                                            {
+                                                try { await component.FollowupAsync("Сервис прогнозов недоступен.", ephemeral: true); } catch { }
+                                                return;
+                                            }
+
+                                            var activePrediction = predictionService.GetActive(guildId, channelId);
+                                            if (activePrediction == null)
+                                            {
+                                                try { await component.FollowupAsync("В этом канале нет активного прогноза.", ephemeral: true); } catch { }
+                                                return;
+                                            }
+
+                                            var (ok, error) = await predictionService.ResolveAsync(activePrediction, resolverId, isAdmin, outcomeId);
+                                            if (!ok)
                         {
-                            try { await component.UpdateAsync(msg => { msg.Content = "Прогноз отменён"; msg.Components = new ComponentBuilder().Build(); }); } catch { }
-                        }
-                        else
-                        {
-                            try { await component.RespondAsync(error, ephemeral: true); } catch { }
-                        }
-                    }
-
-        private async Task HandlePredictionResolveButton(SocketMessageComponent component, string[] parts)
-        {
-            // customId: pred_resolve:<guildId>:<outcomeId>
-            if (parts.Length < 3) return;
-            if (!ulong.TryParse(parts[1], out var guildId)) return;
-            if (!int.TryParse(parts[2], out var outcomeId)) return;
-
-            var user = component.User as SocketGuildUser;
-            var isAdmin = user?.GuildPermissions.Administrator ?? false;
-
-            var resolverId = user?.Id ?? 0UL;
-            var predictionService = _predictionService;
-            if (predictionService == null)
-            {
-                try { await component.RespondAsync("Сервис прогнозов недоступен.", ephemeral: true); } catch { }
-                return;
-            }
-            var (ok, error) = await predictionService.ResolveAsync(guildId, resolverId, isAdmin, outcomeId);
-                        if (!ok)
-                        {
-                            // Avoid responding if the original message was deleted — try update quietly
-                            try { await component.RespondAsync(error, ephemeral: true); } catch { }
-                        }
-                        else
-                        {
-                            try { await component.UpdateAsync(msg => { msg.Components = new ComponentBuilder().Build(); }); } catch { }
-                        }
-                    }
+                                                // Avoid responding if the original message was deleted — try update quietly
+                                                try { await component.FollowupAsync(error, ephemeral: true); } catch { }
+                                            }
+                                            else
+                                            {
+                                                try { await component.ModifyOriginalResponseAsync(msg => msg.Components = new ComponentBuilder().Build()); } catch { }
+                                            }
+                                        }
 
                     // ✅ R6 fix: чистит _pendingBetUi для конкретной гильдии (все пользователи).
                     // Вызывается на cancel/resolve/autocancel.
@@ -706,7 +966,7 @@ private Task? _dailyRestartTask;
                                 }
                                 finally
                                 {
-                                    lockHandle?.Dispose();
+                                    SafeJsonIO.ReleaseLock(lockHandle, _bwonkFilePath);
                                 }
             }
             catch { }
@@ -856,7 +1116,9 @@ private string _eventNotificationsPath = BotConfig.ResolvePath(Path.Combine(BotC
                 SwearFilterEnabled = overrides.SwearFilterEnabled,
                 PredictionsEnabled = overrides.PredictionsEnabled,
                 RollPicturesEnabled = overrides.RollPicturesEnabled,
-                EventVoiceChannelID = overrides.EventVoiceChannelID != 0 ? overrides.EventVoiceChannelID : defaults.EventVoiceChannelID,
+                #pragma warning disable CS0618 // ✅ pred-parallelization: EventVoiceChannelID obsolete, но используется в fallback-логике конфига
+                                EventVoiceChannelID = overrides.EventVoiceChannelID != 0 ? overrides.EventVoiceChannelID : defaults.EventVoiceChannelID,
+                #pragma warning restore CS0618
 
                 MasterGuideEnabled = overrides.MasterGuideEnabled,
                 MasterGuideTemplate = !string.IsNullOrWhiteSpace(overrides.MasterGuideTemplate)
@@ -868,7 +1130,9 @@ private string _eventNotificationsPath = BotConfig.ResolvePath(Path.Combine(BotC
 
                 SwearWords = (overrides.SwearWords != null && overrides.SwearWords.Count > 0)
                     ? overrides.SwearWords
-                    : defaults.SwearWords
+                    : defaults.SwearWords,
+
+                VoiceRoomCommandNames = defaults.VoiceRoomCommandNames
             };
         }
 
@@ -982,16 +1246,51 @@ private void SaveServerConfigs()
     // Автоматически мигрируем файлы данных из Settings/ в Data/ (один раз)
     BotConfig.MigrateDataFiles();
 
-    // Критическая проверка: GuildIDs должен быть задан в config.json
-    if (_config.GuildIDs == null || _config.GuildIDs.Count == 0)
+    // ✅ Инициализируем BotLogger как можно раньше — в constructor Program, ДО создания
+    // любых сервисов (в т.ч. WebDashboardService). Иначе логи из constructor и Start()
+    // сервисов уходят в пустоту, потому что WriteUnifiedLineAsync пишет только когда
+    // задан _unifiedLogPath, а _paths заполняется именно в Initialize().
+    //
+    // Раньше Initialize() жил в RunBotAsync() — это слишком поздно: WebDashboard уже
+    // создаётся и запускается в constructor Program, и любые его логи (включая ошибки
+    // HttpListener) терялись, бот продолжал работу без видимой диагностики.
+    //
+    // Чтобы не плодить две сессионные папки, RunBotAsync() проверит флаг
+    // _loggerInitialized (см. ниже) и не будет звать Initialize повторно.
+    if (!_loggerInitialized)
     {
-    Console.ForegroundColor = ConsoleColor.Red;
-    Console.WriteLine("ОШИБКА: GuildIDs не задан в Settings/config.json.");
-    Console.WriteLine("Укажите список ID серверов, например:");
-    Console.WriteLine("  \"GuildIDs\": [ 123456789012345678 ]");
-    Console.ResetColor();
-    throw new InvalidOperationException("GuildIDs не задан в config.json. Бот не может запуститься без указания серверов.");
+        var logDirRawEarly = _config?.LogDirectory;
+        var logDirEarly = BotConfig.ResolvePath(string.IsNullOrWhiteSpace(logDirRawEarly) ? "Logs" : logDirRawEarly);
+        BotLogger.Initialize(logDirEarly, DateTime.Now);
+        _loggerInitialized = true;
+        BotLogger.Info(LogCategory.Boot, "=== Бот запускается ===");
+        // ✅ Суточные папки логов: планировщик запускаем сразу после Initialize,
+        // чтобы он работал даже если RunBotAsync() не дойдёт (например, фатальная ошибка
+        // конфига до конструктора UI). Это гарантирует, что в 06:00 логи переключатся
+        // на новую папку независимо от того, в какой стадии инициализации находится бот.
+        _logDayRollover?.Dispose();
+        _logDayRollover = new LogDayRolloverService(logDirEarly);
+        _logDayRollover.Start();
     }
+
+    // Критическая проверка: GuildIDs должен быть задан в config.json
+                if (_config?.GuildIDs is null || _config.GuildIDs.Count == 0)
+            {
+            // Цвет только если stdout — реальный TTY. На headless VPS / под systemd
+            // / при редиректе в файл ConsoleColor всё равно не отрендерится; хуже того —
+            // под `nohup` (Windows-VPS-сценарий) оставит ANSI-коды в run.log.
+            // Подробнее см. ConsoleSink.IsStdoutATty() — здесь дублируем инлайн,
+            // потому что это критический pre-logger старт (BotLogger ещё не активен).
+            bool stdoutIsTty = !Console.IsOutputRedirected
+                && (OperatingSystem.IsWindows()
+                    || Environment.GetEnvironmentVariable("TERM") != "dumb");
+            if (stdoutIsTty) Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine("ОШИБКА: GuildIDs не задан в Settings/config.json.");
+            Console.WriteLine("Укажите список ID серверов, например:");
+            Console.WriteLine("  \"GuildIDs\": [ 123456789012345678 ]");
+            if (stdoutIsTty) Console.ResetColor();
+            throw new InvalidOperationException("GuildIDs не задан в config.json. Бот не может запуститься без указания серверов.");
+            }
 
     _serverConfigsPath = BotConfig.ResolvePath(Path.Combine("Settings", "serverconfigs.json"));
             LoadServerConfigs();
@@ -1026,6 +1325,7 @@ private void SaveServerConfigs()
     catch { }
 
             _client = CreateDiscordClient();
+            VoiceChannelCommands.SetClient(_client);
             VampireRollChannelPublisher.Configure(_client);
             VampireSheetChannelPublisher.Configure(_client);
             _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
@@ -1067,15 +1367,66 @@ private void SaveServerConfigs()
     _telegramNotifier,
     _eventAnnouncementStore,
     _eventNotifications!);
-    _eventOpsOrchestrator.OnCreatedAsync = e => _eventAnnouncer!.AnnounceCreatedAsync(e);
-    _eventOpsOrchestrator.OnUpdatedAsync = (current, previous) => _eventAnnouncer!.AnnounceUpdatedAsync(default, current);
-    _eventOpsOrchestrator.OnStartedAsync = e => _eventAnnouncer!.AnnounceStatusChangedAsync(e, "started");
-    _eventOpsOrchestrator.OnCancelledAsync = e => _eventAnnouncer!.AnnounceStatusChangedAsync(e, "cancelled");
-    _eventOpsOrchestrator.OnCompletedAsync = e => _eventAnnouncer!.AnnounceStatusChangedAsync(e, "completed");
+    _eventOpsOrchestrator.OnCreatedAsync = AnnouncerOnCreatedAsync;
+        // 🩹 event-update-delegate-wipe: OnUpdatedAsync здесь НЕ назначаем. Раньше
+        // `= AnnouncerOnUpdatedAsync` (с default-кэшем) стоял в ините, а
+        // OnGuildScheduledEventUpdated на каждом gateway-апдейте перезаписывал
+        // multicast лямбдой `= (…, previous) => AnnounceUpdatedAsync(capturedBefore, …)`.
+        // В обоих случаях вытирался ВЕСЬ multicast — включая
+        // Lifecycle.HandleUpdatedAsync, добавленный через Attach (+=). По логам прода
+        // 2026-10-25: при переносе события (op=Updated) ScheduleReminder1h не
+        // вызывался вовсе, reminder1h уехал по старому времени (13:00Z) после того,
+        // как старт перенесли на новую дату (10:57:09 op=Updated, отправка 13:00:00).
+        // Теперь анонс при Updated вызывается явно в OnGuildScheduledEventUpdated
+        // (с настоящим before-кэшем), multicast-подписка Lifecycle сохраняется.
+        _eventOpsOrchestrator.OnStartedAsync = AnnouncerOnStartedAsync;
+    // ВАЖНО: Announcer назначается первым (=), а Lifecycle подключается ПОСЛЕ через +=.
+    // Тогда multicast-делегат = [Announcer → Lifecycle]. Announcer успевает
+    // проставить LastUpdatedMark и сохранить запись, потом Lifecycle читает её и
+    // планирует cleanup24h. Если Lifecycle вызвался бы раньше — store.TryGet вернул
+    // бы ещё-не-обновлённую запись и таймер бы не встал.
+        _eventOpsOrchestrator.OnCancelledAsync = AnnouncerOnCancelledAsync;
+        _eventOpsOrchestrator.OnCompletedAsync = AnnouncerOnCompletedAsync;
 
-    _webDashboard = new WebDashboardService(
-    host: "0.0.0.0",
-    port: 5057,
+    // EventOpsLifecycleService — отложенные напоминания и автоудаление анонсов.
+    // Подключается к тому же оркестратору (его хэндлеры добавляются ПОСЛЕ базовых).
+    _eventOpsLifecycle = new RPBot.EventOps.EventOpsLifecycleService(
+        _eventAnnouncementStore,
+        () => _client!,
+        _telegramNotifier,
+        _eventNotifications!,
+        () => _serverConfigs!);
+    _eventOpsLifecycle.Attach(_eventOpsOrchestrator);
+
+        // 🩹 safeinvoke-lambda-name: раньше OnCreatedAsync/OnUpdatedAsync/...
+        // назначались лямбдами `e => _eventAnnouncer!.AnnounceCreatedAsync(e)`.
+        // Multicast `GetInvocationList()` в EventOpsOrchestrator.SafeInvokeAsync
+        // логирует `single.Method.DeclaringType.Name.single.Method.Name` —
+        // для лямбды это `<<>c__DisplayClass…>`, в логах полная муть.
+        // Теперь подписчики — локальные функции с человеко-читаемыми именами:
+        //   AnnouncerOnCreatedAsync / AnnouncerOnUpdatedAsync / ...
+        //   (методы добавлены рядом с OnGuildScheduledEventCreated).
+        // Orchestrator для остальных подписчиков выводит их Method.Name.
+        // Для Lifecycle подписчиков он работает так же (HandleCreatedAsync/HandleUpdatedAsync/...),
+        // потому что Attach делает += на методы напрямую.
+
+        // Порт дашборда: по умолчанию 5057, переопределяется переменной окружения
+        // RPBOT_WEB_PORT (нужно, чтобы тест-инстансы не спорили с продом за порт).
+        var webDashboardPort = int.TryParse(
+            Environment.GetEnvironmentVariable("RPBOT_WEB_PORT"),
+            out var parsedWebPort) && parsedWebPort is > 0 and <= 65535
+        ? parsedWebPort : 5057;
+
+    BotLogger.Info(LogCategory.System, $"[WebDashboard] Program constructor: создаю web dashboard на 0.0.0.0:{webDashboardPort} (платформа={(OperatingSystem.IsWindows() ? "Windows → WebDashboardService/HttpListener" : "Linux → WebDashboardHost/Kestrel")})");
+        // ✅ Linux-деплой использует WebDashboardHost (Kestrel) — HttpListener в .NET 8 на Linux
+        // имеет хронические баги (ErrorCode=400 на loopback-префиксах, ломаный Authorization) и
+        // требует root для не-loopback. Kestrel корректно работает на 127.0.0.1 без urlacl.
+        // На Windows продолжает использоваться WebDashboardService (HttpListener) — там Kestrel не нужен.
+        if (OperatingSystem.IsWindows())
+        {
+            _webDashboard = new WebDashboardService(
+            host: "0.0.0.0",
+    port: webDashboardPort,
     healthProvider: () => new
     {
     Connected = _client?.ConnectionState == ConnectionState.Connected,
@@ -1115,7 +1466,12 @@ private void SaveServerConfigs()
             }
             }
             catch { }
-        return g.Value.Values.Select(s => new
+        // ✅ Завершённая сессия исчезает из дашборда через 24ч после конца
+        // (тот же срок, что и cleanup анонса события). Активные/на паузе — всегда.
+        var stoppedCutoff = DateTime.Now.AddHours(-24);
+        return g.Value.Values
+        .Where(s => !s.IsStopped || (s.EndTime ?? s.StartTime) > stoppedCutoff)
+        .Select(s => new
         {
         s.SessionId,
         GuildId = g.Key,
@@ -1147,26 +1503,40 @@ private void SaveServerConfigs()
         if (_eventAnnouncementStore == null) return "event announcements not ready";
         try
         {
-        var entries = _eventAnnouncementStore.GetEntriesSnapshot();
         var client = _client;
+        // Финальные записи скрываются из дашборда через 24ч (как cleanup анонса);
+        // сам store не трогаем.
+        var entries = _eventAnnouncementStore.GetEntriesSnapshot()
+        .Where(e => !IsEventRecordExpired(e, GetEventStatusLabel(e)))
+        .ToList();
         return entries.Select(e =>
         {
             SocketGuild? g = null;
             try { g = client?.GetGuild(e.GuildId); } catch { }
-            // Локализованная подпись статуса: берём из LastUpdatedMark («▶️ Событие началось: 12.08.2026 14:00»),
-            // оставляя только первую часть строки (смайл + статус) — без даты, она выводится отдельно.
-            string? statusLabel = null;
-            if (!string.IsNullOrEmpty(e.LastUpdatedMark))
-            {
-            var mark = e.LastUpdatedMark!;
-            var colon = mark.IndexOf(':');
-            statusLabel = colon > 0 ? mark.Substring(0, colon).Trim() : mark;
-            }
+            string? statusLabel = GetEventStatusLabel(e);
             string? whenMsk = null;
             try
             {
             if (e.LastStartTimeUtc.HasValue)
             whenMsk = e.LastStartTimeUtc.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
+            } catch { }
+            string? channelName = null;
+            if (e.LastChannelId.HasValue)
+            {
+            try { channelName = g?.GetChannel(e.LastChannelId.Value)?.Name; } catch { }
+            }
+            DateTimeOffset? actualStart = e.ActualStartTimeUtc;
+            DateTimeOffset? endedAt = e.CompletedAtUtc ?? e.CancelledAtUtc;
+            DateTimeOffset endRef = endedAt ?? ((statusLabel == "Завершено" || statusLabel == "Отменено") ? e.LastUpdatedAtUtc : DateTimeOffset.Now);
+            string? activeTime = actualStart.HasValue && endRef >= actualStart.Value ? FormatActiveTimeRu(endRef - actualStart.Value) : null;
+            string? actualStartMsk = null;
+            string? endedMsk = null;
+            try
+            {
+            if (actualStart.HasValue)
+            actualStartMsk = actualStart.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
+            if (endedAt.HasValue)
+            endedMsk = endedAt.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
             } catch { }
             return new
             {
@@ -1176,11 +1546,18 @@ private void SaveServerConfigs()
                 Name = e.LastName ?? "(без названия)",
                 Description = e.LastDescription,
                 StartsAtMsk = whenMsk,
+                ActualStartMsk = actualStartMsk,
+                EndedMsk = endedMsk,
+                ActiveTime = activeTime,
                 Location = e.LastLocation,
+                ChannelName = channelName,
                 ChannelId = e.LastChannelId,
                 CoverImageUrl = e.LastCoverImageUrl,
                 StatusLabel = statusLabel,
                 LastUpdatedAtUtc = e.LastUpdatedAtUtc,
+                PlannedStartUtc = e.LastStartTimeUtc,
+                ActualStartUtc = e.ActualStartTimeUtc,
+                EndedUtc = endedAt,
             };
         }).ToList();
         }
@@ -1271,11 +1648,221 @@ private void SaveServerConfigs()
     catch (Exception ex) { checks.Add(new { Name = "Текстовые блоки (Pastes.txt)", Healthy = false, Message = ex.Message }); }
     return checks;
     });
-    _webDashboard.Start();
+        }
+        else
+        {
+        // ───── Linux-ветка (VPS-деплой) ─────
+        // Kestrel-реализация WebDashboardHost. Сигнатура конструктора совпадает с
+        // WebDashboardService 1:1 (тот же набор Func-провайдеров), поэтому мы
+        // дублируем только список аргументов. Если меняется состав провайдеров —
+        // синхронизируй обе ветки.
+        _webDashboard = new WebDashboardHost(
+        host: "0.0.0.0",
+        port: webDashboardPort,
+        healthProvider: () => new
+        {
+        Connected = _client?.ConnectionState == ConnectionState.Connected,
+        Guilds = _client?.Guilds?.Count ?? 0,
+        StartupType = GetStartupTypeDisplay(),
+        UtcNow = DateTimeOffset.UtcNow,
+        Version = BotVersion,
+        Uptime = DateTimeOffset.UtcNow - _startupTimeUtc,
+        },
+        serverConfigsProvider: () => _serverConfigs!,
+        sessionsProvider: () =>
+            {
+            var client = _client;
+            return GameSessionCommands._sessions
+            .ToDictionary(
+            g => g.Key,
+            g =>
+            {
+                SocketGuild? sguild = null;
+                try { sguild = client?.GetGuild(g.Key); } catch { }
+                var guildName = sguild?.Name;
+                // ✅ Завершённая сессия исчезает из дашборда через 24ч после конца
+                // (тот же срок, что и cleanup анонса события). Активные/на паузе — всегда.
+                var stoppedCutoff = DateTime.Now.AddHours(-24);
+                return g.Value.Values
+                .Where(s => !s.IsStopped || (s.EndTime ?? s.StartTime) > stoppedCutoff)
+                .Select(s => new
+                {
+                s.SessionId,
+                GuildId = g.Key,
+                GuildName = guildName,
+                Name = s.GameName,
+                Status = s.IsStopped ? "завершена" : (s.IsPaused ? "на паузе" : "активна"),
+                RollCollecting = !s.IsStopped && !s.IsPaused && s.TrackRolls,
+                RollsCount = s.Rolls?.Count ?? 0,
+                CreatedAt = s.StartTime,
+                LeaderId = s.MasterId,
+                MasterName = s.MasterName,
+                }).ToList();
+            });
+            },
+            eventsProvider: () =>
+            {
+            if (_eventAnnouncementStore == null) return "event announcements not ready";
+            try
+            {
+            var client = _client;
+            // Финальные записи скрываются из дашборда через 24ч (как cleanup анонса);
+            // сам store не трогаем.
+            var entries = _eventAnnouncementStore.GetEntriesSnapshot()
+            .Where(e => !IsEventRecordExpired(e, GetEventStatusLabel(e)))
+            .ToList();
+            return entries.Select(e =>
+            {
+                SocketGuild? g = null;
+                try { g = client?.GetGuild(e.GuildId); } catch { }
+                string? statusLabel = GetEventStatusLabel(e);
+                string? whenMsk = null;
+                try
+                {
+                if (e.LastStartTimeUtc.HasValue)
+                whenMsk = e.LastStartTimeUtc.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
+                } catch { }
+                string? channelName = null;
+                if (e.LastChannelId.HasValue)
+                {
+                try { channelName = g?.GetChannel(e.LastChannelId.Value)?.Name; } catch { }
+                }
+                DateTimeOffset? actualStart = e.ActualStartTimeUtc;
+                DateTimeOffset? endedAt = e.CompletedAtUtc ?? e.CancelledAtUtc;
+                DateTimeOffset endRef = endedAt ?? ((statusLabel == "Завершено" || statusLabel == "Отменено") ? e.LastUpdatedAtUtc : DateTimeOffset.Now);
+                string? activeTime = actualStart.HasValue && endRef >= actualStart.Value ? FormatActiveTimeRu(endRef - actualStart.Value) : null;
+                string? actualStartMsk = null;
+                string? endedMsk = null;
+                try
+                {
+                if (actualStart.HasValue)
+                actualStartMsk = actualStart.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
+                if (endedAt.HasValue)
+                endedMsk = endedAt.Value.UtcDateTime.AddHours(3).ToString("dd.MM.yyyy HH:mm");
+                } catch { }
+                return new
+                {
+                    GuildId = e.GuildId,
+                    GuildName = g?.Name,
+                    EventId = e.EventId,
+                    Name = e.LastName ?? "(без названия)",
+                    Description = e.LastDescription,
+                    StartsAtMsk = whenMsk,
+                    ActualStartMsk = actualStartMsk,
+                    EndedMsk = endedMsk,
+                    ActiveTime = activeTime,
+                    Location = e.LastLocation,
+                    ChannelName = channelName,
+                    ChannelId = e.LastChannelId,
+                    CoverImageUrl = e.LastCoverImageUrl,
+                    StatusLabel = statusLabel,
+                    LastUpdatedAtUtc = e.LastUpdatedAtUtc,
+                    PlannedStartUtc = e.LastStartTimeUtc,
+                    ActualStartUtc = e.ActualStartTimeUtc,
+                    EndedUtc = endedAt,
+                };
+            }).ToList();
+            }
+            catch (Exception ex) { return ex.Message; }
+            },
+        clientProvider: () => _client,
+        rollsTodayProvider: () => _rollsTodayCount,
+        activeSessionsProvider: () => GameSessionCommands._sessions.Sum(g => g.Value.Count(s => !s.Value.IsPaused)),
+        chatMessagesTodayProvider: () => _chatMessagesTodayCount,
+        usersInVoiceProvider: () => _usersInVoiceCount,
+        activityProvider: () => GetActivityBuckets(),
+        versionProvider: () => BotVersion,
+        uptimeProvider: () => DateTimeOffset.UtcNow - _startupTimeUtc,
+        systemsProvider: () =>
+        {
+        var checks = new List<object>();
+        try { checks.Add(new { Name = "Discord Gateway",  Healthy = _client?.ConnectionState == Discord.ConnectionState.Connected, Kind = (_client?.ConnectionState == Discord.ConnectionState.Connected) ? "ok" : "err", Message = _client?.ConnectionState == Discord.ConnectionState.Connected ? $"Подключено ({_client.Latency} мс)" : $"Не подключено ({_client?.ConnectionState})" }); } catch { }
+        try { var guildsCount = _client?.Guilds?.Count ?? 0; checks.Add(new { Name = "Серверы Discord", Healthy = guildsCount > 0, Kind = guildsCount > 0 ? "ok" : "err", Message = guildsCount > 0 ? $"Доступно: {guildsCount}" : "Нет доступных серверов" }); } catch { }
+        try { var cfgN = _serverConfigs?.Count ?? 0; checks.Add(new { Name = "Конфигурация", Healthy = cfgN > 0, Kind = cfgN > 0 ? "ok" : "err", Message = cfgN > 0 ? $"Настроено: {cfgN}" : "Нет настроенных серверов" }); } catch { }
+        try
+        {
+            var predEnabled = _serverConfigs?.Values?.Count(c => c.PredictionsEnabled) ?? 0;
+            checks.Add(new { Name = "Прогнозы", Healthy = predEnabled > 0, Kind = predEnabled > 0 ? "ok" : "mute", Message = predEnabled > 0 ? $"Включены на {predEnabled} серверах" : "Не включены ни на одном сервере" });
+        }
+        catch { }
+        try
+        {
+            if (_telegramNotifier != null)
+            {
+            var probes = new List<string>();
+            foreach (var kvp in _serverConfigs ?? new Dictionary<ulong, ServerConfig>())
+            {
+            if (!kvp.Value.TelegramEnabled) continue;
+                var r = _telegramNotifier.ProbeAsync(kvp.Key).GetAwaiter().GetResult();
+            probes.Add($"{kvp.Key}: {(r.Success ? "OK" : r.Message)}");
+            }
+                var ok = probes.Count > 0 && probes.All(s => s.EndsWith("OK"));
+            checks.Add(new { Name = "Telegram", Healthy = ok, Kind = ok ? "ok" : (probes.Count == 0 ? "mute" : "err"), Message = probes.Count > 0 ? string.Join("\n", probes) : "Telegram-интеграция выключена на всех серверах" });
+            }
+            else
+            {
+            checks.Add(new { Name = "Telegram", Healthy = false, Kind = "mute", Message = "Telegram-нотификатор отключён в конфиге" });
+            }
+        }
+        catch (Exception ex) { checks.Add(new { Name = "Telegram", Healthy = false, Kind = "err", Message = ex.Message }); }
+        try { checks.Add(new { Name = "Голосовые поинты", Healthy = _voicePointsService != null, Kind = (_voicePointsService != null) ? "ok" : "err", Message = _voicePointsService != null ? "OK" : "Сервис не инициализирован" }); } catch { }
+        try { checks.Add(new { Name = "Хранилище поинтов", Healthy = _pointsService != null, Kind = (_pointsService != null) ? "ok" : "err", Message = _pointsService != null ? "OK" : "Сервис не инициализирован" }); } catch { }
+        try
+        {
+            if (_googleSheetsService == null)
+            {
+            checks.Add(new { Name = "Google Sheets", Healthy = false, Kind = "mute", Message = "Отключено (google_credentials.json не задан)" });
+            }
+            else
+            {
+            var probe = _googleSheetsService.ProbeAsync().GetAwaiter().GetResult();
+            checks.Add(new { Name = "Google Sheets", Healthy = probe.Success, Kind = probe.Success ? "ok" : "err", Message = probe.Message });
+            }
+        }
+        catch (Exception ex) { checks.Add(new { Name = "Google Sheets", Healthy = false, Kind = "err", Message = ex.Message }); }
+        try
+        {
+            if (_lavalinkService == null)
+            {
+            checks.Add(new { Name = "Музыка (Lavalink)", Healthy = false, Kind = "mute", Message = "Отключено (Music.Enabled=false)" });
+            }
+            else
+            {
+            var probeErr = _lavalinkService.ProbeAsync().GetAwaiter().GetResult();
+            var procOk = string.IsNullOrEmpty(probeErr);
+            checks.Add(new { Name = "Музыка (Lavalink)", Healthy = procOk, Kind = procOk ? "ok" : "err", Message = procOk ? $"Отвечает на {_config!.Music.Host}:{_config!.Music.Port}/version" : $"Не отвечает: {probeErr}" });
+            }
+        }
+        catch (Exception ex) { checks.Add(new { Name = "Музыка (Lavalink)", Healthy = false, Kind = "err", Message = ex.Message }); }
+        try
+        {
+            var loaded = _textBlocks?.Count ?? 0;
+            var kind = loaded > 0 ? "ok" : "info";
+            checks.Add(new { Name = "Текстовые блоки (Pastes.txt)", Healthy = loaded > 0, Kind = kind, Message = loaded > 0 ? $"Загружено {loaded} шаблонов" : "Файл отсутствует — шаблоны пустые (не критично)" });
+        }
+        catch (Exception ex) { checks.Add(new { Name = "Текстовые блоки (Pastes.txt)", Healthy = false, Message = ex.Message }); }
+        return checks;
+        });
+        }
+        BotLogger.Info(LogCategory.System, "[WebDashboard] Program constructor: вызываю _webDashboard.Start()");
+    try
+    {
+        _webDashboard.Start();
+        BotLogger.Info(LogCategory.System, "[WebDashboard] Program constructor: _webDashboard.Start() вернул управление");
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Error(LogCategory.System,
+            $"[WebDashboard] Program constructor: _webDashboard.Start() БРОСИЛ исключение: {ex.GetType().Name}: {ex.Message}");
+        BotLogger.Error(LogCategory.System, $"[WebDashboard] Stack: {ex.StackTrace}");
+        throw;
+    }
 
     _googleSheetsService = GoogleSheetsService.TryCreate(_config!);
     if (_googleSheetsService != null)
     _googleSheetsService.LogSink = msg => BotLogger.Info(LogCategory.Sheets, msg);
+    if (_googleSheetsService != null)
+    _googleSheetsService.WarnSink = msg => BotLogger.Warn(LogCategory.Sheets, msg);
 
     // Сервисы для костяшек
     var pointsPath = BotConfig.ResolvePath(Path.Combine(BotConfig.DataFolderName, "points.json"));
@@ -1287,8 +1874,7 @@ private void SaveServerConfigs()
     _pointsUserIndex = new PointsUserIndex(pointsUsersPath);
     _pointsUserIndex.LoadAsync().GetAwaiter().GetResult();
 
-    var predictionsLogPath = BotConfig.ResolvePath(Path.Combine(_config!.LogDirectory ?? "Logs", "predictions.log"));
-    _predictionService = new PredictionService(_client!, _pointsService, predictionsLogPath);
+    _predictionService = new PredictionService(_client!, _pointsService);
         // ✅ R6 fix: подписываемся на resolve/cancel прогноза, чтобы почистить _pendingBetUi
         // для затронутой гильдии (удаляем «висящие» кнопки «Продолжить»).
         if (_predictionService != null)
@@ -1305,7 +1891,7 @@ private void SaveServerConfigs()
             // чтобы cleanup осиротевших сессий мог отменить связанный
             // с событием прогноз.
             GameSessionPredictionBridge.PredictionServiceAccessor = () => _predictionService;
-        _voicePointsService = new VoicePointsService(_client!, _pointsService, GetServerConfigInternal, predictionsLogPath);
+        _voicePointsService = new VoicePointsService(_client!, _pointsService, GetServerConfigInternal, IsActiveEventOnChannel);
 
     // Инициализация музыкального сервиса (задел: запуск будет выполнен в OnReady)
     if (_config.Music.Enabled)
@@ -1364,6 +1950,7 @@ private void SaveServerConfigs()
     .AddSingleton<InfoCommands>()
     .AddSingleton<RollDiceCommands>()
     .AddSingleton<GameSessionCommands>()
+    .AddSingleton<VoiceChannelCommands>()
     .AddSingleton<ModerationCommands>();
 
     if (_googleSheetsService != null)
@@ -1484,7 +2071,9 @@ private void SaveServerConfigs()
         private string? _startupReason;
         private StartupType _nextStartupType = StartupType.FirstStart;
         private string? _nextStartupReason;
-        private DateTime _startupTime;
+                /// <summary>Источник текущего старта/рестарта: "console" | "chat" | "scheduler" | "discord" | null.</summary>
+                private string? _startupInitiator;
+                private DateTime _startupTime;
 
         public bool ShouldExit => _shouldExit;
         public bool ShouldRestart => _shouldRestart;
@@ -1520,18 +2109,107 @@ public Task RestartAsync()
     }
 
     /// <summary>
+    /// Подчищает застрявшие *.lock sidecar'ы в Data/. Удаляем только файлы старше 30 мин
+    /// (свежий .lock = живой параллельный процесс, его нельзя трогать). Безопасно даже
+    /// если файл лежит легитимно — после 30 мин простоя считаем процесс мёртвым.
+    /// </summary>
+    public static void CleanupStaleSidecarLocks()
+    {
+        try
+        {
+            var dataDir = BotConfig.ResolvePath(BotConfig.DataFolderName);
+            if (!Directory.Exists(dataDir)) return;
+
+            var nowUtc = DateTimeOffset.UtcNow;
+            var staleThreshold = TimeSpan.FromMinutes(30);
+            int removed = 0;
+            foreach (var lockPath in Directory.EnumerateFiles(dataDir, "*.lock", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var info = new FileInfo(lockPath);
+                    if (nowUtc - info.LastWriteTimeUtc < staleThreshold) continue;
+
+                    // На всякий случай: проверяем, не держит ли файл кто-то прямо сейчас.
+                    // Если занят — кто-то живой, пропускаем. Иначе удаляем.
+                    using (var probe = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite,
+                                                       FileShare.None, 0, FileOptions.DeleteOnClose))
+                    {
+                        // Если мы смогли открыть с FileShare.None — значит никто другой не держит.
+                        // Dispose закроет; DeleteOnClose удалит файл.
+                    }
+                    removed++;
+                }
+                catch (IOException)
+                {
+                    // Занят другим процессом — пропускаем, он живой.
+                }
+                catch { }
+            }
+            if (removed > 0)
+            {
+                BotLogger.Warn(LogCategory.System,
+                    $"[Program] CleanupStaleSidecarLocks: удалено {removed} застрявших *.lock старше 30 мин в {dataDir}");
+            }
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.System,
+                $"[Program] CleanupStaleSidecarLocks: ошибка обхода: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Снимает флаг «идёт рестарт» после успешного Ready.
-    /// Вызывается из PredictionService.
+    /// Вызывается из PredictionService и OnReady.
     /// </summary>
     public static void ClearRestartPendingFlag()
     {
-    try
-    {
         var path = BotConfig.ResolvePath(Path.Combine(BotConfig.DataFolderName, ".restart_pending"));
-        if (File.Exists(path)) File.Delete(path);
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
+            catch (Exception ex)
+            {
+                // 🩹 prod-sidecar-stuck: раньше проглатывали молча, и если файл
+                // был занят другим процессом (например, параллельной dev-машиной
+                // или антивирусом), он висел вечно. Теперь ретраим 3 раза и
+                // логируем, если так и не получилось.
+                if (attempt == 3)
+                {
+                    BotLogger.Warn(LogCategory.System,
+                        $"[Program] ClearRestartPendingFlag: не удалось удалить {path} после 3 попыток: {ex.GetType().Name}: {ex.Message}");
+                }
+                else
+                {
+                    try { Thread.Sleep(200); } catch { }
+                }
+            }
+        }
     }
-    catch { /* ignore */ }
-    }
+
+                    /// <summary>
+                    /// Снимает одноразовый флаг «запрошен полный старт» (.full_start_request).
+                    /// Создаётся вручную или через env RPBOT_FULL_START=1, чтобы при следующем запуске
+                    /// бот прошёл полную регистрацию команд (StartupType=FirstStart).
+                    /// </summary>
+                    public static void ClearFullStartRequestFlag()
+                    {
+                        try
+                        {
+                            var path = BotConfig.ResolvePath(Path.Combine(BotConfig.DataFolderName, ".full_start_request"));
+                            if (File.Exists(path)) File.Delete(path);
+                        }
+                        catch (Exception ex)
+                        {
+                            BotLogger.Warn(LogCategory.System,
+                                $"[Program] ClearFullStartRequestFlag: не удалось удалить файл: {ex.GetType().Name}: {ex.Message}");
+                        }
+                    }
 
         private async Task RestartWithReasonAsync(string initiator, string reason)
         {
@@ -1541,6 +2219,11 @@ public Task RestartAsync()
 
         // Останавливаем планировщик, чтобы он не сработал повторно во время выключения
         StopDailyRestartScheduler();
+
+        // Persistence-flush fix: гасим и луп флаша — новый инстанс после рестарта
+        // поднимет свой, а старый не должен доживать до Dispose.
+        StopPersistenceFlushLoop();
+        StopTelegramMirrorService();
 
         // ✅ Bug 6 / Round 7-A2: сообщаем PredictionService, что это restart, а не offline.
         WriteRestartPendingFlag();
@@ -1581,9 +2264,10 @@ public Task RestartAsync()
     _shouldExit = true;
     _currentStartupType = StartupType.Restart;
     _startupReason = reason;
-    _nextStartupType = StartupType.Restart;
-    _nextStartupReason = _startupReason;
-    _statusNotifier?.SetStartupContext(StartupType.Restart, _startupReason);
+        _startupInitiator = initiator;
+        _nextStartupType = StartupType.Restart;
+        _nextStartupReason = _startupReason;
+        _statusNotifier?.SetStartupContext(StartupType.Restart, _startupReason);
     _reconnectionService?.Shutdown();
 
     // При ежедневной перезагрузке — очищаем висящие сессии со статистикой
@@ -1655,6 +2339,9 @@ private async Task StopInternalAsync(string initiator, string startupLogMessage,
         StopDailyRestartScheduler();
         _reconnectionService?.Shutdown();
 
+        // Останавливаем планировщик суточных папок логов
+        try { _logDayRollover?.Dispose(); _logDayRollover = null; } catch { }
+
         // Отменяем фоновый мониторинг
         try { _backgroundMonitoringCts?.Cancel(); } catch { }
 
@@ -1713,15 +2400,28 @@ public async Task GracefulShutdownAsync(string reason)
 
         try { _backgroundMonitoringCts?.Cancel(); } catch { }
         StopDailyRestartScheduler();
+                StopPersistenceFlushLoop();
+                StopTelegramMirrorService();
 
-    try { _reconnectionService?.Shutdown(); } catch { }
+            try { _reconnectionService?.Shutdown(); } catch { }
 
-    try { if (_webDashboard != null) await _webDashboard.StopAsync(); } catch { }
-    try { _webDashboard?.Dispose(); } catch { }
-    _webDashboard = null;
+                        // ✅ Persistence-fix: синхронный флаш рантайм-сторов на shutdown,
+                        // чтобы Ctrl+C / SIGTERM / logoff не теряли финальное состояние.
+                        try { await GameSessionCommands.SaveSessionsAsync().ConfigureAwait(false); } catch { }
+                        try { if (_pointsService != null) await _pointsService.SaveAsync().ConfigureAwait(false); } catch { }
+                        try { if (_predictionService != null) _predictionService.Shutdown(); } catch { }
 
-    try { if (_ui != null && _uiStarted) { _ui.Dispose(); _ui = null; _uiStarted = false; } } catch { }
-}
+                        // Race-points-fix: останавливаем VoicePointsService до финального сейва,
+                        // чтобы пер-юзер-лупы не добавили начисления уже после сохранения и не
+                        // остались жить с умирающим инстансом сервиса (источник гонки points.json).
+                        try { _voicePointsService?.Shutdown(); _voicePointsService = null; } catch { }
+
+            try { if (_webDashboard != null) await _webDashboard.StopAsync(); } catch { }
+            try { _webDashboard?.Dispose(); } catch { }
+            _webDashboard = null;
+
+            try { if (_ui != null && _uiStarted) { _ui.Dispose(); _ui = null; _uiStarted = false; } } catch { }
+        }
 
 private void StartDailyRestartScheduler()
 {
@@ -1741,6 +2441,104 @@ private void StopDailyRestartScheduler()
     try { _dailyRestartCts?.Cancel(); } catch { }
     try { _dailyRestartCts?.Dispose(); } catch { }
     _dailyRestartCts = null;
+}
+
+// ✅ Persistence-fix: периодический флаш runtime-сторов каждые 5 минут
+// как страховка от kill/BSOD между изменениями и fire-and-forget записью.
+private CancellationTokenSource? _persistenceFlushCts;
+private Task? _persistenceFlushTask;
+
+private void StartPersistenceFlushLoop()
+{
+    if (_persistenceFlushTask != null && !_persistenceFlushTask.IsCompleted) return;
+    StopPersistenceFlushLoop();
+    _persistenceFlushCts = new CancellationTokenSource();
+    _persistenceFlushTask = Task.Run(() => PersistenceFlushLoopAsync(_persistenceFlushCts.Token));
+}
+
+private void StopPersistenceFlushLoop()
+{
+    try { _persistenceFlushCts?.Cancel(); } catch { }
+    try { _persistenceFlushCts?.Dispose(); } catch { }
+    _persistenceFlushCts = null;
+    // Сбрасываем ссылку на задачу: сразу после Cancel IsCompleted ещё false (Delay
+    // не успел выбросить OperationCanceledException), и guard в Start-методе со
+    // старой ссылкой решил бы, что луп ещё жив, и не поднял новый.
+    _persistenceFlushTask = null;
+}
+
+// ✅ TG-mirror: дублирование постов Telegram-канала в Discord (кроме анонсов бота).
+private TelegramMirrorService? _telegramMirrorService;
+private CancellationTokenSource? _telegramMirrorCts;
+private Task? _telegramMirrorTask;
+
+private void StartTelegramMirrorService()
+{
+    if (_telegramMirrorTask != null && !_telegramMirrorTask.IsCompleted) return;
+    StopTelegramMirrorService();
+    _telegramMirrorCts = new CancellationTokenSource();
+    // Сервис сам собирает цели каждый цикл через делегат: включение зеркала
+    // в /settings на новом сервере подхватывается без рестарта бота.
+    var service = new TelegramMirrorService(_client!, CollectMirrorTargets, GetBotToken());
+    _telegramMirrorService = service;
+    _telegramMirrorTask = Task.Run(() => service.RunAsync(_telegramMirrorCts.Token));
+}
+
+private void StopTelegramMirrorService()
+{
+    try { _telegramMirrorCts?.Cancel(); } catch { }
+    try { _telegramMirrorCts?.Dispose(); } catch { }
+    _telegramMirrorCts = null;
+    try { _telegramMirrorService?.Dispose(); } catch { }
+    _telegramMirrorService = null;
+    // По образцу StopPersistenceFlushLoop: чистим ссылку, т.к. сразу после Cancel
+    // IsCompleted ещё false и guard в Start-методе счесть луп живым.
+    _telegramMirrorTask = null;
+}
+
+/// <summary>Цели зеркала по всем серверам: включённое зеркало + ТГ-данные + Discord-канал приёма.</summary>
+private IReadOnlyList<TelegramMirrorService.MirrorTarget> CollectMirrorTargets()
+{
+    var targets = new List<TelegramMirrorService.MirrorTarget>();
+    foreach (var kvp in _serverConfigs)
+    {
+        var cfg = kvp.Value;
+        if (!cfg.TelegramMirrorEnabled) continue;
+        targets.Add(new TelegramMirrorService.MirrorTarget(
+            kvp.Key,
+            cfg.TelegramBotToken ?? "",
+            cfg.TelegramChatId,
+            cfg.TelegramMirrorChannelID,
+            cfg.TelegramMirrorLink));
+    }
+    return targets;
+}
+
+private async Task PersistenceFlushLoopAsync(CancellationToken ct)
+{
+    try
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                _ = GameSessionCommands.SaveSessionsAsync();
+                if (_pointsService != null)
+                    _ = _pointsService.SaveAsync();
+            }
+            catch (Exception ex)
+            {
+                try { await LogStartup($"[PersistLoop] {ex.GetType().Name}: {ex.Message}"); } catch { }
+            }
+
+            await Task.Delay(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
+        }
+    }
+    catch (TaskCanceledException) { /* нормальный shutdown */ }
+    catch (Exception ex)
+    {
+        try { await LogStartup($"[PersistLoop] {ex.GetType().Name}: {ex.Message}"); } catch { }
+    }
 }
 
 private async Task DailyRestartLoopAsync(CancellationToken ct)
@@ -1980,12 +2778,40 @@ public Task ReloadServerConfigsAsync()
                     if (toggle.HasValue) sconfig.RollPicturesEnabled = toggle.Value;
                     else if (!string.IsNullOrWhiteSpace(value) && bool.TryParse(value, out var rp)) sconfig.RollPicturesEnabled = rp;
                     break;
-                case "event_voice_channel":
+                case "tg_mirror_channel":
                     {
-                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value, requireVoice: true);
-                        if (resolved.HasValue) sconfig.EventVoiceChannelID = resolved.Value;
+                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
+                        if (resolved.HasValue) sconfig.TelegramMirrorChannelID = resolved.Value;
                     }
                     break;
+                case "tg_mirror_link":
+                    {
+                        var link = (value ?? "").Trim();
+                        if (link.Length > 0 && (!Uri.TryCreate(link, UriKind.Absolute, out var linkUri) ||
+                                                (linkUri.Scheme != "http" && linkUri.Scheme != "https")))
+                        {
+                            _ = LogInfo($"tg_mirror_link: не сохранено — ожидается абсолютная ссылка http(s)://..., получено '{link}'.");
+                            break;
+                        }
+                        sconfig.TelegramMirrorLink = link.Length == 0 ? null : link;
+                    }
+                    break;
+                case "tg_mirror":
+                    if (toggle.HasValue) sconfig.TelegramMirrorEnabled = toggle.Value;
+                    else if (!string.IsNullOrWhiteSpace(value) && bool.TryParse(value, out var tm)) sconfig.TelegramMirrorEnabled = tm;
+                    break;
+                case "voice_room_commands":
+                    // Фича убрана (Discord 20001): ключ игнорируется, "clear"/"default"-поведение не действует.
+                    break;
+                    break;
+                case "event_voice_channel":
+                #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated setter, сохраняем для обратной совместимости /config set
+                                    {
+                                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value, requireVoice: true);
+                                        if (resolved.HasValue) sconfig.EventVoiceChannelID = resolved.Value;
+                                    }
+                #pragma warning restore CS0618
+                                    break;
     default:
     break;
     }
@@ -2080,16 +2906,61 @@ public Task ReloadServerConfigsAsync()
 
         public void SetStartupContext(StartupType type, string? reason)
         {
-            _currentStartupType = type;
-            _startupReason = string.IsNullOrWhiteSpace(reason) ? null : reason;
-            _statusNotifier?.SetStartupContext(type, _startupReason);
-        }
+                    SetStartupContext(type, reason, initiator: null);
+                }
+
+                public void SetStartupContext(StartupType type, string? reason, string? initiator)
+                {
+                    _currentStartupType = type;
+                    _startupReason = string.IsNullOrWhiteSpace(reason) ? null : reason;
+                    _startupInitiator = string.IsNullOrWhiteSpace(initiator) ? null : initiator;
+                    _statusNotifier?.SetStartupContext(type, _startupReason);
+                }
 
         static async Task Main(string[] args)
-        {
-            // Гарантированное завершение Lavalink при любом способе остановки (VS Stop, taskkill и т.д.)
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => KillOrphanedLavalink();
-            Console.CancelKeyPress += (_, e) => { e.Cancel = true; KillOrphanedLavalink(); };
+                {
+                    // 🩹 perf: AboveNormal priority — Windows не отдаёт CPU боту фоновым
+                    // процессам (Windows Update, антивирус, OneDrive). При нормальных GC
+                    // паузах в десятки мс это не спасёт, но против микрофризов диспетчера
+                    // (10-50 мс на фоне) — помогает не пропустить Discord ACK.
+                    try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
+
+                    // 🩹 perf: ServicePointManager tweaks. По умолчанию .NET держит только 2
+                    // соединения на хост — это узкое место, когда несколько slash-команд
+                    // приходят параллельно. 50 — типичный рекомендуемый предел.
+                    try
+                    {
+                        System.Net.ServicePointManager.DefaultConnectionLimit = 50;
+                        // Nagle отключаем — маленькие ACK-пакеты не склеиваются и уходят сразу.
+                        System.Net.ServicePointManager.UseNagleAlgorithm = false;
+                        // Expect100Continue добавляет RTT к каждому POST, бесполезно для Discord API.
+                        System.Net.ServicePointManager.Expect100Continue = false;
+                    }
+                    catch { }
+
+                    // 🩹 perf: DNS prewarm. При первом обращении к discord.com через HttpClient
+                    // .NET резолвит DNS синхронно (10-100 мс на холодную систему). Резолвим заранее
+                    // — на свежем процессе, когда бот ещё не принял ни одной команды.
+                    try
+                    {
+                        _ = System.Net.Dns.GetHostAddressesAsync("discord.com");
+                        _ = System.Net.Dns.GetHostAddressesAsync("gateway.discord.gg");
+                        _ = System.Net.Dns.GetHostAddressesAsync("cdn.discordapp.com");
+                    }
+                    catch { }
+
+                    // Гарантированное завершение Lavalink при любом способе остановки (VS Stop, taskkill и т.д.)
+                    // ⚠️ ТОЛЬКО в Windows-режиме (бот сам поднимает Lavalink через StartLavalinkProcessAsync,
+                    //    и должен его убить, иначе останется orphan java-процесс).
+                    // На Linux-деплое Lavalink поднимается отдельным lavalink.service, и KillOrphanedLavalink
+                    // убьёт его при systemctl restart rpbot → следующий rpbot стартанёт без Lavalink и упадёт
+                    // на инициализации музыки (Connection refused).
+                    bool isLinuxDeployment = !OperatingSystem.IsWindows();
+                    if (!isLinuxDeployment)
+                    {
+                        AppDomain.CurrentDomain.ProcessExit += (_, _) => KillOrphanedLavalink();
+                        Console.CancelKeyPress += (_, e) => { e.Cancel = true; KillOrphanedLavalink(); };
+                    }
 
             // Хук на корректную остановку без Environment.Exit — при SIGINT/SIGTERM
             // (taskkill, Ctrl+C, диспетчер задач "Завершить") бот успевает погасить
@@ -2122,6 +2993,68 @@ public Task ReloadServerConfigsAsync()
             int restartCount = 0;
             var pendingStartupType = StartupType.FirstStart;
             string? pendingStartupReason = null;
+
+                        // Политика регистрации команд: регистрируем только при «полном старте».
+                        // Любой рестарт (systemd, ручной, авто) — НЕ трогаем Discord.
+                        // Полный старт запрашивается явно через:
+                        //   1) env RPBOT_FULL_START=1 — для первого деплоя / принудительной перерегистрации;
+                        //   2) файл-флаг {DataFolder}/.full_start_request — удобно для отладки
+                        //      (создаётся вручную, удаляется автоматически после успешного старта).
+                        // Внутрипроцессный рестарт через RestartWithReasonAsync дополнительно
+                        // проставляет .restart_pending — это второй источник истины.
+                        bool isFullStartRequested = false;
+                        try
+                        {
+                            var envFlag = Environment.GetEnvironmentVariable("RPBOT_FULL_START");
+                            if (!string.IsNullOrEmpty(envFlag) && envFlag != "0" && envFlag.ToLowerInvariant() != "false")
+                            {
+                                isFullStartRequested = true;
+                                BotLogger.Info(LogCategory.Boot, "Запрошен полный старт через env RPBOT_FULL_START=1");
+                            }
+                            else
+                            {
+                                var fullStartFlag = BotConfig.ResolvePath(Path.Combine(BotConfig.DataFolderName, ".full_start_request"));
+                                if (File.Exists(fullStartFlag))
+                                {
+                                    isFullStartRequested = true;
+                                    BotLogger.Info(LogCategory.Boot, "Запрошен полный старт через флаг .full_start_request");
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            BotLogger.Warn(LogCategory.Boot,
+                                $"Ошибка проверки полного-старта флага: {ex.GetType().Name}: {ex.Message}");
+                        }
+
+                        // Определяем «FirstStart vs Restart»:
+                        //   - явный запрос полного старта     → FirstStart;
+                        //   - флаг .restart_pending из сессии → Restart (внутрипроцессный рестарт);
+                        //   - иначе                            → Restart (systemd/systemd restart, после первого старта).
+                        try
+                        {
+                            var flagPath = BotConfig.ResolvePath(Path.Combine(BotConfig.DataFolderName, ".restart_pending"));
+                            if (!isFullStartRequested)
+                            {
+                                pendingStartupType = StartupType.Restart;
+                                pendingStartupReason = "Restart после перезапуска процесса";
+                                if (File.Exists(flagPath))
+                                    BotLogger.Info(LogCategory.Boot, "Найден .restart_pending → StartupType = Restart");
+                                else
+                                    BotLogger.Info(LogCategory.Boot, "Дефолт: StartupType = Restart (пропускаем регистрацию команд)");
+                            }
+                            else
+                            {
+                                pendingStartupType = StartupType.FirstStart;
+                                pendingStartupReason = null;
+                                BotLogger.Info(LogCategory.Boot, "Запрошен полный старт → StartupType = FirstStart (регистрация команд)");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            BotLogger.Warn(LogCategory.Boot,
+                                $"Не удалось проверить .restart_pending: {ex.GetType().Name}: {ex.Message}");
+                        }
 
             do
             {
@@ -2305,11 +3238,29 @@ private static BotUI? _ui;
     {
     var logDirRaw = _config?.LogDirectory;
     var logDir = BotConfig.ResolvePath(string.IsNullOrWhiteSpace(logDirRaw) ? "Logs" : logDirRaw);
-    BotLogger.Initialize(logDir, DateTime.Now);
+    // ✅ BotLogger теперь инициализируется раньше — в constructor Program, чтобы логи
+    // WebDashboardService.Start() и других сервисов constructor-уровня не терялись.
+    // Здесь — только ленивый Initialize на случай, если constructor был пропущен
+    // (например, юнит-тест, который не идёт через Program()).
+    if (!_loggerInitialized)
+    {
+        BotLogger.Initialize(logDir, DateTime.Now);
+        _loggerInitialized = true;
+    }
     // Возвращаем строку-маркер: заголовок «=== Бот запускается: … ===»
     // пишется только в run.log (в самом файле), в Logs Panel он не виден,
     // поэтому для пользователя в терминале нужна явная запись отсюда.
     BotLogger.Info(LogCategory.Boot, "=== Бот запускается ===");
+
+    // ✅ Суточные папки логов: планировщик уже запущен в constructor-е Program
+    // сразу после BotLogger.Initialize (см. RunBotAsync preamble). Здесь только
+    // подстраховываемся на случай, если первый Initialize не отработал
+    // (например, тестовый путь выполнения).
+    if (_logDayRollover == null)
+    {
+        _logDayRollover = new LogDayRolloverService(logDir);
+        _logDayRollover.Start();
+    }
 
     _ui = new BotUI(
     _client!,
@@ -2418,8 +3369,10 @@ private static BotUI? _ui;
 
                         // Отписываем ВСЕ обработчики от старого клиента и утилизируем
                         // его ОТДЕЛЬНО от CleanupServices — там это делать поздно.
+                        VoiceChannelCommands.ResetForNewClient();
                         DisposeClientSafely(_client);
                         _client = CreateDiscordClient();
+                        VoiceChannelCommands.SetClient(_client);
                         VampireRollChannelPublisher.Configure(_client);
                         VampireSheetChannelPublisher.Configure(_client);
                         _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
@@ -2441,13 +3394,20 @@ private static BotUI? _ui;
                         // TelegramNotifier не зависит от DiscordSocketClient напрямую, но пересоздаём его
                         // вместе с остальными сервисами при рестарте/реконнекте — на случай "протухшего"
                         // HttpClient или устаревшего замыкания на _serverConfigs.
+                        try { _telegramNotifier?.Dispose(); } catch { }
                         _telegramNotifier = new TelegramNotifier(guildId =>
                         {
                             return _serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var sc) ? sc : null;
                         });
+                                                // ✅ bug-fix: EventAnnouncer._telegramNotifier был readonly,
+                                                // поэтому при реконнекте (или при первом запуске, когда
+                                                // блок if(_client.ConnectionState==Disconnected) сработал)
+                                                // оставался указатель на уже-disposed notifier, и resync на
+                                                // старте падал с ObjectDisposedException на каждой Telegram-публикации.
+                                                _eventAnnouncer?.SetTelegramNotifier(_telegramNotifier);
+                                                _eventOpsLifecycle?.SetTelegramNotifier(_telegramNotifier);
 
-                        var predictionsLogPath = BotConfig.ResolvePath(Path.Combine(_config!.LogDirectory ?? "Logs", "predictions.log"));
-                        _predictionService = new PredictionService(_client!, _pointsService, predictionsLogPath);
+                                                _predictionService = new PredictionService(_client!, _pointsService);
                                                 // ✅ R6 fix: см. первичную инициализацию — обработчики тоже подписываем.
                                                 if (_predictionService != null)
                                                 {
@@ -2461,7 +3421,7 @@ private static BotUI? _ui;
                                                 // чтобы cleanup осиротевших сессий мог отменить связанный
                                                 // с событием прогноз.
                                                 GameSessionPredictionBridge.PredictionServiceAccessor = () => _predictionService;
-                        _voicePointsService = new VoicePointsService(_client!, _pointsService, GetServerConfigInternal, predictionsLogPath);
+                        _voicePointsService = new VoicePointsService(_client!, _pointsService, GetServerConfigInternal, IsActiveEventOnChannel);
                         _reconnectionService.OnDisconnectDetected += OnDisconnectDetected;
                         _reconnectionService.OnReconnectStarted += OnReconnectStarted;
                         _reconnectionService.OnReconnectCompleted += OnReconnectCompleted;
@@ -2486,10 +3446,14 @@ private static BotUI? _ui;
 
                                         // Discord-подписки (Ready/MessageReceived/GuildScheduledEvent*) теперь
                                         // живут в Этапе 2/4: СИНХРОНИЗАЦИЯ — там, где идёт работа с эвентами.
-                                        try
-                                        {
-                                            await _client.LoginAsync(TokenType.Bot, GetBotToken());
-                                            await _client.StartAsync();
+                                                                                // Исключение: OnReady нужен ДО StartAsync, иначе Discord шлёт READY раньше,
+                                                                                // чем мы успеваем подписаться (Ready — одноразовое событие). Двойной
+                                                                                // подписки не будет: SetupDiscordEvents начинается с `_client.Ready -= OnReady`.
+                                                                                _client!.Ready += OnReady;
+                                                                                try
+                                                                                {
+                                                                                    await _client.LoginAsync(TokenType.Bot, GetBotToken());
+                                                                                    await _client.StartAsync();
                                                                                     StartupRenderer.Instance.WriteLine($"Вход выполнен успешно. Состояние: {_client.ConnectionState}, логин: {_client.LoginState}");
 
                                             // PrepareAsync ПОСЛЕ LoginAsync — CurrentUser уже установлен,
@@ -2557,11 +3521,21 @@ private static BotUI? _ui;
         // Ежедневный плановый перезапуск (время задаётся в config.json)
         StartDailyRestartScheduler();
 
-                        // Запускаем фоновый мониторинг (с обёрткой для логирования ошибок)
-                        _backgroundMonitoringCts?.Cancel();
-                        _backgroundMonitoringCts?.Dispose();
-                        _backgroundMonitoringCts = new CancellationTokenSource();
-                        _backgroundMonitoringTask = Task.Run(() => BackgroundMonitoringLoopWrapper(_backgroundMonitoringCts.Token));
+                // ✅ Persistence-fix: периодический флаш runtime-сторов каждые 60с.
+                // Защищает от потери данных при внезапном kill/BSOD/выключении —
+                // даже если fire-and-forget Task.Run(...) от обработчиков не успел
+                // записать, периодический loop гарантирует снимок состояния на диске
+                // с задержкой не более минуты.
+                StartPersistenceFlushLoop();
+
+                // ✅ TG-mirror: фоновый long polling постов Telegram-канала.
+                StartTelegramMirrorService();
+
+                                // Запускаем фоновый мониторинг (с обёрткой для логирования ошибок)
+                                _backgroundMonitoringCts?.Cancel();
+                                _backgroundMonitoringCts?.Dispose();
+                                _backgroundMonitoringCts = new CancellationTokenSource();
+                                _backgroundMonitoringTask = Task.Run(() => BackgroundMonitoringLoopWrapper(_backgroundMonitoringCts.Token));
 
                         while (!_shouldExit)
                         {
@@ -2663,10 +3637,23 @@ private static BotUI? _ui;
 
                 if (_eventOpsOrchestrator != null)
                 {
-                    // Подменяем делегат на лету, чтобы передать beforeCache — иначе теряется previous.
-                    // Само назначение OnUpdatedAsync безопасно: orchestrator не лезет в это поле параллельно.
                     var capturedBefore = before;
-                    _eventOpsOrchestrator.OnUpdatedAsync = (current, previous) => _eventAnnouncer!.AnnounceUpdatedAsync(capturedBefore, current);
+                    // 🩹 event-update-delegate-wipe: анонсер вызывается ЯВНО (с настоящим
+                    // before-кэшем), а не подменой multicast `=`. Подмена стирала
+                    // подписку Lifecycle.HandleUpdatedAsync — reminder1h не перепланировался
+                    // при переносе события (прод 2026-10-25: перенос в 10:57:09,
+                    // напоминание по старому времени ушло в 13:00:00).
+                    if (_eventAnnouncer != null)
+                    {
+                        try
+                        {
+                            await _eventAnnouncer.AnnounceUpdatedAsync(capturedBefore, after);
+                        }
+                        catch (Exception exAnnounce)
+                        {
+                            await LogError($"Ошибка AnnounceUpdatedAsync: {exAnnounce.Message}");
+                        }
+                    }
                     await _eventOpsOrchestrator.HandleUpdatedAsync(after, beforeEvent);
                 }
                 else
@@ -2692,9 +3679,10 @@ private static BotUI? _ui;
                 catch { }
 
                 // ✅ Round 7-C8: отменяем связанный с событием прогноз (если он был создан
-                // во время этого события). Используем CancelPredictionForEventAsync вместо
-                // AutoCancelPredictionOnEventEnd, чтобы не зацепить прогноз, привязанный
-                // к другому событию той же гильдии.
+                // во время этого события). CancelPredictionForEventAsync ищет прогноз по
+                // eventId среди всех активных — это важно в параллельном режиме, когда
+                // на гильдии может одновременно существовать несколько прогнозов в разных
+                // голосовых каналах (по одному на каждое активное событие).
                 if (guildEvent.Guild != null && _predictionService != null)
                 {
                     var (ok, error) = await _predictionService.CancelPredictionForEventAsync(
@@ -2758,9 +3746,10 @@ private static BotUI? _ui;
                 catch { }
 
                 // ✅ Round 7-C8: отменяем связанный с событием прогноз (если он был создан
-                // во время этого события). Используем CancelPredictionForEventAsync вместо
-                // AutoCancelPredictionOnEventEnd, чтобы не зацепить прогноз, привязанный
-                // к другому событию той же гильдии.
+                // во время этого события). CancelPredictionForEventAsync ищет прогноз по
+                // eventId среди всех активных — это важно в параллельном режиме, когда
+                // на гильдии может одновременно существовать несколько прогнозов в разных
+                // голосовых каналах (по одному на каждое активное событие).
                 if (guildEvent.Guild != null && _predictionService != null)
                 {
                     var (ok, error) = await _predictionService.CancelPredictionForEventAsync(
@@ -2784,6 +3773,34 @@ private static BotUI? _ui;
                 await LogError($"Ошибка в OnGuildScheduledEventCompleted: {ex.Message}");
             }
         }
+
+                        // 🩹 safeinvoke-lambda-name: именованные обёртки для multicast-подписчиков
+                        // EventOpsOrchestrator. В логах SafeInvokeAsync печатает Method.Name — для
+                        // лямбд это что-то вроде <<>9__0_0>, для этих методов — человекопонятные
+                        // имена (см. комментарий в Program ctor).
+                        private Task AnnouncerOnCreatedAsync(SocketGuildEvent e)
+                        {
+                            if (_eventAnnouncer == null) return Task.CompletedTask;
+                            return _eventAnnouncer.AnnounceCreatedAsync(e);
+                        }
+
+                        private Task AnnouncerOnStartedAsync(SocketGuildEvent e)
+                        {
+                            if (_eventAnnouncer == null) return Task.CompletedTask;
+                            return _eventAnnouncer.AnnounceStatusChangedAsync(e, "started");
+                        }
+
+                        private Task AnnouncerOnCancelledAsync(SocketGuildEvent e)
+                        {
+                            if (_eventAnnouncer == null) return Task.CompletedTask;
+                            return _eventAnnouncer.AnnounceStatusChangedAsync(e, "cancelled");
+                        }
+
+                        private Task AnnouncerOnCompletedAsync(SocketGuildEvent e)
+                        {
+                            if (_eventAnnouncer == null) return Task.CompletedTask;
+                            return _eventAnnouncer.AnnounceStatusChangedAsync(e, "completed");
+                        }
 
         private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
         {
@@ -2901,41 +3918,6 @@ private static BotUI? _ui;
             catch (Exception ex)
             {
                 BotLogger.Warn(LogCategory.System, $"[MasterGuide] Не удалось сохранить историю отправок: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Автоматическая отмена активного прогноза при завершении/отмене события
-        /// </summary>
-        private async Task AutoCancelPredictionOnEventEnd(ulong guildId, string reason)
-        {
-            try
-            {
-                var predictionService = _predictionService;
-                if (predictionService == null) return;
-                var prediction = predictionService.GetActive(guildId);
-                if (prediction != null && !prediction.IsResolved)
-                {
-                    // Отменяем прогноз от имени системы с административным доступом
-                    var (ok, error) = await predictionService.CancelAsync(
-                        guildId,
-                        resolverId: prediction.CreatorId, // используем ID создателя
-                        isAdminOverride: true, // административная отмена
-                        cancelReason: $"⚠️ {reason}. Все ставки возвращены.");
-
-                    if (ok)
-                    {
-                        Console.WriteLine($"[PREDICTION] Auto-cancelled prediction for guild={guildId} reason='{reason}'");
-                    }
-                    else
-                    {
-                        Console.WriteLine($"[PREDICTION] Failed to auto-cancel prediction for guild={guildId}: {error}");
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                await LogError($"Ошибка в AutoCancelPredictionOnEventEnd: {ex.Message}");
             }
         }
 
@@ -3105,9 +4087,15 @@ private static BotUI? _ui;
                             continue;
 
                         await LogStartup($"[EVENT][RESYNC] Обнаружено новое событие (оффлайн): guild={guild.Id} event={guildEvent.Id} name='{guildEvent.Name}'");
-                        if (_eventAnnouncer != null)
-                            await _eventAnnouncer.AnnounceCreatedAsync(guildEvent);
-                        announced++;
+                                                // Идём через Orchestrator, чтобы HandleCreatedAsync lifecycle-сервиса
+                                                // поставил reminder1h. Раньше звали Announcer напрямую — reminder
+                                                // для оффлайн-события не ставился до следующего Update/Ready
+                                                // (audit bug #4).
+                                                if (_eventOpsOrchestrator != null)
+                                                    await _eventOpsOrchestrator.HandleCreatedAsync(guildEvent);
+                                                else if (_eventAnnouncer != null)
+                                                    await _eventAnnouncer.AnnounceCreatedAsync(guildEvent);
+                                                announced++;
                     }
                 }
                 catch (Exception ex)
@@ -3246,22 +4234,68 @@ private static BotUI? _ui;
 
         private async Task BackgroundMonitoringLoop(CancellationToken ct = default)
         {
-            while (!_shouldExit && !ct.IsCancellationRequested)
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(30), ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    await LogStartup($"⚠️ BackgroundMonitoring: delay error: {ex.Message}");
-                    await Task.Delay(500);
-                    continue;
-                }
+                    // 🩹 perf: heartbeat-лог каждые 30 мин. Показывает, что бот жив и
+                    // обрабатывает цикл мониторинга. Если TimeoutException приходят,
+                    // а heartbeat-строки идут — значит, проблема НЕ в зависании бота,
+                    // а в IO/Discord-сокете. Без этого в логе непонятно, был бот жив
+                                        // или нет в момент падения. Интервал увеличен с 5 мин до 30 мин —
+                                        // на проде запись логов каждые 5 минут засоряла Logs/yyyyMMdd,
+                                        // а полезной информации в этих строках мало (tick=N, ws=NNMB).
+                                        int heartbeatTick = 0;
+                                        DateTime loopStart = DateTime.UtcNow;
+                                        while (!_shouldExit && !ct.IsCancellationRequested)
+                                        {
+                                            try
+                                            {
+                                                                    await Task.Delay(TimeSpan.FromMinutes(30), ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            await LogStartup($"⚠️ BackgroundMonitoring: delay error: {ex.Message}");
+                            await Task.Delay(500);
+                            continue;
+                        }
+
+                        heartbeatTick++;
+                        try
+                        {
+                            var p = System.Diagnostics.Process.GetCurrentProcess();
+                            var elapsed = (DateTime.UtcNow - loopStart).TotalSeconds;
+                            BotLogger.Info(LogCategory.System,
+                                $"[Heartbeat] tick={heartbeatTick} elapsed={elapsed:F0}s threads={p.Threads.Count} " +
+                                $"ws={p.WorkingSet64 / 1024d / 1024d:F1}MB " +
+                                $"cpu={(p.TotalProcessorTime.TotalMilliseconds / Math.Max(elapsed * 10, 1)):F1}% " +
+                                $"conn={_client?.ConnectionState} ready={TimeSinceLastReconnect.TotalSeconds:F0}s_ago");
+                        }
+                        catch { /* heartbeat — best-effort */ }
+
+                                                // 🩹 perf: REST keep-alive ping. Discord.NET HttpClient по умолчанию
+                                                // не пингует REST API — соединение в пуле протухает после 60-100 сек
+                                                // idle, и следующий запрос (наш DeferAsync!) делает TCP+SSL handshake
+                                                // заново. 100-600 мс задержки. Пинг REST каждые 60 сек держит
+                                                                                                // соединение прогретым. Heartbeat-цикл 30 мин — keep-alive
+                                                                                                // работает по собственному счётчику времени.
+                                                                                                if (_client?.Rest != null && _client.ConnectionState == ConnectionState.Connected && DateTime.UtcNow - _lastKeepAliveUtc >= TimeSpan.FromSeconds(60))
+                                                                                                {
+                                                                                                    try
+                                                                                                    {
+                                                                                                        _lastKeepAliveUtc = DateTime.UtcNow;
+                                                                                                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                                                                                                        var user = await _client.Rest.GetCurrentUserAsync();
+                                                                                                        sw.Stop();
+                                                                                                        BotLogger.Debug(LogCategory.Discord,
+                                                                                                            $"[KeepAlive] rest ping ok={user?.Id != null} took={sw.ElapsedMilliseconds}ms");
+                                                                                                    }
+                                                                                                    catch (Exception kaEx)
+                                                                                                    {
+                                                                                                        BotLogger.Warn(LogCategory.Discord,
+                                                                                                            $"[KeepAlive] rest ping FAILED: {kaEx.GetType().Name}: {kaEx.Message}");
+                                                                                                    }
+                                                                                                }
 
                 var predictor = _connectionPredictor;
                 var client = _client;
@@ -3349,15 +4383,19 @@ private static BotUI? _ui;
 
             if (exception is not GatewayReconnectException)
             {
-                await LogStartup($"Отключение: {reason}");
+                            // Дисконнект от Discord — это ВСЕГДА инцидент (либо сеть,
+                            // либо токен, либо серверный реконнект). Помечаем как WARN
+                            // через префикс ⚠️, чтобы LogStartup направил это в правильный
+                            // канал (а не в Stage/Info, как было до этого фикса).
+                            await LogStartup($"⚠️ Отключение: {reason}");
 
-                if (_statusNotifier != null)
-                    await _statusNotifier.SendConnectionIssue(
-                        reason,
-                        recon.ConnectionInfo.ReconnectAttempts + 1
-                    );
-            }
-        }
+                            if (_statusNotifier != null)
+                                await _statusNotifier.SendConnectionIssue(
+                                    reason,
+                                    recon.ConnectionInfo.ReconnectAttempts + 1
+                                );
+                        }
+                    }
 
         private async Task OnReconnectStarted(string message)
         {
@@ -3372,15 +4410,51 @@ private static BotUI? _ui;
                 if (recon == null) return;
                 var info = recon.ConnectionInfo;
 
-                // Отправляем уведомление об успешном реконнекте
-                try
-                {
-                    if (_statusNotifier != null)
-                        await _statusNotifier.SendReconnectSuccess(
-                            info.ReconnectAttempts,
-                            info.LastDisconnectReason
-                        );
-                }
+                        // 🩹 reminder-survives-reconnect: метим момент реконнекта, чтобы PreDefer
+                        // после Gateway Reconnect не падал с 10062 (interaction ещё не синхронизирован
+                        // с новой сессией у Discord). Время хранится до ~5 секунд.
+                        MarkReconnectCompleted();
+
+                                                            // 🩹 reminder-survives-restart: после OnDisconnected → Cancel() все per-event
+                            // CTS в EventOpsLifecycleService умерли, а вместе с ними — Task.Delay для
+                            // reminder1h и deleteReminder15m. В сторе остались абсолютные моменты
+                            // (Reminder1hAtUtc / DeleteReminder15mAtUtc), теперь переставляем таймеры
+                            // обратно в _timers и досылаем/дочищаем всё, что пропустили за время даунтайма.
+                            // Запускаем в фоне, чтобы OnReconnectCompleted быстро завершился.
+                            _ = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false); // даём клиенту полностью устаканиться
+                                    if (_eventOpsLifecycle != null)
+                                        await _eventOpsLifecycle.RehydrateTimersAsync().ConfigureAwait(false);
+                                }
+                                catch (Exception ex)
+                                {
+                                    BotLogger.Warn(LogCategory.Discord,
+                                        $"[Reconnect] RehydrateTimersAsync failed: {ex.GetType().Name}: {ex.Message}");
+                                }
+                            });
+
+                            // Отправляем уведомление об успешном реконнекте.
+                            // Плановый gateway-реконнект (запрошен самим Discord'ом) происходит
+                            // каждые 1-3 часа — уведомление о нём зашумляет канал пустыми
+                            // «ПЕРЕПОДКЛЮЧЕНИЕ УСПЕШНО», поэтому пишем только в лог.
+                            // Остальные реконнекты (реальный дисконнект/ручной) уведомляют как раньше.
+                            try
+                            {
+                                if (info.LastWasPlannedGatewayReconnect)
+                                {
+                                    BotLogger.Info(LogCategory.Discord,
+                                        "[Reconnect] Плановый Gateway-реконнект Discord завершён — уведомление в ModerateChannel не отправляем (плановый).");
+                                    info.LastWasPlannedGatewayReconnect = false;
+                                }
+                                else if (_statusNotifier != null)
+                                    await _statusNotifier.SendReconnectSuccess(
+                                        info.ReconnectAttempts,
+                                        info.LastDisconnectReason
+                                    );
+                            }
                 catch (Exception ex)
                 {
                     await LogStartup($"Ошибка при отправке уведомления о переподключении: {ex.Message}");
@@ -3481,6 +4555,17 @@ private static BotUI? _ui;
             }
         }
 
+        /// <summary>
+        /// Срабатывает, когда кэш юзеров гильдии готов (GuildAvailable).
+        /// Здесь можно безопасно обращаться к guild.GetVoiceChannel(...).
+        /// </summary>
+        private async Task OnGuildAvailableForVoice(SocketGuild guild)
+        {
+            BotLogger.Info(LogCategory.Discord, $"[Voice] GuildAvailable: {guild.Name} ({guild.Id}), users={guild.Users.Count}, каналов={guild.Channels.Count}.");
+            try { await VoiceChannelCommands.LoadPersistedAsync(_client!).ConfigureAwait(false); }
+            catch (Exception ex) { BotLogger.Warn(LogCategory.Discord, $"[Voice] LoadPersistedAsync (GuildAvailable): {ex.GetType().Name}: {ex.Message}"); }
+        }
+
         private async Task OnPredictionMade(ConnectionPredictor.PredictionResult prediction)
         {
             await LogStartup($"Прогноз: {prediction.Reason} в {prediction.PredictedTime:HH:mm:ss}");
@@ -3536,8 +4621,67 @@ private async Task SendPredictionMessage(ConnectionPredictor.PredictionResult pr
                 private DateTime _fullReadyTime;
 
         private async Task OnReady()
-                {
-                    _readyTime = DateTime.UtcNow;
+                        {
+                                    _readyTime = DateTime.UtcNow;
+
+                                    // 🩹 prod-sidecar-10062: метим момент готовности, чтобы PreDefer
+                                    // в первые секунды после старта не падал с 10062 (Discord ещё не
+                                    // синхронизировал сессию с момента выхода Gateway). Защищает
+                                    // ситуацию "простоял бот всю ночь, потом /roll → 10062".
+                                    MarkReconnectCompleted();
+
+                                                                                            // 🩹 perf: запуск фонового GC-цикла. После холодного старта
+                                                                                            // в LOH/L2 накапливается мусор от инициализации — пусть соберёт
+                                                                                            // маленькими порциями, а не большой паузой во время первого /roll.
+                                                                                            StartManualGcLoop();
+
+                            // ✅ Bug audit: ClearRestartPendingFlag вызывался ТОЛЬКО из
+                    // PredictionService.AnnounceOnlineAsync при условии, что у гильдии
+                    // есть активный prediction channel. На гильдиях без predictions (и в
+                    // первые секунды после Ready, до того как успеет отработать
+                    // AnnounceOnlineAsync) флаг .restart_pending лежал вечно, и watchdog
+                    // мог некорректно интерпретировать состояние. Снимаем здесь сразу
+                    // после первого Ready — гарантирует очистку независимо от наличия
+                    // predictions и активных каналов. Идемпотентно: если файла нет —
+                    // File.Exists/File.Delete просто ничего не сделают.
+                    try { ClearRestartPendingFlag(); } catch { }
+                    try { ClearFullStartRequestFlag(); } catch { }
+
+                    // 🩹 prod-sidecar-stuck: за прошлые сессии иногда остаются
+                    // висящие sidecar'ы (sessions_state.json.lock, *.json.lock) —
+                    // типично, когда предыдущий процесс был убит (kill / OOM / BSOD)
+                    // до ReleaseLock(). SafeJsonIO.ReleaseLock этот .lock обычно
+                    // снимает, но если процесс убит — никто не вызвал ReleaseLock.
+                    // Подчищаем «подозрительные» sidecar'ы: только файлы старше 30 мин
+                    // и только .lock (никогда не трогаем *.json), чтобы не удалить
+                    // легитимный лок параллельного живого процесса.
+                    try { CleanupStaleSidecarLocks(); } catch { }
+
+                    // Подписка на GuildAvailable — кэш юзеров гильдии готов, можно грузить persistence.
+                    // Загрузка persistence идёт через OnGuildAvailableForVoice.
+                    try
+                    {
+                        _client.GuildAvailable -= OnGuildAvailableForVoice;
+                        _client.GuildAvailable += OnGuildAvailableForVoice;
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Warn(LogCategory.Discord, $"[Voice] Не удалось подписаться на GuildAvailable: {ex.GetType().Name}: {ex.Message}");
+                    }
+
+                    VoiceChannelCommands.SetClient(_client);
+
+                    // Явный вызов LoadPersistedAsync в Ready, потому что GuildAvailable
+                    // может не сработать, если гильдия уже доступна (например, после
+                    // реконнекта). Без этого сирот-каналы не подхватятся.
+                    try
+                    {
+                        await VoiceChannelCommands.LoadPersistedAsync(_client).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Warn(LogCategory.Discord, $"[Voice] LoadPersistedAsync (Ready): {ex.GetType().Name}: {ex.Message}");
+                    }
 
                                 // ОТПРАВЛЯЕМ В UI. LogInfo-вариант ("Ready: connected as X") удалён —
                                 // дубль, в run.log писался и через рендерер (Инициализация бота...) и тут.
@@ -3992,39 +5136,28 @@ await Task.CompletedTask;
                 }
 
     // ЭТАП 1: Регистрация команд
-                    var isDailyRestart =
-                    _currentStartupType == StartupType.Restart &&
-                    string.Equals(_startupReason, "Ежедневная перезагрузка", StringComparison.OrdinalIgnoreCase);
+                        var stage1Lines = new List<string>();
 
-                                    var stage1Lines = new List<string>();
+                        // Заголовок открываем ДО регистрации/списка — иначе ломается порядок,
+                        // когда ListSlashCommandsAsync пишет в UI через BotLogger.SetUiSink.
+                        StartupRenderer.Instance.WriteHeader("ЭТАП 1/4: РЕГИСТРАЦИЯ КОМАНД");
 
-                    // Заголовок открываем ДО регистрации/списка — иначе ломается порядок,
-                    // когда ListSlashCommandsAsync пишет в UI через BotLogger.SetUiSink.
-                    StartupRenderer.Instance.WriteHeader("ЭТАП 1/4: РЕГИСТРАЦИЯ КОМАНД");
-
-                    if (isDailyRestart)
-                    {
-                        // После плановой ежедневной перезагрузки не спрашиваем про переинициализацию команд
-                        StartupRenderer.Instance.WriteLine("Регистрация команд пропущена (ежедневная перезагрузка).");
-                                        await _commandHandler.ListSlashCommandsAsync();
-                    }
-                    else
-                    {
-                        if (_ui != null && await _ui.AskYesNoQuestion(
-                                "Нужно ли перерегистрировать команды?",
-                                "Y - Да, N - Нет, таймаут 60 секунд",
-                                60
-                            ) == true)
+                        if (_currentStartupType == StartupType.FirstStart)
                         {
+                            // Полноценный (первый) запуск — регистрируем команды обязательно.
                             await _commandHandler.InitializeAsync();
                             // При регистрации список уже описан пошагово — печатать его повторно не нужно.
                         }
                         else
                         {
-                            StartupRenderer.Instance.WriteLine("Регистрация команд пропущена.");
+                            // Любой рестарт или реконнект — НЕ трогаем Discord,
+                            // просто печатаем текущий список зарегистрированных команд.
+                            var reason = _currentStartupType == StartupType.Restart
+                                ? $"перезапуск ({_startupReason ?? "без варианта"})"
+                                : "реконнект";
+                            StartupRenderer.Instance.WriteLine($"Регистрация команд пропущена ({reason}).");
                             await _commandHandler.ListSlashCommandsAsync();
                         }
-                    }
 
                     // Закрывающая линия этапа 1 — симметрично заголовку.
                     StartupRenderer.Instance.WriteFooter("ЭТАП 1/4: РЕГИСТРАЦИЯ КОМАНД — ЗАВЕРШЁН");
@@ -4346,7 +5479,7 @@ await Task.CompletedTask;
                                 // Выполняется только если флаг RemigratedOnce не выставлен. После
                                 // успешного прохода флаг сохраняется в event_announcements.json,
                                 // и при следующих рестартах этот блок будет пропускаться.
-                                if (!_eventAnnouncementStore.IsRemigratedOnce())
+                                                                if (_eventAnnouncementStore is { } store && !store.IsRemigratedOnce())
                                 {
                                     var remigrator = _eventOpsRemigrator;
                                     var client = _client;
@@ -4370,6 +5503,23 @@ await Task.CompletedTask;
                                         });
                                     }
                                 }
+
+                                // EventOpsLifecycleService: восстановление отложенных таймеров
+                                // (reminder1h / cleanup24h) для уже опубликованных событий.
+                                _ = Task.Run(async () =>
+                                {
+                                    try
+                                    {
+                                        // Чуть позже, чтобы клиент успел законнектиться.
+                                        await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                                        await _eventOpsLifecycle!.RebuildFromStoreAsync(CancellationToken.None).ConfigureAwait(false);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        BotLogger.Error(LogCategory.Discord,
+                                            $"[EventOpsLifecycle] RebuildFromStoreAsync упал: {ex.GetType().Name}: {ex.Message}");
+                                    }
+                                });
                             }
                             catch (Exception ex)
                             {
@@ -4380,8 +5530,17 @@ await Task.CompletedTask;
 
         private async Task OnDisconnected(Exception exception)
         {
-            // Останавливаем ремиграцию: цикл ModifyAsync после logout нам больше не нужен.
-                    try { _eventOpsRemigrator?.Cancel(); } catch { }
+                    // 🩹 stress-monitor: маркер потери соединения для внешнего монитора.
+                    // Парсер ждёт эту подстроку. Сама причина (exception) нам не нужна —
+                    // мы только знаем, что сессия потеряна.
+                    var disconnectMsg = exception?.Message ?? "<no-exception>";
+
+                                        // Останавливаем ремиграцию: цикл ModifyAsync после logout нам больше не нужен.
+                            try { _eventOpsRemigrator?.Cancel(); } catch { }
+
+                    // Останавливаем таймеры lifecycle — после дисконнекта Task.Delay внутри
+                    // них всё равно сработает, но делать там нечего (REST не ответит).
+                    try { _eventOpsLifecycle?.Cancel(); } catch { }
 
                     // ✅ R6 fix: при отключении от Discord все pending-UI кнопки
                     // «Продолжить» теряют смысл — клиент их не видит. Чистим.
@@ -4399,6 +5558,24 @@ await Task.CompletedTask;
                         BotLogger.Warn(LogCategory.VtM,
                             $"Не удалось сохранить сессии визарда при OnDisconnected: {ex.Message}");
                     }
+
+                    // ✅ Расширенный лог: пишем ПОЛНУЮ причину отключения (короткая + детали),
+                    // а не только короткую. Раньше в логе было "WebSocket ошибка" без подробностей;
+                    // теперь будет видно конкретный код закрытия, тип и InnerException.
+                    try
+                    {
+                        var full = DisconnectReasonTranslator.GetFullReason(exception!);
+                        var emoji = DisconnectReasonTranslator.GetEmojiForReason(full);
+                        // При плановом рестарте/остановке client.StopAsync() гасит pending-операции:
+                        // TaskCanceledException в этот момент — штатный шум выключения, а не инцидент.
+                        // Пишем Info без «❌», чтобы он не попадал в сводки по [WARN]/[ERROR].
+                        if (exception is TaskCanceledException && (_shouldExit || _shouldRestart))
+                            BotLogger.Info(LogCategory.Discord,
+                                "✅ [Disconnect] Клиент остановлен штатно (рестарт/остановка) — TaskCanceledException от StopAsync.");
+                        else
+                            BotLogger.Warn(LogCategory.Discord, $"{emoji} [Disconnect] {full} | exception={exception?.GetType().FullName ?? "null"}");
+                    }
+                    catch { /* лог не должен ломать обработку отключения */ }
 
                     if (_reconnectionService == null)
                     {
@@ -4601,134 +5778,161 @@ await Task.CompletedTask;
                     return;
                 }
 
-                // Handle bet modal: pred_bet_modal:<guildId>
-                if (parts[0] == "pred_bet_modal")
-                {
-                    if (parts.Length < 2)
+                // Handle bet modal: pred_bet_modal:<guildId>:<channelId>
+                                // ✅ pred-parallelization: добавлен channelId — модал привязан к конкретному прогнозу.
+                                if (parts[0] == "pred_bet_modal")
+                                {
+                                    if (parts.Length < 3)
+                                    {
+                                        await modal.RespondAsync("Неверный модал.", ephemeral: true);
+                                        return;
+                                    }
+
+                                    if (!ulong.TryParse(parts[1], out var guildId))
+                                    {
+                                        await modal.RespondAsync("Неверный идентификатор сервера.", ephemeral: true);
+                                        return;
+                                    }
+
+                                    if (!ulong.TryParse(parts[2], out var channelId))
                     {
-                        await modal.RespondAsync("Неверный модал.", ephemeral: !modal.IsDmInteraction());
-                        return;
+                                        await modal.RespondAsync("Неверный идентификатор канала.", ephemeral: true);
+                                        return;
+                                    }
+
+                                    // Remove the earlier ephemeral "balance + continue" UI right after modal submit.
+                                    try
+                                    {
+                                        if (modal.User != null && _pendingBetUi.TryRemove($"{guildId}:{modal.User.Id}", out var pending))
+                                        {
+                                            try { await pending!.DeleteOriginalResponseAsync().ConfigureAwait(false); } catch { }
+                                        }
+                                    }
+                                    catch { }
+
+                                    // Extract fields from modal components (flat)
+                                    string outcomeStr = string.Empty;
+                                    string amountStr = string.Empty;
+                                    foreach (var comp in modal.Data.Components)
+                                    {
+                                        if (string.Equals(comp.CustomId, "outcome", StringComparison.OrdinalIgnoreCase)) outcomeStr = comp.Value ?? string.Empty;
+                                        else if (string.Equals(comp.CustomId, "amount", StringComparison.OrdinalIgnoreCase)) amountStr = comp.Value ?? string.Empty;
                     }
 
-                    if (!ulong.TryParse(parts[1], out var guildId))
-                    {
-                        await modal.RespondAsync("Неверный идентификатор сервера.", ephemeral: !modal.IsDmInteraction());
-                        return;
-                    }
+                                    if (!int.TryParse(outcomeStr, out var outcomeNum) || outcomeNum < 1)
+                                    {
+                                        await modal.FollowupAsync("Неверный номер исхода.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
-                    // Remove the earlier ephemeral "balance + continue" UI right after modal submit.
-                    try
-                    {
-                        if (modal.User != null && _pendingBetUi.TryRemove($"{guildId}:{modal.User.Id}", out var pending))
-                        {
-                            try { await pending!.DeleteOriginalResponseAsync().ConfigureAwait(false); } catch { }
-                        }
-                    }
-                    catch { }
-
-                    // Extract fields from modal components (flat)
-                    string outcomeStr = string.Empty;
-                    string amountStr = string.Empty;
-                    foreach (var comp in modal.Data.Components)
-                    {
-                        if (string.Equals(comp.CustomId, "outcome", StringComparison.OrdinalIgnoreCase)) outcomeStr = comp.Value ?? string.Empty;
-                        else if (string.Equals(comp.CustomId, "amount", StringComparison.OrdinalIgnoreCase)) amountStr = comp.Value ?? string.Empty;
-                    }
-
-                    if (!int.TryParse(outcomeStr, out var outcomeNum) || outcomeNum < 1)
-                    {
-                        await modal.FollowupAsync("Неверный номер исхода.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
+                                    // ✅ Проверка: исход существует в активном прогнозе В этом канале.
+                                    var activePrediction = _predictionService!.GetActive(guildId, channelId);
+                                    if (activePrediction == null || activePrediction.GetOutcomeById(outcomeNum) == null)
+                                    {
+                                        var maxOutcome = activePrediction?.Outcomes.Count ?? 2;
+                                        await modal.FollowupAsync($"Исход должен быть от 1 до {maxOutcome}.", ephemeral: true).ConfigureAwait(false);
                         ScheduleDeleteOriginalResponse(modal);
                         return;
                     }
 
-                    // ✅ Проверка: исход существует в активном прогнозе
-                    var activePrediction = _predictionService!.GetActive(guildId);
-                    if (activePrediction == null || activePrediction.GetOutcomeById(outcomeNum) == null)
-                    {
-                        var maxOutcome = activePrediction?.Outcomes.Count ?? 2;
-                        await modal.FollowupAsync($"Исход должен быть от 1 до {maxOutcome}.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
+                                    // ✅ pred-parallelization: проверяем, что юзер сидит в канале прогноза.
+                                    var guildUserForBet = modal.User as SocketGuildUser;
+                                    var userVoice = guildUserForBet?.VoiceChannel;
+                                    if (userVoice == null || userVoice.Id != activePrediction.ChannelId)
+                                    {
+                                        var expectedChannel = _client?.GetGuild(guildId)?.GetVoiceChannel(activePrediction.ChannelId);
+                                        var expectedText = expectedChannel != null ? $"{expectedChannel.Mention}" : $"канал с ID {activePrediction.ChannelId}";
+                                        await modal.FollowupAsync($"Ставить можно только находясь в голосовом канале прогноза: {expectedText}.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
+
+                                    if (!long.TryParse(amountStr, out var amount) || amount <= 0)
+                                    {
+                                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
+
+                                    var userId = modal.User?.Id ?? 0;
+                                    if (modal.User != null)
+                                    {
+                                        try
+                                        {
+                                            _pointsUserIndex.UpsertFromUser(guildId, modal.User);
+                                            _ = Task.Run(() => _pointsUserIndex.SaveAsync());
+                                        }
+                                        catch { }
+                                    }
+                                    if (userId != 0)
+                                    {
+                                        var res = await _predictionService!.PlaceBetAsync(activePrediction, userId, outcomeNum, amount);
+                                        await LogInfo($"PlaceBet result: ok={res.ok} error={res.error}");
+                                        if (res.ok)
+                                        {
+                                            try { await modal.RespondAsync($"Ставка {amount} на исход {outcomeNum} принята.", ephemeral: true).ConfigureAwait(false); } catch { }
+                                        }
+                                        else
+                                        {
+                                            try { await modal.RespondAsync(res.error, ephemeral: true).ConfigureAwait(false); } catch { }
+                                        }
+
                         ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
+                                    }
 
-                    if (!long.TryParse(amountStr, out var amount) || amount <= 0)
-                    {
-                        await modal.FollowupAsync("Сумма должна быть положительна.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
-                        ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
+                                    return;
+                                }
 
-                    var userId = modal.User?.Id ?? 0;
-                    if (modal.User != null)
-                    {
-                        try
-                        {
-                            _pointsUserIndex.UpsertFromUser(guildId, modal.User);
-                            _ = Task.Run(() => _pointsUserIndex.SaveAsync());
-                        }
-                        catch { }
-                    }
-                    if (userId != 0)
-                    {
-                        var res = await _predictionService!.PlaceBetAsync(guildId, userId, outcomeNum, amount);
-                        await LogInfo($"PlaceBet result: ok={res.ok} error={res.error}");
-                        if (res.ok)
-                        {
-                            try { await modal.RespondAsync($"Ставка {amount} на исход {outcomeNum} принята.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
-                        }
-                        else
-                        {
-                            try { await modal.RespondAsync(res.error, ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
-                        }
+                                // Handle bet add modal: pred_bet_add_modal:<guildId>:<channelId>
+                                // ✅ pred-parallelization: добавлен channelId, чтобы найти именно тот прогноз, к которому добавлена ставка.
+                                if (parts[0] == "pred_bet_add_modal")
+                                {
+                                    if (parts.Length < 3)
+                                    {
+                                        await modal.FollowupAsync("Неверный модал.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
-                        ScheduleDeleteOriginalResponse(modal);
-                    }
+                                    if (!ulong.TryParse(parts[1], out var guildId))
+                                    {
+                                        await modal.FollowupAsync("Неверный идентификатор сервера.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
-                    return;
-                }
+                                    if (!ulong.TryParse(parts[2], out var channelId))
+                                    {
+                                        await modal.FollowupAsync("Неверный идентификатор канала.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
-                // Handle bet add modal: pred_bet_add_modal:<guildId>
-                if (parts[0] == "pred_bet_add_modal")
-                {
-                    if (parts.Length < 2)
-                    {
-                        await modal.FollowupAsync("Неверный модал.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
-                        ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
+                                    // Remove the earlier ephemeral "balance + continue" UI right after modal submit.
+                                    try
+                                    {
+                                        if (_pendingBetUi.TryRemove($"{guildId}:{modal.User?.Id}", out var pending) && pending != null)
+                                        {
+                                            try { await pending.DeleteOriginalResponseAsync().ConfigureAwait(false); } catch { }
+                                        }
+                                    }
+                                    catch { }
 
-                    if (!ulong.TryParse(parts[1], out var guildId))
-                    {
-                        await modal.FollowupAsync("Неверный идентификатор сервера.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
-                        ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
+                                    var active = _predictionService?.GetActive(guildId, channelId);
+                                    if (active == null || active.IsResolved)
+                                    {
+                                        await modal.FollowupAsync("Сейчас нет активного прогноза в этом канале.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
-                    // Remove the earlier ephemeral "balance + continue" UI right after modal submit.
-                    try
-                    {
-                        if (_pendingBetUi.TryRemove($"{guildId}:{modal.User?.Id}", out var pending) && pending != null)
-                        {
-                            try { await pending.DeleteOriginalResponseAsync().ConfigureAwait(false); } catch { }
-                        }
-                    }
-                    catch { }
-
-                    var active = _predictionService?.GetActive(guildId);
-                    if (active == null || active.IsResolved)
-                    {
-                        await modal.FollowupAsync("Сейчас нет активного прогноза.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
-                        ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
-
-                    if (modal.User == null || !active.Bets.TryGetValue(modal.User.Id, out var existingBet) || existingBet == null)
-                    {
-                        await modal.FollowupAsync("Вы ещё не делали ставку. Используйте обычную ставку.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
-                        ScheduleDeleteOriginalResponse(modal);
-                        return;
-                    }
+                                    if (modal.User == null || !active.Bets.TryGetValue(modal.User.Id, out var existingBet) || existingBet == null)
+                                    {
+                                        await modal.FollowupAsync("Вы ещё не делали ставку. Используйте обычную ставку.", ephemeral: true).ConfigureAwait(false);
+                                        ScheduleDeleteOriginalResponse(modal);
+                                        return;
+                                    }
 
                     string amountStr = string.Empty;
                     foreach (var comp in modal.Data.Components)
@@ -4756,7 +5960,7 @@ await Task.CompletedTask;
                     }
                     if (_predictionService != null && modal.User != null)
                     {
-                        var res = await _predictionService.PlaceBetAsync(guildId, modal.User.Id, outcomeNum, amount);
+                                            var res = await _predictionService.PlaceBetAsync(active, modal.User.Id, outcomeNum, amount);
                         await LogInfo($"PlaceBet(add) result: ok={res.ok} error={res.error}");
                         if (res.ok)
                         {
@@ -4821,7 +6025,13 @@ await Task.CompletedTask;
                         return;
                     }
 
-                    await modal.DeferAsync(ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
+                    try { await modal.DeferAsync(ephemeral: true).ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        DeferFailureLogger.Log("PredictionCreate3", ex, modal, modal.Data.CustomId);
+                        ScheduleDeleteOriginalResponse(modal);
+                        return;
+                    }
 
                     if (modal.User == null)
                     {
@@ -4982,7 +6192,13 @@ await Task.CompletedTask;
                             return;
                         }
 
-                        await modal.DeferAsync(ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false);
+                        try { await modal.DeferAsync(ephemeral: true).ConfigureAwait(false); }
+                        catch (Exception ex)
+                        {
+                            DeferFailureLogger.Log("PredictionCreate5", ex, modal, modal.Data.CustomId);
+                            ScheduleDeleteOriginalResponse(modal);
+                            return;
+                        }
 
                         if (modal.User == null)
                         {
@@ -5032,7 +6248,7 @@ await Task.CompletedTask;
             }
             catch (Exception ex)
             {
-                try { await PredictionErrorLogger.LogAsync("HandleModalSubmitted", ex, $"customId={customId}").ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("HandleModalSubmitted", ex, $"customId={customId}", LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 BotLogger.Error(LogCategory.Discord, $"[ModalSubmitted:{customId}] {ex.GetType().Name}: {ex.Message}");
                 try { await LogError($"HandleModalSubmitted exception for CustomId={customId}: {ex}"); } catch { }
                 try { await modal.RespondAsync("Что-то пошло не так. Подробности в логах бота.", ephemeral: !modal.IsDmInteraction()).ConfigureAwait(false); } catch { }
@@ -5046,11 +6262,12 @@ await Task.CompletedTask;
 
             try
             {
+                BotLogger.Info(LogCategory.Discord, $"[ButtonExecuted] customId={component.Data.CustomId} user={component.User.Id}");
                 await ProcessButtonAsync(component).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                try { await PredictionErrorLogger.LogAsync("HandleButtonExecuted", ex, $"customId={component.Data.CustomId} user={component.User.Id} guild={component.GuildId}").ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("HandleButtonExecuted", ex, $"customId={component.Data.CustomId} user={component.User.Id} guild={component.GuildId}", LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 BotLogger.Error(LogCategory.Discord, $"[ButtonExecuted:{component.Data.CustomId}] user={component.User.Id} guild={component.GuildId} {ex}");
                 await LogError($"Ошибка обработки кнопки: {ex.Message}");
                 try
@@ -7609,6 +8826,8 @@ await Task.CompletedTask;
             var parts = component.Data.CustomId.Split(':');
             var buttonType = parts.Length > 0 ? parts[0] : component.Data.CustomId;
 
+            BotLogger.Info(LogCategory.Discord, $"[ProcessButton] buttonType={buttonType} customId={component.Data.CustomId}");
+
             switch (buttonType)
             {
                 case "pred_outcomes":
@@ -7665,6 +8884,10 @@ await Task.CompletedTask;
                 case "music_autopause_skip":
                     if (_musicCommands is not null)
                         await _musicCommands.HandleButtonAsync(component);
+                    break;
+
+                case var s when s == "voice_limit" && component.Data.CustomId.StartsWith(VoiceChannelCommands.ButtonPrefix, StringComparison.Ordinal):
+                    await new VoiceChannelCommands().HandleLimitButtonAsync(component);
                     break;
 
                 default:
@@ -7872,6 +9095,10 @@ await Task.CompletedTask;
                         cid.StartsWith("playlist_overwrite_no_")))
                     {
                         await _musicCommands.HandleButtonAsync(component);
+                    }
+                    else
+                    {
+                        BotLogger.Info(LogCategory.Discord, $"[ProcessButton:default] no handler for cid={cid}");
                     }
     break;
     }
@@ -9592,16 +10819,151 @@ private static async Task TryDeleteAskMessageAsync(
             return 0;
         }
 
+        /// <summary>
+        /// Команды, для которых <see cref="SocketSlashCommand.DeferAsync"/> вызывается заранее,
+        /// в самом начале <see cref="OnSlashCommandExecuted"/>, чтобы исключить
+        /// «Cannot defer an interaction after 3 seconds!» на проде.
+        /// Внутри самих команд двойной defer подавляется — повторно <c>DeferAsync</c> не зовём.
+        /// Список определён на уровне класса (см. <see cref="_preDeferCommands"/>).
+        /// </summary>
         private async Task OnSlashCommandExecuted(SocketSlashCommand command)
         {
             // Сразу освобождаем шлюз, чтобы не блокировать обработку других взаимодействий,
             // пока мы идём в switch и далее в обработчик команды.
             await Task.Yield();
 
-            var name = command?.Data?.Name ?? "<null>";
-            try
-            {
-                switch (command!.Data!.Name)
+                        if (command == null)
+                                                                                                {
+                                                                                                    BotLogger.Warn(LogCategory.Cmd, "[OnSlashCommandExecuted] Получен пустой command — пропускаю.");
+                                                                                                    return;
+                                                                                                }
+                                                                                                var name = command.Data?.Name ?? "<null>";
+                                                                                                                                                if (command.Data is null)
+                                                                                                {
+                                                                                                                                                    BotLogger.Warn(LogCategory.Cmd, $"[OnSlashCommandExecuted] command.Data is null, name={name} — пропускаю.");
+                                                                                                    return;
+                                                                                                }
+
+                                                                                                    // 🩹 dispatch-lag: CreatedAt — момент нажатия Enter (timestamp снежинки
+                                                                                                    // interaction). Задержка до хендлера >1.5с означает лаг dispatch/сети,
+                                                                                                    // а не медленный REST в самой команде.
+                                                                                                    var dispatchLagMs = (DateTimeOffset.UtcNow - command.CreatedAt).TotalMilliseconds;
+                                                                                                    BotLogger.Debug(LogCategory.Cmd, $"[DispatchLag] {name}: {dispatchLagMs:F0}ms interaction={command.Id}");
+                                                                                                    if (dispatchLagMs > 1500)
+                                                                                                        BotLogger.Warn(LogCategory.Cmd, $"[DispatchLag] {name}: {dispatchLagMs:F0}ms от нажатия до хендлера — лаг dispatch/сети (interaction={command.Id})");
+
+                                                                                                // Предварительный ACK для «тяжёлых» команд — должен пройти
+                                                                                                // ДО switch и до получения сервиса из DI. Discord требует
+                                                                                                // ответ в течение 3 секунд; раньше при GC/IO-паузах
+                                                                                                // _services.GetRequiredService<RollDiceCommands>() не укладывался.
+                                                                                                                                                                                                //
+                                                                                                                                                                                                // 🩹 10062-retry: после Gateway Reconnect или сразу после старта
+                                                                                                                                                                                                // interaction ещё не синхронизирован с нашей сессией, и первый
+                                                                                                                                                                                                // defer возвращает 10062. Делаем до 2 ретраев с короткой паузой
+                                                                                                                                                                                                // (100 мс между попытками). В сумме тратим не больше ~300 мс —
+                                                                                                                                                                                                // укладываемся в 3-секундный Discord-окно.
+                                                                                                                                                                                                if (_preDeferCommands.Contains(name))
+                                                                                                                                                                                                {
+                                                                                                                                                                                                    Exception? lastEx = null;
+                                                                                                                                                                                                    bool deferred = false;
+                                                                                                                                                                                                    // Если недавно был реконнект (<2 сек) — подождём чуть перед первой попыткой,
+                                                                                                                                                                                                    // чтобы Discord успел зарегистрировать сессию.
+                                                                                                                                                                                                    if (TimeSinceLastReconnect < TimeSpan.FromSeconds(2))
+                                                                                                                                                                                                    {
+                                                                                                                                                                                            try { await Task.Delay(200).ConfigureAwait(false); }
+                                                                                                                                                                                            catch { }
+                                                                                                                                                                                                    }
+                                                                                                                                                                                                    for (int attempt = 0; attempt <= 2 && !deferred; attempt++)
+                                                                                                                                                                                                    {
+                                                                                                                                                                                                        try
+                                                                                                                                                                                                        {
+                                                                                                                                                                                                            // 🩹 perf: замер времени DeferAsync — если увидим >100мс,
+                                                                                                                                                                                                            // значит, виноват IO/SSL/GC, а не 10062 (NotFound).
+                                                                                                                                                                                                            var gcBefore = RPBot.Common.GcMetrics.Take();
+                                                                                                                                                                                                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                                                                                                                                                                                                            await command.DeferAsync().ConfigureAwait(false);
+                                                                                                                                                                                                            sw.Stop();
+                                                                                                                                                                                                            MarkPreDeferDone(command.Id);
+                                                                                                                                                                                                            deferred = true;
+                                                                                                                                                                                                            if (attempt > 0)
+                                                                                                                                                                                                            {
+                                                                                                                                                                                                                BotLogger.Info(LogCategory.Cmd,
+                                                                                                                                                                                                                    $"[PreDefer:{name}] succeeded на попытке {attempt + 1}/{3} для interaction={command.Id} (был 10062 / SSL / TimeoutException ранее).");
+                                                                                                                                                                                                            }
+                                                                                                                                                                                                            else if (sw.Elapsed.TotalMilliseconds > 100)
+                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                                                                                                                                                            // 🩹 perf: печатаем дельту GC-метрик за замер (см. Common/GcMetrics):
+                                                                                                                                                                                                                                                                                                                                                                                                                                            // gcPauseDelta > sw.Elapsed → виновата GC-пауза в момент SLOW.
+                                                                                                                                                                                                                                                                                                                                                                                                                            BotLogger.Warn(LogCategory.Cmd,
+                                                                                                                                                                                                                                                                                                                                                                                                                                $"[PreDefer:{name}] SLOW attempt=1/3 took={sw.Elapsed.TotalMilliseconds:F0}ms " +
+                                                                                                                                                                                                                                                                                                                                                                                                                                $"interaction={command.Id} " +
+                                                                                                                                                                                                                                                                                                                                                                                                                                $"{RPBot.Common.GcMetrics.DeltaSince(gcBefore)} " +
+                                                                                                                                                                                                                                                                                                                                                                                                                                $"— возможна IO/GC пауза.");
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    // 🩹 perf: если DeferAsync занял >1500мс — мы почти уложились, но
+                                                                                                                                                                                                                                                                                                                                                                                                                                            // находимся на грани 3-сек Discord-окна. Бросаем искусственное
+                                                                                                                                                                                                                                                                                                                                                                                                                                            // HttpRequestException, чтобы зайти в ретрай-цикл ниже: попробуем ещё раз
+                                                                                                                                                                                                                                                                                                                                                                                                                                            // с новым соединением из пула (текущий сокет в REST пуле медленный).
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    if (sw.Elapsed.TotalMilliseconds > 1500)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        throw new System.Net.Http.HttpRequestException(
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            $"DeferAsync slow={sw.Elapsed.TotalMilliseconds:F0}ms — retrying with new connection",
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            new System.Net.Sockets.SocketException(10060 /* ETIMEDOUT */));
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                        }
+                                                                                                                                                                                                        catch (Exception ex)
+                                                                                                                                                                                                        {
+                                                                                                                                                                                                            lastEx = ex;
+                                                                                                                                                                                                                                                                                                                                                                                                                    // Ретраим ТОЛЬКО 10062 (сессия не синхронизирована после Gateway Reconnect)
+                                                                                                                                                                                                                                                                                                                                                                                                                    // и HttpRequestException с SSL/TLS (истёк keep-alive в пуле HTTP-соединений:
+                                                                                                                                                                                                                                                                                                                                                                                                                    // Discord/Cloudflare закрыл idle-сокет, а .NET-клиент пытается писать в
+                                                                                                                                                                                                                                                                                                                                                                                                                    // мёртвый поток; лечится короткой паузой и новым соединением из пула).
+                                                                                                                                                                                                                                                                                                                                                                                                                    //
+                                                                                                                                                                                                                                                                                                                                                                                                                    // TimeoutException = «мы реально опоздали с ответом» — бесполезен
+                                                                                                                                                                                                                                                                                                                                                                                                                    // ретраить, потому что повторный DeferAsync на это же interaction тоже
+                                                                                                                                                                                                                                                                                                                                                                                                                    // опоздает (Discord уже не ждёт ACK).
+                                                                                                                                                                                                                                                                                                                                                                                                                    bool isHttpNotFound = ex is Discord.Net.HttpException httpEx
+                                                                                                                                                                                                                                                                                                                                                                                                                        && httpEx.HttpCode == System.Net.HttpStatusCode.NotFound;
+                                                                                                                                                                                                                                                                                                                                                                                                                    bool isSslBroken = ex is System.Net.Http.HttpRequestException httpReq
+                                                                                                                                                                                                                                                                                                                                                                                                                        && (httpReq.InnerException is System.IO.IOException
+                                                                                                                                                                                                                                                                                                                                                                                                                            || httpReq.InnerException is System.Net.Sockets.SocketException
+                                                                                                                                                                                                                                                                                                                                                                                                                            || (httpReq.InnerException?.Message?.Contains("SSL") ?? false)
+                                                                                                                                                                                                                                                                                                                                                                                                                            || (httpReq.Message?.Contains("SSL") ?? false));
+                                                                                                                                                                                                                                                                                                                                                                                                                    bool retriable = isHttpNotFound || isSslBroken;
+                                                                                                                                                                                                                                                                                                                                                                                                                    if (!retriable || attempt == 2)
+                                                                                                                                                                                                                                                                                                                                                                                                                    {
+                                                                                                                                                                                                                                                                                                                                                                                                                        DeferFailureLogger.Log($"PreDefer:{name}", ex, command, input: null);
+                                                                                                                                                                                                                                                                                                                                                                                                                        break;
+                                                                                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                                                                                                                                    // Пауза между попытками: 150, 350 мс.
+                                                                                                                                                                                                                                                                                                                                                                                                                    var delayMs = attempt == 0 ? 150 : 350;
+                                                                                                                                                                                                                                                                                                                                                                                                                    try { await Task.Delay(delayMs).ConfigureAwait(false); } catch { }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        // 🩹 perf: при сетевой ошибке форсируем прогрев нового соединения,
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        // чтобы следующая попытка не упёрлась в TLS handshake.
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        if (isSslBroken && _client?.Rest != null)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            _ = Task.Run(async () =>
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                try { await _client.Rest.GetCurrentUserAsync().ConfigureAwait(false); } catch { }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            }).ConfigureAwait(false);
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                    }
+                                                                                                                                                                                                    if (!deferred)
+                                                                                                                                                                                                    {
+                                                                                                                                                                                                        // Все попытки исчерпаны. Interaction уже мёртв,
+                                                                                                                                                                                                        // повторный DeferAsync в обработчике только заставит
+                                                                                                                                                                                                        // пользователя ждать 3 секунды до "Приложение не отвечает".
+                                                                                                                                                                                                        MarkPreDeferFailed(command.Id);
+                                                                                                                                                                                                                                                                                                        if (lastEx != null)
+                                                                                                                                                                                                                          DeferFailureLogger.Log($"PreDefer:{name}:gave-up", lastEx, command, input: null);
+                                                                                                                                                                                                                                                                                                        return;
+                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                }
+
+                                                                                                try
+                                                                                                {
+                                                                                                    switch (command.Data.Name)
                 {
                     case "stop_q":
                         await StopQueue(command);
@@ -9620,6 +10982,9 @@ private static async Task TryDeleteAskMessageAsync(
                         break;
                     case "roll20":
                         await Roll20Command(command);
+                        break;
+                    case "voice":
+                        await VoiceCommand(command);
                         break;
                     case "roll_pictures":
                         await RollPicturesCommand(command);
@@ -9705,10 +11070,12 @@ private static async Task TryDeleteAskMessageAsync(
             }
             catch (Exception ex)
             {
-                // Пишем в общий логгер (категория Predict подходит — она уже используется для всех
-                // нештатных ситуаций взаимодействий) и дублируем в Cmd, чтобы было видно в обоих фильтрах.
-                try { await PredictionErrorLogger.LogAsync("OnSlashCommandExecuted", ex, $"cmd={name} user={command?.User?.Id} guild={command?.GuildId}").ConfigureAwait(false); } catch { }
-                BotLogger.Error(LogCategory.Cmd, $"[SlashCommand:{name}] user={command?.User?.Id} guild={command?.GuildId} {ex}");
+                // Логируем в Cmd, потому что это ошибка обработки slash-команды, а не прогноза.
+                // Категория Predict использовалась исторически — это давало путаницу при разборе логов
+                // (см. рефакторинг 2026-10-10, issue: «[Predict] RollDice» в логах бросков).
+                try { await PredictionErrorLogger.LogAsync("OnSlashCommandExecuted", ex, $"cmd={name} user={command.User?.Id} guild={command.GuildId}", LogCategory.Cmd).ConfigureAwait(false); } catch { }
+                var errorLagMs = (DateTimeOffset.UtcNow - command.CreatedAt).TotalMilliseconds;
+                BotLogger.Error(LogCategory.Cmd, $"[SlashCommand:{name}] {ex.GetType().Name}: {ex.Message} | lag={errorLagMs:F0}ms (нажатие→сбой)");
 
                 // Пытаемся ответить пользователю, чтобы Discord не показывал «Приложение не отвечает».
                 // RespondAsync можно вызвать только один раз — поэтому пробуем и через Respond, и через Followup.
@@ -9794,7 +11161,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[StopQueue] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("StopQueue", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("StopQueue", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в StopQueue: {ex.Message}");
             }
         }
@@ -9818,7 +11185,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[QueueCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("QueueCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("QueueCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в QueueCommand: {ex.Message}");
             }
         }
@@ -9836,7 +11203,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Q_InCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Q_InCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Q_InCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Q_InCommand: {ex.Message}");
             }
         }
@@ -9852,7 +11219,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[CloseChatCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("CloseChatCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("CloseChatCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в CloseChatCommand: {ex.Message}");
             }
         }
@@ -9868,7 +11235,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[OpenChatCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("OpenChatCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("OpenChatCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в OpenChatCommand: {ex.Message}");
             }
         }
@@ -9892,7 +11259,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[ClearMessage] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("ClearMessage", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("ClearMessage", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в ClearMessage: {ex.Message}");
             }
         }
@@ -9910,8 +11277,23 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[RollCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("RollCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("RollCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в RollCommand: {ex.Message}");
+            }
+        }
+
+        private async Task VoiceCommand(SocketSlashCommand command)
+        {
+            try
+            {
+                var voiceModule = _services.GetRequiredService<VoiceChannelCommands>();
+                await voiceModule.VoiceAsync(command);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Cmd, $"[VoiceCommand] {ex.GetType().Name}: {ex.Message}");
+                try { await PredictionErrorLogger.LogAsync("VoiceCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
+                await LogError($"Ошибка в VoiceCommand: {ex.Message}");
             }
         }
 
@@ -9925,7 +11307,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Roll20Command] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Roll20Command", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Roll20Command", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Roll20Command: {ex.Message}");
             }
         }
@@ -9961,7 +11343,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[RollPicturesCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("RollPicturesCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("RollPicturesCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в RollPicturesCommand: {ex.Message}");
             }
         }
@@ -9977,7 +11359,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[ServerInfoCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("ServerInfoCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("ServerInfoCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в ServerInfoCommand: {ex.Message}");
             }
         }
@@ -9993,7 +11375,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[HelpCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("HelpCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("HelpCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в HelpCommand: {ex.Message}");
             }
         }
@@ -10009,7 +11391,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Help_RollCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Help_RollCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Help_RollCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Help_RollCommand: {ex.Message}");
             }
         }
@@ -10025,7 +11407,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Help_PredictCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Help_PredictCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Help_PredictCommand", ex, null, LogCategory.Predict).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Help_PredictCommand: {ex.Message}");
             }
         }
@@ -10041,7 +11423,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Help_GameSessionCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Help_GameSessionCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Help_GameSessionCommand", ex, null, LogCategory.Session).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Help_GameSessionCommand: {ex.Message}");
             }
         }
@@ -10057,7 +11439,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Help_MusicCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Help_MusicCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Help_MusicCommand", ex, null, LogCategory.Music).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Help_MusicCommand: {ex.Message}");
             }
         }
@@ -10076,7 +11458,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[Bug_ReportCommand] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("Bug_ReportCommand", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("Bug_ReportCommand", ex, null, LogCategory.Cmd).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в Bug_ReportCommand: {ex.Message}");
             }
         }
@@ -10100,7 +11482,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.Cmd, $"[StartGameSession] {ex.GetType().Name}: {ex.Message}");
-                try { await PredictionErrorLogger.LogAsync("StartGameSession", ex).ConfigureAwait(false); } catch { }
+                try { await PredictionErrorLogger.LogAsync("StartGameSession", ex, null, LogCategory.Session).ConfigureAwait(false); } catch { }
                 await LogError($"Ошибка в StartGameSession: {ex.Message}");
             }
         }
@@ -10257,9 +11639,10 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         sb.AppendLine("  используйте либо параметр channel (выбор канала из списка), либо value с ID или названием канала.");
         sb.AppendLine("  Если указаны оба, приоритет у channel.");
                         sb.AppendLine("- Для ролей (default_role, master_role, super_user_role) указывайте ID роли или её название в value.");
-        sb.AppendLine("- Для логических переключателей (swear_filter, predictions, roll_pictures) используйте toggle:true/false или value:true/false.");
+        sb.AppendLine("- Для логических переключателей (swear_filter, predictions, roll_pictures, tg_mirror) используйте toggle:true/false или value:true/false.");
         sb.AppendLine("- Для event_voice_channel укажите ID или название голосового канала в value.");
         sb.AppendLine("- Для текстовых параметров (welcome_message, line_message) используйте value с текстом.");
+        sb.AppendLine("- В welcome_message поддерживаются плейсхолдеры: {mention} — упоминание новичка, {server} — имя сервера, {user} — ник. Пустое значение — зашитый текст по умолчанию.");
         sb.AppendLine("- Для swear_words укажите слова через запятую в value (например: слово1,слово2). value:clear — очистить список.");
         sb.AppendLine();
         sb.AppendLine("Примеры:");
@@ -10271,7 +11654,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("/settings action:set key:swear_filter toggle:true");
         sb.AppendLine("/settings action:set key:swear_words value:слово1,слово2,слово3");
         sb.AppendLine("/settings action:set key:swear_words value:clear");
-        sb.AppendLine("/settings action:set key:welcome_message value:Добро пожаловать!");
+        sb.AppendLine("/settings action:set key:welcome_message value:{mention}, добро пожаловать на {server}!");
         await command.RespondAsync(sb.ToString(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения справки
     }
@@ -10305,7 +11688,12 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine($"swear_words: {(sconfig.SwearWords != null ? string.Join(',', sconfig.SwearWords) : "")}");
         sb.AppendLine($"predictions: {sconfig.PredictionsEnabled}");
                         sb.AppendLine($"roll_pictures: {sconfig.RollPicturesEnabled}");
-        sb.AppendLine($"event_voice_channel: {sconfig.EventVoiceChannelID}");
+                        #pragma warning disable CS0618 // ✅ pred-parallelization: EventVoiceChannelID obsolete, но поле отображается в info о сервере
+                                sb.AppendLine($"event_voice_channel (deprecated): {sconfig.EventVoiceChannelID}");
+                        #pragma warning restore CS0618
+                        sb.AppendLine($"tg_mirror: {sconfig.TelegramMirrorEnabled}");
+                        sb.AppendLine($"tg_mirror_channel: {sconfig.TelegramMirrorChannelID}");
+                        sb.AppendLine($"tg_mirror_link: {sconfig.TelegramMirrorLink ?? ""}");
         await command.RespondAsync(sb.ToString(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения списка настроек
     }
@@ -10338,7 +11726,12 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         "swear_words" => (sconfig.SwearWords != null ? string.Join(',', sconfig.SwearWords) : ""),
         "predictions" => sconfig.PredictionsEnabled.ToString(),
                             "roll_pictures" => sconfig.RollPicturesEnabled.ToString(),
-                            "event_voice_channel" => sconfig.EventVoiceChannelID.ToString(),
+        "tg_mirror" => sconfig.TelegramMirrorEnabled.ToString(),
+        "tg_mirror_channel" => sconfig.TelegramMirrorChannelID.ToString(),
+        "tg_mirror_link" => sconfig.TelegramMirrorLink ?? "",
+        #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, но /config get продолжает работать
+                                    "event_voice_channel" => sconfig.EventVoiceChannelID.ToString() + " (deprecated)",
+        #pragma warning restore CS0618
         _ => "Неизвестный ключ"
         };
 
@@ -10365,6 +11758,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                             case "general_rg_channel":
                             case "record_channel":
                             case "event_voice_channel":
+                            case "tg_mirror_channel":
                                 {
                                     var requireVoice = keyOpt == "event_voice_channel";
                                     var id = await ResolveChannelIdAsync(guildId, channelOpt, valueOpt, requireVoice);
@@ -10405,7 +11799,12 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                             sconfig.RecordChannelID = id.Value;
                                             break;
                                         case "event_voice_channel":
-                                            sconfig.EventVoiceChannelID = id.Value;
+                                        #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated setter, сохраняем для обратной совместимости /config set
+                                                                                    sconfig.EventVoiceChannelID = id.Value;
+                                        #pragma warning restore CS0618
+                                                                                    break;
+                                        case "tg_mirror_channel":
+                                            sconfig.TelegramMirrorChannelID = id.Value;
                                             break;
                                     }
 
@@ -10425,6 +11824,28 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                     sconfig.LineMessage = valueOpt ?? "";
                                     SaveServerConfigs();
                                     await command.RespondAsync($"line_message установлен.", ephemeral: true);
+                                }
+                                break;
+                            case "tg_mirror_link":
+                                {
+                                    var link = (valueOpt ?? "").Trim();
+                                    var linkValid = link.Length == 0;
+                                    if (!linkValid)
+                                    {
+                                        linkValid = Uri.TryCreate(link, UriKind.Absolute, out var linkUri) &&
+                                                    (linkUri.Scheme == "http" || linkUri.Scheme == "https");
+                                    }
+                                    if (!linkValid)
+                                    {
+                                        await command.RespondAsync("Ошибка: tg_mirror_link должен быть абсолютной ссылкой http(s)://...", ephemeral: true);
+                                        return;
+                                    }
+
+                                    sconfig.TelegramMirrorLink = link.Length == 0 ? null : link;
+                                    SaveServerConfigs();
+                                    await command.RespondAsync(link.Length == 0
+                                        ? "tg_mirror_link очищен — приписка будет без ссылки."
+                                        : $"tg_mirror_link установлен: {link}", ephemeral: true);
                                 }
                                 break;
                             case "default_role":
@@ -10508,6 +11929,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                 break;
                             case "predictions":
                             case "roll_pictures":
+                            case "tg_mirror":
                                 {
                                     bool state = false;
                                     if (toggleOpt != null)
@@ -10517,8 +11939,10 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
 
                                     if (keyOpt == "predictions")
                                         sconfig.PredictionsEnabled = state;
-                                    else
+                                    else if (keyOpt == "roll_pictures")
                                         sconfig.RollPicturesEnabled = state;
+                                    else
+                                        sconfig.TelegramMirrorEnabled = state;
 
                                     SaveServerConfigs();
                                     await command.RespondAsync($"{keyOpt} установлен: {state}", ephemeral: true);
@@ -10789,8 +12213,21 @@ catch (Exception ex)
 
 private Task LogStartup(string message)
     {
-    StartupRenderer.Instance.WriteLine(message);
-    return Task.CompletedTask;
+        // Маршрутизация в правильный канал по эмодзи-префиксу:
+        //   • "⚠️ …" → WriteWarn  (жёлтый уровень, WARN);
+        //   • "❌ …" → WriteError (красный уровень, ERROR);
+        //   • всё остальное → WriteLine (Info/Stage).
+        // Это восстанавливает уровень семантики в run.log — раньше
+        // ВСЁ шло через Stage, и в логе получалось "[INFO] Отключение:"
+        // без сигнальной отметки, по которой можно было бы заметить
+        // инцидент глазами.
+        if (message.Contains("❌"))
+            StartupRenderer.Instance.WriteError(message);
+        else if (message.Contains("⚠️"))
+            StartupRenderer.Instance.WriteWarn(message);
+        else
+            StartupRenderer.Instance.WriteLine(message);
+        return Task.CompletedTask;
     }
 
         private async Task LogShutdownState(bool isRestart, string initiator)
@@ -10822,6 +12259,97 @@ private Task LogStartup(string message)
                 _ => "Первичный запуск"
             };
         }
+
+        /// <summary>
+        /// Локализованный статус события для web-дашборда (/api/events).
+        /// Латиница RESYNC ("started"/"completed"/"cancelled"/"scheduled") маппится
+        /// в русский; пустая метка = событие ещё не началось → «Запланировано».
+        /// Запись в сторе НЕ меняется: everFinalized-логика RESYNC сверяется
+        /// по StartsWith с латинскими строками, поэтому русифицируем только показ.
+        /// 🩹 dashboard-live-status (2026-10-21): метка LastUpdatedMark может остаться
+        /// пустой или «scheduled», когда Started-апдейт не долёг до стора (gateway-
+        /// реконнект, рестарт бота) — дашборд показывал «Запланировано» для уже
+        /// идущего события, хотя Discord-клиент показывает «Идёт». Пустая/не-финальная
+        /// метка при прошедшем старт-времени показывается как «Началось»; стор не трогаем.
+        /// </summary>
+        private static string? GetEventStatusLabel(EventAnnouncementEntry e)
+        {
+            var markRaw = e.LastUpdatedMark;
+            var label = string.IsNullOrEmpty(markRaw)
+                ? "Запланировано"
+                : MapEventStatusLabel(markRaw);
+
+            // 🩹 dashboard-live-status: для не-финальной метки сверяемся с фактами:
+            // финальные таймстемпы записи перебивают метку; иначе «Запланировано» при
+            // прошедшем старте — идущее событие. Только показ: стор не трогаем.
+            if (label == "Запланировано")
+            {
+                if (e.CompletedAtUtc.HasValue) label = "Завершено";
+                else if (e.CancelledAtUtc.HasValue) label = "Отменено";
+                else if (e.LastStartTimeUtc.HasValue
+                         && DateTimeOffset.UtcNow >= e.LastStartTimeUtc.Value)
+                {
+                    label = "Началось";
+                }
+            }
+            return label;
+        }
+
+        /// <summary>Маппинг латинского маркера RESYNC/Announcer в русский показ.</summary>
+        private static string? MapEventStatusLabel(string markRaw)
+        {
+            var mark = markRaw.TrimStart();
+            var lower = mark.ToLowerInvariant();
+            string? mapped = lower switch
+            {
+                var m when m.StartsWith("scheduled") => "Запланировано",
+                var m when m.StartsWith("started") || m.StartsWith("start") => "Началось",
+                var m when m.StartsWith("completed") || m.StartsWith("complete") => "Завершено",
+                var m when m.StartsWith("cancelled") || m.StartsWith("cancel") => "Отменено",
+                _ => null,
+            };
+            if (mapped != null) return mapped;
+            // Русские метки вида «▶️ Событие началось: 12.08.2026 14:00» — берём префикс до ':'.
+            var colon = mark.IndexOf(':');
+            return colon > 0 ? mark.Substring(0, colon).Trim() : mark;
+        }
+
+        /// <summary>
+        /// Человекочитаемая длительность («активное время» события): д/ч/мин.
+        /// </summary>
+        private static string FormatActiveTimeRu(TimeSpan span)
+        {
+            if (span.TotalMinutes < 1) return "меньше минуты";
+            var days = (int)span.TotalDays;
+            if (days > 0) return $"{days}д {span.Hours}ч";
+            if (span.Hours > 0) return $"{span.Hours}ч {span.Minutes}м";
+            return $"{span.Minutes}м";
+        }
+
+        /// <summary>
+        /// Запись события с финальным статусом скрыта из дашборда, когда прошло
+        /// 24 часа после финализации (тот же срок, что и cleanup анонса).
+        /// «Началось» финальным не является и не скрывается.
+        /// </summary>
+        private static bool IsEventRecordExpired(EventAnnouncementEntry e, string? statusLabel)
+        {
+            if (statusLabel is not ("Завершено" or "Отменено" or "Удалено")) return false;
+            return e.LastUpdatedAtUtc.UtcDateTime < DateTime.UtcNow.AddHours(-24);
+        }
+
+        /// <summary>
+        /// Подстановка плейсхолдеров в тексте welcome_message: {mention} — упоминание
+        /// новичка, {server} — имя сервера, {user} — ник. Поддержаны также
+        /// legacy-плейсхолдеры из старых конфигов, которые годами не подставлялись:
+        /// {user.Mention} == {mention}, {guild.Name} == {server}.
+        /// Неизвестные плейсхолдеры и их отсутствие текст не ломают.
+        /// </summary>
+        internal static string ApplyWelcomePlaceholders(string text, string mention, string serverName, string username) =>
+            text.Replace("{mention}", mention)
+                .Replace("{user.Mention}", mention)
+                .Replace("{server}", serverName)
+                .Replace("{guild.Name}", serverName)
+                .Replace("{user}", username);
 
         private async Task LogError(string errorMessage)
             => await BotLogger.ErrorAsync(LogCategory.System, errorMessage).ConfigureAwait(false);
@@ -10870,7 +12398,27 @@ private Task LogStartup(string message)
                     {
                         await LogInfo($"Отправка приветственного сообщения в {welcomeChannel.Name}");
 
-                        // Создаём EmbedBuilder
+                        // Текст приветствия: настройка сервера welcome_message имеет приоритет
+                        // (/settings action:set key:welcome_message value:{текст}); пустая —
+                        // зашитый текст ниже (прежнее поведение). Плейсхолдеры в настройке:
+                        // {mention} — упоминание новичка, {server} — имя сервера, {user} — ник.
+                        var welcomeDescription = config.WelcomeMessage;
+                        if (string.IsNullOrWhiteSpace(welcomeDescription))
+                        {
+                            welcomeDescription =
+                                $"**{user.Guild.Name}** приветствует тебя, Путник {user.Mention}, проходи, присаживайся к нашему тёплому огню да расскажи откуда к нам!\n\n" +
+                                "Если нужно очутиться в каком-то определённом мире ||принять участие в какой-либо настольно-ролевой игре||, то обратитесь __напрямую к мастеру__ и он выдаст необходимую роль.\n\n" +
+                                "На сервере помимо команд через `/` также действует несколько команд через `!` с важной информацией:\n" +
+                                "   • `!правила` — здесь описан свод правил, который действует на данном сервере;\n" +
+                                "   • `!ссылки` — здесь представлены ссылки на все социальные сети, где можно найти \"Костёр на распутье\";\n" +
+                                "   • `!запись` — здесь находится ссылка на документ, в котором вся ||(или почти вся)|| информация о том, как можно записывать игры, начиная от установки и заканчивая настройкой. К тому же там описаны базовые правила для чистоты записи;\n" +
+                                "   • `!команды` — здесь указаны все дополнительные пасты.\n\n" +
+                                "*При возникновении вопросов по серверу обратитесь к @domen_ или @perekrestok_mirov *";
+                        }
+                        else
+                        {
+                            welcomeDescription = ApplyWelcomePlaceholders(welcomeDescription, user.Mention, user.Guild.Name, user.Username);
+                        }
                         var embed = new EmbedBuilder()
                             .WithAuthor(new EmbedAuthorBuilder()
                                 .WithName("Смотрящий за костром")
@@ -10881,14 +12429,7 @@ private Task LogStartup(string message)
                                             "1. `!правила` — здесь описан свод правил, который действует на данном сервере;\n" +
                                             "2. `!ссылки` — здесь представлены ссылки на все социальные сети, где можно найти \"Костёр на распутье\";\n" +
                                             "3. `!запись` — здесь находится ссылка на документ, в котором вся ||(или почти вся)|| информация о том, как можно записывать игры, начиная от установки и заканчивая настройкой. К тому же там описаны базовые правила для чистоты записи.")*/
-                            .WithDescription($"**{user.Guild.Name}** приветствует тебя, Путник {user.Mention}, проходи, присаживайся к нашему тёплому огню да расскажи откуда к нам!\n\n" +
-                                                "Если нужно очутиться в каком-то определённом мире ||принять участие в какой-либо настольно-ролевой игре||, то обратитесь __напрямую к мастеру__ и он выдаст необходимую роль.\n\n" +
-                                                "На сервере помимо команд через `/` также действует несколько команд через `!` с важной информацией:\n" +
-                                                "   • `!правила` — здесь описан свод правил, который действует на данном сервере;\n" +
-                                                "   • `!ссылки` — здесь представлены ссылки на все социальные сети, где можно найти \"Костёр на распутье\";\n" +
-                                                "   • `!запись` — здесь находится ссылка на документ, в котором вся ||(или почти вся)|| информация о том, как можно записывать игры, начиная от установки и заканчивая настройкой. К тому же там описаны базовые правила для чистоты записи;\n" +
-                                                "   • `!команды` — здесь указаны все дополнительные пасты.\n\n" +
-                                                "*При возникновении вопросов по серверу обратитесь к @domen_ или @perekrestok_mirov *")
+                            .WithDescription(welcomeDescription)
                             .WithColor(new Color(0xE67E22)) // Оранжевый цвет, как у огня
                             .WithImageUrl("https://media.discordapp.net/attachments/710469293996769405/1241392720883482674/fe5ff45b6397f151c147b890c29eaa26af6741f60a592d7baf3594ff7b424f24.gif?ex=664a0890&is=6648b710&hm=4b766b8801c0ad863731c4f3")
                             .WithFooter(new EmbedFooterBuilder()

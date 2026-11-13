@@ -8,6 +8,13 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// 2.x — round 2 unit tests:
+///   * MusicPlaylistStore и MusicQueueStore.SaveAsync/ClearAsync идут через
+///     SafeJsonIO.WriteAtomicAsync (без половинчатых файлов).
+///   * Тест Lavalink retry-логики — проверка, что метод StartLavalinkProcessAsync
+///     и обёртка StartLavalinkWithRetryAsync доступны и не падают при отменённом токене.
+/// </summary>
 [Collection("BotConfig")]
 public class Round2Tests : IsolatedDataTestBase
 {

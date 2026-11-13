@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -12,6 +12,13 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// 4.x — PredictionService:
+///   * SaveStateAsync идёт через SafeJsonIO.WriteAtomicAsync (файл валиден);
+///   * Shutdown идемпотентен.
+/// Чтобы не поднимать полноценный сервис, тестируем атомарную запись и
+/// поведение Shutdown через сконструированный сценарий.
+/// </summary>
 [Collection("BotConfig")]
 public class PredictionServiceAtomicSaveTests : IsolatedDataTestBase
 {
@@ -76,9 +83,7 @@ public class PredictionServiceAtomicSaveTests : IsolatedDataTestBase
     public void PredictionService_Shutdown_IsIdempotent()
     {
         var pts = new PointsService(Path.Combine(TempDir, "points.json"));
-        var svc = new PredictionService(NewClient(), pts, "");
-
-        svc.Shutdown();
+        var svc = new PredictionService(NewClient(), pts);
         svc.Shutdown();
         svc.Shutdown();
     }
@@ -87,7 +92,7 @@ public class PredictionServiceAtomicSaveTests : IsolatedDataTestBase
     public async Task PredictionService_EnsureStateFile_AfterShutdown_DoesNotThrow()
     {
         var pts = new PointsService(Path.Combine(TempDir, "points.json"));
-        var svc = new PredictionService(NewClient(), pts, "");
+        var svc = new PredictionService(NewClient(), pts);
         svc.Shutdown();
 
         // Должен либо корректно создать файл, либо тихо вернуть false — не падать.

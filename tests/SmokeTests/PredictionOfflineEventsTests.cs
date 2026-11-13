@@ -11,6 +11,17 @@ using Xunit;
 
 namespace RPBot.SmokeTests;
 
+/// <summary>
+/// Round 5 — PredictionService: баг 6 (онлайн/оффлайн события в канал
+/// прогноза и в embed-кэфф) + баг 7 (скрытие кнопок во время offline).
+/// Покрывает:
+///   * добавление OfflineEvent в лог при Disconnected/Ready;
+///   * различение "restart" (GatewayReconnectException) и "offline" (прочее);
+///   * защиту от дублей Disconnected в течение 5 сек;
+///   * сохранение лога в JSON predictions_state.json при SaveStateAsync;
+///   * восстановление лога через LoadStateAsync;
+///   * отображение в embed'е (BuildEmbed возвращает Color.Red и footer "Бот неактивен").
+/// </summary>
 [Collection("BotConfig")]
 public class PredictionOfflineEventsTests : IsolatedDataTestBase
 {
