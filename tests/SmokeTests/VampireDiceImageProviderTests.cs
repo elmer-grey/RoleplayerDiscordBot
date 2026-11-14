@@ -29,27 +29,25 @@ public class VampireDiceImageProviderTests : IDisposable
     private void MakeFakePng(string folder, int value)
     {
         // Минимальный валидный PNG 1x1 px (прозрачный).
-        // Этого достаточно: System.Drawing.Image.FromFile примет файл,
-        // если PNG-сигнатура и IHDR/IDAT/IEND структуры корректны.
+        // Этого достаточно: ImageSharp примет файл при валидных
+        // PNG-сигнатуре и IHDR/IDAT/IEND структурах (CRC строго проверяется).
         File.WriteAllBytes(Path.Combine(_tempDir, folder, $"{value}.png"), ValidPngBytes);
     }
 
     /// <summary>
-    /// Корректный PNG 1x1 transparent, 67 байт. Сгенерирован через
-    /// System.Drawing и зашит как base64 для скорости и совместимости.
+    /// Корректный PNG 1x1 transparent. Генерируется ImageSharp'ом один раз
+    /// (раньше был зашитый base64-массив с неполным CRC — System.Drawing
+    /// прощал невалидный IDAT, ImageSharp такого не допустит).
     /// </summary>
-    private static readonly byte[] ValidPngBytes = new byte[]
+    private static readonly byte[] ValidPngBytes = CreateValidPngBytes();
+
+    private static byte[] CreateValidPngBytes()
     {
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR length=13 + type
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // width=1, height=1
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, // bit depth, color type, CRC
-        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, // IDAT length=13 + type
-        0x54, 0x78, 0x9C, 0x62, 0x00, 0x01, 0x00, 0x00, // zlib header + deflate
-        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, // data + adler32 partial
-        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, // IEND length + type
-        0x42, 0x60, 0x82,                               // IEND CRC
-    };
+        using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(1, 1);
+        using var ms = new MemoryStream();
+        img.Save(ms, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        return ms.ToArray();
+    }
 
     [Fact]
     public void Build_EmptyDice_ReturnsEmpty()

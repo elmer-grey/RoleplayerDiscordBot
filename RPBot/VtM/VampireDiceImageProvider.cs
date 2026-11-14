@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using Discord;
 
 namespace RPBot.VtM;
@@ -157,29 +158,30 @@ public static class VampireDiceImageProvider
         int width = pad * 2 + items.Count * die + (items.Count - 1) * gap;
         int height = pad * 2 + die;
 
-        using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        using var canvas = new SixLabors.ImageSharp.Image<Rgba32>(width, height);
+        // ImageSharp вместо System.Drawing: GDI+ недоступен на Linux-рантайме
+        // .NET 8 (TypeInitializationException: Gdip при /v_roll на VPS
+        // 14.11.2026). Image<Rgba32> инициализируется прозрачными пикселями,
+        // отдельный Clear не требуется.
+        for (int i = 0; i < items.Count; i++)
         {
-            g.Clear(System.Drawing.Color.Transparent);
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            for (int i = 0; i < items.Count; i++)
+            var path = Path.Combine(root, items[i].Folder, $"{items[i].Value}.png");
+            if (!File.Exists(path)) continue;
+            using var src = SixLabors.ImageSharp.Image.Load<Rgba32>(path);
+            var sized = src.Clone(ctx => ctx.Resize(die, die));
+            try
             {
-                var path = Path.Combine(root, items[i].Folder, $"{items[i].Value}.png");
-                if (!File.Exists(path)) continue;
-                using var src = System.Drawing.Image.FromFile(path);
-                int x = pad + i * (die + gap);
-                int y = pad;
-                g.DrawImage(src, x, y, die, die);
+                canvas.Mutate(ctx => ctx.DrawImage(sized, new Point(pad + i * (die + gap), pad), 1f));
+            }
+            finally
+            {
+                sized.Dispose();
             }
         }
 
         // Пишем в MemoryStream → вложение.
         var ms = new MemoryStream();
-        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        canvas.Save(ms, new PngEncoder());
         ms.Position = 0;
         return new FileAttachment(ms, "v_roll_strip.png");
     }
@@ -222,32 +224,31 @@ public static class VampireDiceImageProvider
         int width = pad * 2 + maxCols * die + Math.Max(0, maxCols - 1) * gap;
         int height = pad * 2 + rendered.Count * die + (rendered.Count - 1) * gap;
 
-        using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        using var canvas = new SixLabors.ImageSharp.Image<Rgba32>(width, height);
+        for (int r = 0; r < rowCells.Count; r++)
         {
-            g.Clear(System.Drawing.Color.Transparent);
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            for (int r = 0; r < rowCells.Count; r++)
+            int y = pad + r * (die + gap);
+            for (int i = 0; i < rowCells[r].Count; i++)
             {
-                int y = pad + r * (die + gap);
-                for (int i = 0; i < rowCells[r].Count; i++)
+                var cell = rowCells[r][i];
+                var path = Path.Combine(root, cell.Folder, $"{cell.Value}.png");
+                if (!File.Exists(path)) continue;
+                using var src = SixLabors.ImageSharp.Image.Load<Rgba32>(path);
+                var sized = src.Clone(ctx => ctx.Resize(die, die));
+                try
                 {
-                    var cell = rowCells[r][i];
-                    var path = Path.Combine(root, cell.Folder, $"{cell.Value}.png");
-                    if (!File.Exists(path)) continue;
-                    using var src = System.Drawing.Image.FromFile(path);
-                    g.DrawImage(src, pad + i * (die + gap), y, die, die);
+                    canvas.Mutate(ctx => ctx.DrawImage(sized, new Point(pad + i * (die + gap), y), 1f));
+                }
+                finally
+                {
+                    sized.Dispose();
                 }
             }
         }
 
         // Пишем в MemoryStream → вложение.
         var ms = new MemoryStream();
-        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        canvas.Save(ms, new PngEncoder());
         ms.Position = 0;
         return new FileAttachment(ms, "v_roll_strip.png");
     }
