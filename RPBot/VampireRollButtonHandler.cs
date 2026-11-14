@@ -451,17 +451,33 @@ public sealed class VampireRollButtonHandler
         // Пользователь сам нажал «Назад» — отменяем автооткат.
         VampireRollMenuAutoRollback.Cancel(component.Message.Id);
 
-        // Возвращаемся с picker'а обратно к исходному embed.
-        // Кнопки не рисуем: до повтора/переброса пользователь должен снова
-        // видеть результат, а повторные действия применятся по исходным кнопкам
-        // (которые были показаны при первоначальном броске).
-        // На случай если embed был утерян — кнопки «Переброс / Готово / Повторить»
-        // можно отдать заново, без индикатора «Специализация» (его перебьёт embed).
+        // Возвращаемся с picker'а к последнему состоянию броска. Кнопки —
+        // по снапшоту реестра: если последним действием была повторная
+        // попытка, «Повторить» снова не предлагается (раньше «Назад»
+        // всегда возвращало полный набор, и повтор становился доступен
+        // второй раз — фидбек владельца 2026-11-14).
+        VampireRollSnapshot? backSnapshot = null;
+        var registry = RollContext.Registry;
+        if (registry != null)
+        {
+            registry.TryGet(originalUserId, out backSnapshot);
+        }
+        var buttonsForBack = backSnapshot != null && backSnapshot.RepeatUsed
+            ? VampireRollComponents.BuildRerollOnlyButtons(originalUserId)
+            : VampireRollComponents.BuildRollButtons(
+                originalUserId,
+                disableReroll: backSnapshot?.IsMessy ?? false,
+                disableRepeat: backSnapshot?.IsMessy ?? false);
         await component.Message.ModifyAsync(msg =>
         {
-            msg.Components = VampireRollComponents.BuildRollButtons(originalUserId);
+            msg.Components = buttonsForBack;
         });
         await component.DeferAsync(ephemeral: true);
+
+        // Перезапускаем автоснятие кнопок: таймер expiry при открытии
+        // picker'а был отменён Schedule'ом (один таймер на сообщение),
+        // иначе кнопки остаются навсегда (тот же фидбек 2026-11-14).
+        SchedulePostActionExpiry(component);
         return true;
     }
 
@@ -547,7 +563,9 @@ public sealed class VampireRollButtonHandler
         // Перезаписываем снапшот повторного броска (вместо Forget):
         // сложность выросла на 1, пул переброшен целиком; кнопка
         // «🎲 Переброс за волю» после повтора должна видеть
-        // актуальные кубы и новую сложность.
+        // актуальные кубы и новую сложность. repeatUsed=true: повтор
+        // уже исполнен — «Повторить» больше не предлагается (V20 стр. 286),
+        // в том числе после возврата из picker'а («Назад»).
         registry.Record(
             userId: originalUserId,
             messageId: snapshot.MessageId,
@@ -557,7 +575,8 @@ public sealed class VampireRollButtonHandler
             poolSize: snapshot.PoolSize,
             difficulty: repeat.NewDifficulty,
             isMessy: hybridRepeat.IsMessy,
-            checkLine: snapshot.CheckLine);
+            checkLine: snapshot.CheckLine,
+            repeatUsed: true);
         var eb = new EmbedBuilder
         {
             Title = "🔁 Повторная попытка (сложность +1)",
@@ -608,9 +627,10 @@ public sealed class VampireRollButtonHandler
             component.Message, eb.Build(),
             components: VampireRollComponents.BuildRerollOnlyButtons(originalUserId),
             extraAttachments: attachments);
-        await component.FollowupAsync(
-            $"Повторная попытка: сложность {snapshot.Difficulty} → {repeat.NewDifficulty}.",
-            ephemeral: true);
+        // Followup-уведомление убрано по просьбе владельца 2026-11-14:
+        // изменение сложности видно в нюанс-поле «Повтор» самого embed'а,
+        // дублировать его ephemeral-сообщением не нужно (DeferAsync уже
+        // подтверждено — ничего пользователю не выводим).
 
         // Кнопки «Переброс / Готово» после повтора живут минуту — потом
         // автоматически снимаются (см. SchedulePostActionExpiry).

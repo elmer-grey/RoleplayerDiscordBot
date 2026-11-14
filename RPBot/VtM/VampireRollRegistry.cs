@@ -54,7 +54,8 @@ namespace RPBot.VtM
             int poolSize,
             int difficulty,
             bool isMessy = false,
-            string? checkLine = null)
+            string? checkLine = null,
+            bool repeatUsed = false)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
             if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
@@ -73,7 +74,8 @@ namespace RPBot.VtM
                 difficulty,
                 DateTime.UtcNow,
                 isMessy,
-                checkLine);
+                checkLine,
+                repeatUsed);
         }
 
         /// <summary>
@@ -101,6 +103,7 @@ namespace RPBot.VtM
                 raw.CheckLine)
             {
                 IsMessy = raw.IsMessy,
+                RepeatUsed = raw.RepeatUsed,
             };
             return true;
         }
@@ -131,9 +134,15 @@ namespace RPBot.VtM
             public bool IsMessy { get; }
             public string? CheckLine { get; }
 
+            /// <summary>Последним действием была повторная попытка:
+            /// кнопка «Повторить» больше не должна предлагаться (V20:
+            /// рассказчик решает, продолжать ли рост сложности).</summary>
+            public bool RepeatUsed { get; }
+
             public Entry(ulong messageId, int[] regularDice, int[] hungerDice,
                 string? specialization, int poolSize, int difficulty,
-                DateTime recordedAt, bool isMessy, string? checkLine = null)
+                DateTime recordedAt, bool isMessy, string? checkLine = null,
+                bool repeatUsed = false)
             {
                 MessageId = messageId;
                 RegularDice = regularDice;
@@ -144,6 +153,7 @@ namespace RPBot.VtM
                 RecordedAt = recordedAt;
                 IsMessy = isMessy;
                 CheckLine = checkLine;
+                RepeatUsed = repeatUsed;
             }
         }
     }
@@ -179,5 +189,10 @@ namespace RPBot.VtM
         /// кровавый исход фиксируется сразу и не пересматривается.
         /// </summary>
         public bool IsMessy { get; init; }
+
+        /// <summary>Последним действием была повторная попытка: кнопка
+        /// «Повторить» при возврате из picker'а («Назад») не должна
+        /// появляться снова — повтор уже был использован.</summary>
+        public bool RepeatUsed { get; init; }
     }
 }
