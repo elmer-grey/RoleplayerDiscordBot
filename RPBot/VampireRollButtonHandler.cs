@@ -334,12 +334,27 @@ public sealed class VampireRollButtonHandler
         active.Character.WillpowerPoints -= 1;
         await active.Storage.UpsertAsync(active.Character);
 
-        // Удаляем запись (1 переброс = одно списание).
-        registry.Forget(originalUserId);
-
         // V20+V5: пересчёт через EvaluateHybrid (regular новый, hunger прежний).
         var hybridAfter = VampireDicePool.EvaluateHybrid(
             newRegular, snapshot.HungerDice, snapshot.Specialization);
+
+        // Перезаписываем снапшот новыми regular-кубами (вместо Forget):
+        // кнопка «🔁 Повторить» после переброса должна работать от
+        // обновлённого броска, а второй переброс за волю (V5, −1 WP при
+        // достатке воли) — оставаться возможным. Раньше запись удалялась
+        // («1 переброс = одно списание»), и любая кнопка после переброса
+        // отвечала «Снапшот броска истёк или отсутствует» (отчёт владельца
+        // 2026-11-14).
+        registry.Record(
+            userId: originalUserId,
+            messageId: snapshot.MessageId,
+            regularDice: newRegular,
+            hungerDice: snapshot.HungerDice ?? Array.Empty<int>(),
+            specialization: snapshot.Specialization,
+            poolSize: snapshot.PoolSize,
+            difficulty: snapshot.Difficulty,
+            isMessy: hybridAfter.IsMessy,
+            checkLine: snapshot.CheckLine);
         var labelSuffix = actualCount < requestedCount
             ? $"(запрошено {requestedCount}, доступно {snapshot.RegularCount})"
             : "";
@@ -525,12 +540,24 @@ public sealed class VampireRollButtonHandler
                 var strip = VampireDiceImageProvider.BuildStrip(
                     repeat.NewRegularDice, repeat.NewHungerDice);
 
-                // Удаляем запись: 1 повтор = один бросок.
-                registry.Forget(originalUserId);
-
         // V20+V5 v2: пересчёт через EvaluateHybrid (regular + hunger раздельно).
         var hybridRepeat = VampireDicePool.EvaluateHybrid(
             repeat.NewRegularDice, repeat.NewHungerDice, snapshot.Specialization);
+
+        // Перезаписываем снапшот повторного броска (вместо Forget):
+        // сложность выросла на 1, пул переброшен целиком; кнопка
+        // «🎲 Переброс за волю» после повтора должна видеть
+        // актуальные кубы и новую сложность.
+        registry.Record(
+            userId: originalUserId,
+            messageId: snapshot.MessageId,
+            regularDice: repeat.NewRegularDice,
+            hungerDice: repeat.NewHungerDice,
+            specialization: snapshot.Specialization,
+            poolSize: snapshot.PoolSize,
+            difficulty: repeat.NewDifficulty,
+            isMessy: hybridRepeat.IsMessy,
+            checkLine: snapshot.CheckLine);
         var eb = new EmbedBuilder
         {
             Title = "🔁 Повторная попытка (сложность +1)",
