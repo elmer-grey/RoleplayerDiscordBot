@@ -1013,7 +1013,8 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
             specialization: build.Specialization,
             poolSize: build.PoolSize,
             difficulty: build.Difficulty,
-            isMessy: hybrid.IsMessy);
+            isMessy: hybrid.IsMessy,
+            checkLine: RollContext.BuildCheckLine(build));
 
         // Через 60 секунд убираем кнопки переброса — снимок броска остаётся
         // в реестре, и пользователь сможет открыть picker ещё раз, но UI
@@ -1249,18 +1250,7 @@ public sealed class VampireRollSlashModule : ISlashCommandModule
 
         if (hasAbility)
         {
-            eb.AddField(
-                "Проверка",
-                $"{build.AbilityName} ({build.AbilityValue})\n" +
-                $"+ характеристика {build.CharacteristicName} ({build.CharacteristicValue})",
-                inline: false);
-        }
-        else
-        {
-            eb.AddField(
-                "Проверка",
-                $"{build.CharacteristicName} ({build.CharacteristicValue}) — без навыка, сложность +1",
-                inline: false);
+            eb.AddField("Проверка", RollContext.BuildCheckLine(build), inline: false);
         }
 
         if (hasDiscipline)
@@ -1708,6 +1698,20 @@ public static class RollContext
         if (int.TryParse(digits, out var lvl) && lvl >= 1)
             return (s[..open].TrimEnd(), lvl);
         return (s, null);
+    }
+
+    /// <summary>
+    /// Строка поля «Проверка» (какая характеристика/навык сложены в пул).
+    /// Один источник для embed'а броска и для снапшота реестра — иначе
+    /// переброс за волю и повторная попытка показывали бы другой формат.
+    /// </summary>
+    public static string BuildCheckLine(BuildResult build)
+    {
+        if (build == null) throw new ArgumentNullException(nameof(build));
+        return string.IsNullOrEmpty(build.AbilityName)
+            ? $"{build.CharacteristicName} ({build.CharacteristicValue}) — без навыка, сложность +1"
+            : $"{build.AbilityName} ({build.AbilityValue})\n" +
+              $"+ характеристика {build.CharacteristicName} ({build.CharacteristicValue})";
     }
 
     /// <summary>

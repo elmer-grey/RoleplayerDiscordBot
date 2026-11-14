@@ -53,7 +53,8 @@ namespace RPBot.VtM
             string? specialization,
             int poolSize,
             int difficulty,
-            bool isMessy = false)
+            bool isMessy = false,
+            string? checkLine = null)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
             if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
@@ -71,7 +72,8 @@ namespace RPBot.VtM
                 poolSize,
                 difficulty,
                 DateTime.UtcNow,
-                isMessy);
+                isMessy,
+                checkLine);
         }
 
         /// <summary>
@@ -95,7 +97,8 @@ namespace RPBot.VtM
                 raw.Specialization,
                 raw.PoolSize,
                 raw.Difficulty,
-                raw.RecordedAt)
+                raw.RecordedAt,
+                raw.CheckLine)
             {
                 IsMessy = raw.IsMessy,
             };
@@ -126,10 +129,11 @@ namespace RPBot.VtM
             public int Difficulty { get; }
             public DateTime RecordedAt { get; }
             public bool IsMessy { get; }
+            public string? CheckLine { get; }
 
             public Entry(ulong messageId, int[] regularDice, int[] hungerDice,
                 string? specialization, int poolSize, int difficulty,
-                DateTime recordedAt, bool isMessy)
+                DateTime recordedAt, bool isMessy, string? checkLine = null)
             {
                 MessageId = messageId;
                 RegularDice = regularDice;
@@ -139,6 +143,7 @@ namespace RPBot.VtM
                 Difficulty = difficulty;
                 RecordedAt = recordedAt;
                 IsMessy = isMessy;
+                CheckLine = checkLine;
             }
         }
     }
@@ -159,7 +164,8 @@ namespace RPBot.VtM
         string? Specialization,
         int PoolSize,
         int Difficulty,
-        DateTime RecordedAt)
+        DateTime RecordedAt,
+        string? CheckLine = null)
     {
         /// <summary>Сколько regular-кубиков доступно для переброса.</summary>
         public int RegularCount => RegularDice?.Length ?? 0;

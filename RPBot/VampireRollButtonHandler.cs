@@ -345,7 +345,7 @@ public sealed class VampireRollButtonHandler
             : "";
         var embed = BuildRerollEmbed(newRegular, snapshot.HungerDice, snapshot.Specialization,
             actualCount, hybridAfter, active.Character.WillpowerPoints, snapshot.Difficulty,
-            labelSuffix, strip);
+            labelSuffix, strip, snapshot);
 
         BotLogger.Info(LogCategory.VtM,
             $"[WillpowerReroll] Переброс выполнен: user={originalUserId} " +
@@ -375,7 +375,10 @@ public sealed class VampireRollButtonHandler
         return true;
     }
 
-    /// <summary>Сборка embed'а после переброса (V20+V5: regular новый, hunger прежний).</summary>
+    /// <summary>Сборка embed'а после переброса (V20+V5: regular новый, hunger прежний).
+    /// Скелет полей одинаковый с обычным /v_roll и повторной попыткой:
+    /// нюанс-поле → Проверка → Пул → Специализация → Итог; данные о пуле и
+    /// проверке берутся из снапшота (раньше они пропадали — фидбек 2026-11-14).</summary>
     private static Embed BuildRerollEmbed(
         int[] newRegular,
         int[] hungerDice,
@@ -385,7 +388,8 @@ public sealed class VampireRollButtonHandler
         int willpowerPoints,
         int difficulty,
         string labelSuffix,
-        FileAttachment? strip)
+        FileAttachment? strip,
+        VampireRollSnapshot snapshot)
     {
         var eb = new EmbedBuilder
         {
@@ -396,8 +400,18 @@ public sealed class VampireRollButtonHandler
         // сообщением как обычный файл вместо embed (п.2 фидбека 2026-10-24).
         if (strip != null)
             eb.WithImageUrl("attachment://v_roll_strip.png");
-        eb.AddField("Переброшено", $"{rerolledCount} худших обычных {labelSuffix}", inline: true);
-        eb.AddField("Воли осталось", willpowerPoints.ToString(), inline: true);
+        // Нюанс-поле первым — как «Подпись» в обычном /v_roll. Скелет полей у
+        // всех трёх embed'ов одинаковый: нюанс → Проверка → Пул →
+        // Специализация → Итог; сложность упомянута один раз — в «Итоге»
+        // (фидбек владельца 2026-11-14: «зачем два раза упоминать сложность?»).
+        eb.AddField("Переброс",
+            $"{rerolledCount} худших обычных {labelSuffix}\n" +
+            $"−1 пункт воли (осталось {willpowerPoints})", inline: false);
+        if (!string.IsNullOrWhiteSpace(snapshot.CheckLine))
+            eb.AddField("Проверка", snapshot.CheckLine, inline: false);
+        eb.AddField("Пул",
+            $"**{snapshot.PoolSize}** кубов (обычные {snapshot.RegularCount}, " +
+            $"голодные {snapshot.HungerCount})", inline: false);
 
         // Специализация + «Итог» — ровно как при обычном броске (/v_roll),
         // общим кодом (VampireRollOutcomeFormatter): фидбек владельца
@@ -527,17 +541,32 @@ public sealed class VampireRollButtonHandler
         // repeat-embed был единственным без WithImageUrl, из-за чего
         // PNG уходил под сообщением и embed выглядел иначе переброса.
         eb.WithImageUrl("attachment://v_roll_strip.png");
-        eb.AddField("Сложность", $"{snapshot.Difficulty} → {repeat.NewDifficulty}", inline: true);
-        eb.AddField("Пул", $"{snapshot.PoolSize} (не изменился)", inline: true);
+        // Нюанс-поле первым (как «Подпись» в обычном /v_roll и «Переброс» в
+        // перебросе): изменение сложности видно отдельно; поэтому в «Итоге»
+        // сложность не дублируется — убираем первую строку OutcomeLines
+        // (фидбек владельца 2026-11-14).
+        eb.AddField("Повтор", $"сложность {snapshot.Difficulty} → {repeat.NewDifficulty}", inline: false);
+        if (!string.IsNullOrWhiteSpace(snapshot.CheckLine))
+            eb.AddField("Проверка", snapshot.CheckLine, inline: false);
+        eb.AddField("Пул",
+            $"**{snapshot.PoolSize}** кубов (обычные {snapshot.RegularCount}, " +
+            $"голодные {snapshot.HungerCount})", inline: false);
         var specLineRepeat = VampireRollOutcomeFormatter.SpecializationLine(
             snapshot.Specialization, repeat.NewRegularDice);
         if (specLineRepeat != null)
         {
             eb.AddField("Специализация", specLineRepeat, inline: false);
         }
+        var outcomeLinesRepeat = VampireRollOutcomeFormatter.OutcomeLines(
+            hybridRepeat, repeat.NewDifficulty);
+        if (outcomeLinesRepeat.Count > 0 &&
+            outcomeLinesRepeat[0].StartsWith("Сложность:", StringComparison.Ordinal))
+        {
+            outcomeLinesRepeat.RemoveAt(0);
+        }
         eb.AddField(
             "Итог",
-            string.Join("\n", VampireRollOutcomeFormatter.OutcomeLines(hybridRepeat, repeat.NewDifficulty)),
+            string.Join("\n", outcomeLinesRepeat),
             inline: false);
         eb.Footer = new EmbedFooterBuilder
         {

@@ -28,8 +28,9 @@ public sealed record VampireDiceImages(IReadOnlyList<FileAttachment> Files, IRea
 /// «первые 5 обычные и последние 2 голодные» идут отдельным сообщением
 /// (Discord ограничивает один embed одной картинкой).</para>
 ///
-/// <para>Файлы ищутся в <c>%LocalAppData%\RPBot\Data\Numbers\d10_regular\N.png</c>
-/// и <c>%LocalAppData%\RPBot\Data\Numbers\d10_hunger\N.png</c>.</para>
+/// <para>Файлы ищутся в <c>&lt;DataRoot&gt;/Data/Numbers/d10_regular/N.png</c>
+/// и <c>&lt;DataRoot&gt;/Data/Numbers/d10_hunger/N.png</c>, где &lt;DataRoot&gt;
+/// резолвится <see cref="BotConfig"/> (RPBOT_DATA_DIR или LocalAppData).</para>
 ///
 /// <para>Если файлов нет — возвращается пустой набор и список «пропущенных
 /// значений». Embed остаётся текстовым (без падения).</para>
@@ -52,6 +53,16 @@ public static class VampireDiceImageProvider
     public const int StripPadding = 6;
 
     /// <summary>
+    /// Корень с подпапками <see cref="RegularFolder"/>/<see cref="HungerFolder"/>
+    /// — общий каталог данных бота (<see cref="BotConfig.GetDataDirectory"/>).
+    /// Раньше путь жёстко шился в LocalAppData, из-за чего на VPS
+    /// (RPBOT_DATA_DIR=/var/lib/rpbot-test) картинки кубов не находились
+    /// и embed уходил без страйпа (фидбек владельца 2026-11-14).
+    /// </summary>
+    private static string DefaultNumbersRoot() =>
+        Path.Combine(BotConfig.GetDataDirectory(), "Numbers");
+
+    /// <summary>
     /// Собрать PNG-вложения для броска: сначала все regular-кубики,
     /// затем все hunger-кубики (по согласованию 2026-09-09: regular слева,
     /// hunger справа; если файл не найден — кубик пропускается).
@@ -60,7 +71,7 @@ public static class VampireDiceImageProvider
     /// <param name="hungerDice">Значения hunger-кубиков (1..10).</param>
     /// <param name="numbersDir">
     /// Корневая папка с подпапками <see cref="RegularFolder"/>/<see cref="HungerFolder"/>.
-    /// Если <c>null</c> — используется <c>LocalAppData\RPBot\Data\Numbers</c>.
+    /// Если <c>null</c> — используется <c>BotConfig.GetDataDirectory()\Numbers</c>.
     /// </param>
     public static VampireDiceImages Build(
         IReadOnlyList<int> regularDice,
@@ -70,10 +81,7 @@ public static class VampireDiceImageProvider
         var files = new List<FileAttachment>();
         var missing = new List<int>();
 
-        var root = numbersDir
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "RPBot", "Data", "Numbers");
+        var root = numbersDir ?? DefaultNumbersRoot();
 
         BuildForSet(regularDice, Path.Combine(root, RegularFolder), "reg", files, missing);
         BuildForSet(hungerDice, Path.Combine(root, HungerFolder), "hun", files, missing);
@@ -133,10 +141,7 @@ public static class VampireDiceImageProvider
         List<int>? missing = null)
     {
         missing ??= new List<int>();
-        var root = numbersDir
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "RPBot", "Data", "Numbers");
+        var root = numbersDir ?? DefaultNumbersRoot();
 
         // Собираем список: (значение, имя подпапки).
         var items = new List<(int Value, string Folder)>();
@@ -195,10 +200,7 @@ public static class VampireDiceImageProvider
         string? numbersDir = null)
     {
         if (rows == null || rows.Count == 0) return null;
-        var root = numbersDir
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "RPBot", "Data", "Numbers");
+        var root = numbersDir ?? DefaultNumbersRoot();
 
         const int die = StripDieSize;
         const int gap = StripGap;
