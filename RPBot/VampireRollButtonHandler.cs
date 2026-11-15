@@ -101,6 +101,32 @@ public sealed class VampireRollButtonHandler
         return component.User.Id == originalUserId;
     }
 
+    /// <summary>
+    /// Кнопки под сообщением по состоянию броска (снапшот реестра):
+    /// «Переброс за волю» и «Повторить» доступны каждая ровно один раз
+    /// на всю жизнь кнопок (решение владельца 2026-11-15) — исполненные
+    /// действия не возвращаются после «Назад», автоотката picker'а и
+    /// после действий. Возвращает null, если доступных действий нет:
+    /// components обнуляются и кнопки снимаются.
+    /// </summary>
+    private static MessageComponent? BuildButtonsForRollState(ulong userId, VampireRollSnapshot? snapshot)
+    {
+        var rerollUsed = snapshot?.RerollUsed ?? false;
+        var repeatUsed = snapshot?.RepeatUsed ?? false;
+        var messy = snapshot?.IsMessy ?? false;
+
+        if (!rerollUsed && !repeatUsed)
+        {
+            return VampireRollComponents.BuildRollButtons(
+                userId, disableReroll: messy, disableRepeat: messy);
+        }
+        if (rerollUsed && !repeatUsed)
+            return messy ? null : VampireRollComponents.BuildRepeatOnlyButtons(userId);
+        if (!rerollUsed && repeatUsed)
+            return messy ? null : VampireRollComponents.BuildRerollOnlyButtons(userId);
+        return null;
+    }
+
     private async Task<bool> HandleOpenPickerAsync(SocketMessageComponent component, ulong originalUserId)
     {
         if (!Authorizes(component, originalUserId))
@@ -145,9 +171,14 @@ public sealed class VampireRollButtonHandler
             {
                 try
                 {
+                    // Кнопки по состоянию реестра: если picker открыт после
+                    // повтора, автооткат не должен возвращать пропавшую
+                    // «Повторить» (та же защита, что и в HandleBackAsync).
+                    VampireRollSnapshot? rollSnap = null;
+                    RollContext.Registry?.TryGet(originalUserId, out rollSnap);
                     await message.ModifyAsync(msg =>
                     {
-                        msg.Components = VampireRollComponents.BuildRollButtons(originalUserId);
+                        msg.Components = BuildButtonsForRollState(originalUserId, rollSnap);
                     });
                 }
                 catch
@@ -247,6 +278,18 @@ public sealed class VampireRollButtonHandler
                 ephemeral: true);
             return true;
         }
+        if (snapshot.RerollUsed)
+        {
+            // Кнопка «Переброс за волю» уже использована: она доступна один
+            // раз на всю жизнь кнопок (решение владельца 2026-11-15). В норме
+            // кнопка скрыта — сюда попадаем только при расхождении UI с
+            // реестром (например, устаревший клиент с старыми компонентами).
+            await component.FollowupAsync(
+                "Переброс за волю уже был использован в этом броске — " +
+                "один раз на бросок.",
+                ephemeral: true);
+            return true;
+        }
 
         BotLogger.Info(LogCategory.VtM,
             $"[WillpowerReroll] Снапшот валиден: regularCount={snapshot.RegularCount} " +
@@ -340,11 +383,12 @@ public sealed class VampireRollButtonHandler
 
         // Перезаписываем снапшот новыми regular-кубами (вместо Forget):
         // кнопка «🔁 Повторить» после переброса должна работать от
-        // обновлённого броска, а второй переброс за волю (V5, −1 WP при
-        // достатке воли) — оставаться возможным. Раньше запись удалялась
-        // («1 переброс = одно списание»), и любая кнопка после переброса
-        // отвечала «Снапшот броска истёк или отсутствует» (отчёт владельца
-        // 2026-11-14).
+        // обновлённого броска. Раньше запись удалялась («1 переброс =
+        // одно списание») и любая кнопка после переброса отвечала
+        // «Снапшот броска истёк или отсутствует» (отчёт владельца 2026-11-14).
+        // repeatUsed переносится: повтор, исполненный до переброса, не даёт
+        // предложить «Повторить» снова — каждая кнопка доступна один раз
+        // (решение владельца 2026-11-15); rerollUsed=true фиксирует переброс.
         registry.Record(
             userId: originalUserId,
             messageId: snapshot.MessageId,
@@ -354,7 +398,9 @@ public sealed class VampireRollButtonHandler
             poolSize: snapshot.PoolSize,
             difficulty: snapshot.Difficulty,
             isMessy: hybridAfter.IsMessy,
-            checkLine: snapshot.CheckLine);
+            checkLine: snapshot.CheckLine,
+            repeatUsed: snapshot.RepeatUsed,
+            rerollUsed: true);
         var labelSuffix = actualCount < requestedCount
             ? $"(запрошено {requestedCount}, доступно {snapshot.RegularCount})"
             : "";
@@ -369,15 +415,19 @@ public sealed class VampireRollButtonHandler
             $"beforeOutcome={hybridBefore.Outcome} afterOutcome={hybridAfter.Outcome} " +
             $"wpBefore={wpBefore} wpAfter={active.Character.WillpowerPoints}.");
 
-        // Снимаем picker, рисуем кнопки «🔁 Повторить + Готово»:
-        // повторная попытка (V20 стр. 286) по-прежнему доступна,
-                // а переброс за волю повторно в этом броске уже невозможен (запись удалена).
-                // Без кнопки «Специализация»: после переброса новые действия недоступны,
-                // и индикатор специализации уже отображается в самом embed.
-                var attachments = ToAttachmentList(strip);
+        // Снимаем picker. «🔁 Повторить» остаётся, только если ещё не был
+        // исполнен и не заблокирован кровавым исходом нового результата:
+        // каждая кнопка — один раз на всю жизнь кнопок под сообщением
+        // (решение владельца 2026-11-15); иначе кнопки снимаются
+        // (components: null). Без кнопки «Специализация»: индикатор
+        // уже отображается в самом embed.
+        var repeatAvailable = !snapshot.RepeatUsed && !hybridAfter.IsMessy;
+        var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, embed,
-            components: VampireRollComponents.BuildRepeatOnlyButtons(originalUserId),
+            components: repeatAvailable
+                ? VampireRollComponents.BuildRepeatOnlyButtons(originalUserId)
+                : null,
             extraAttachments: attachments);
         await component.FollowupAsync(
             $"Переброс за волю: −1 WP (осталось {active.Character.WillpowerPoints}).",
@@ -452,22 +502,16 @@ public sealed class VampireRollButtonHandler
         VampireRollMenuAutoRollback.Cancel(component.Message.Id);
 
         // Возвращаемся с picker'а к последнему состоянию броска. Кнопки —
-        // по снапшоту реестра: если последним действием была повторная
-        // попытка, «Повторить» снова не предлагается (раньше «Назад»
-        // всегда возвращало полный набор, и повтор становился доступен
-        // второй раз — фидбек владельца 2026-11-14).
+        // по снапшоту реестра: исполненные действия не возвращаются
+        // («Повторить» после повтора — фидбек 2026-11-14; каждая кнопка —
+        // один раз на всю жизнь кнопок — решение владельца 2026-11-15).
         VampireRollSnapshot? backSnapshot = null;
         var registry = RollContext.Registry;
         if (registry != null)
         {
             registry.TryGet(originalUserId, out backSnapshot);
         }
-        var buttonsForBack = backSnapshot != null && backSnapshot.RepeatUsed
-            ? VampireRollComponents.BuildRerollOnlyButtons(originalUserId)
-            : VampireRollComponents.BuildRollButtons(
-                originalUserId,
-                disableReroll: backSnapshot?.IsMessy ?? false,
-                disableRepeat: backSnapshot?.IsMessy ?? false);
+        var buttonsForBack = BuildButtonsForRollState(originalUserId, backSnapshot);
         await component.Message.ModifyAsync(msg =>
         {
             msg.Components = buttonsForBack;
@@ -534,6 +578,17 @@ public sealed class VampireRollButtonHandler
                 ephemeral: true);
             return true;
         }
+        if (snapshot.RepeatUsed)
+        {
+            // Кнопка «Повторить» уже использована: она доступна один раз на
+            // всю жизнь кнопок (решение владельца 2026-11-15). В норме кнопка
+            // скрыта — сюда попадаем только при расхождении UI с реестром.
+            await component.FollowupAsync(
+                "Повторная попытка уже была использована в этом броске — " +
+                "один раз на бросок.",
+                ephemeral: true);
+            return true;
+        }
 
         if (snapshot.PoolSize < VampireRepeatReroll.MinRepeatPool)
         {
@@ -563,9 +618,10 @@ public sealed class VampireRollButtonHandler
         // Перезаписываем снапшот повторного броска (вместо Forget):
         // сложность выросла на 1, пул переброшен целиком; кнопка
         // «🎲 Переброс за волю» после повтора должна видеть
-        // актуальные кубы и новую сложность. repeatUsed=true: повтор
-        // уже исполнен — «Повторить» больше не предлагается (V20 стр. 286),
-        // в том числе после возврата из picker'а («Назад»).
+        // актуальные кубы и новую сложность. repeatUsed=true: «Повторить»
+        // больше не предлагается — она доступна один раз на всю жизнь
+        // кнопок (решение владельца 2026-11-15); rerollUsed переносится
+        // (переброс, исполненный до повтора, не возвращает «Переброс»).
         registry.Record(
             userId: originalUserId,
             messageId: snapshot.MessageId,
@@ -576,7 +632,8 @@ public sealed class VampireRollButtonHandler
             difficulty: repeat.NewDifficulty,
             isMessy: hybridRepeat.IsMessy,
             checkLine: snapshot.CheckLine,
-            repeatUsed: true);
+            repeatUsed: true,
+            rerollUsed: snapshot.RerollUsed);
         var eb = new EmbedBuilder
         {
             Title = "🔁 Повторная попытка (сложность +1)",
@@ -619,13 +676,17 @@ public sealed class VampireRollButtonHandler
             Text = "Повторная попытка не меняет пул, повышает сложность на 1.",
         };
 
-        // Оставляем «🎲 Переброс за волю + Готово»: переброс на новом пуле снова доступен,
-                // но ещё одна повторная попытка подряд уже не предлагается (рассказчик решает,
-                // продолжать ли рост сложности дальше через ещё один «Повторить»).
-                var attachments = ToAttachmentList(strip);
+        // «🎲 Переброс за волю» остаётся, только если ещё не был исполнен и
+        // не заблокирован кровавым исходом нового результата: каждая кнопка —
+        // один раз на всю жизнь кнопок под сообщением (решение владельца
+        // 2026-11-15); иначе кнопки снимаются (components: null).
+        var rerollAvailable = !snapshot.RerollUsed && !hybridRepeat.IsMessy;
+        var attachments = ToAttachmentList(strip);
         await VampireRollChannelPublisher.ReplaceEmbedAndSendAttachmentsAsync(
             component.Message, eb.Build(),
-            components: VampireRollComponents.BuildRerollOnlyButtons(originalUserId),
+            components: rerollAvailable
+                ? VampireRollComponents.BuildRerollOnlyButtons(originalUserId)
+                : null,
             extraAttachments: attachments);
         // Followup-уведомление убрано по просьбе владельца 2026-11-14:
         // изменение сложности видно в нюанс-поле «Повтор» самого embed'а,

@@ -38,6 +38,39 @@ public class VampireRollRegistryTests
     }
 
     [Fact]
+    public void Record_UsageFlags_CarryAcrossOverwrite()
+    {
+        var reg = new VampireRollRegistry();
+
+        // Ролл → повтор: «Повторить» исполнена, переброс ещё доступен.
+        reg.Record(1, 10, new[] { 5 }, Array.Empty<int>(), null, 1, 6, repeatUsed: true);
+        Assert.True(reg.TryGet(1, out var snap));
+        Assert.True(snap!.RepeatUsed);
+        Assert.False(snap.RerollUsed);
+
+        // Переброс после повтора перезаписывает снапшот: rerollUsed=true,
+        // repeatUsed переносится — «Повторить» не возвращается (каждая
+        // кнопка доступна один раз, решение владельца 2026-11-15).
+        reg.Record(1, 10, new[] { 2, 3 }, Array.Empty<int>(), null, 1, 6,
+            repeatUsed: true, rerollUsed: true);
+        reg.TryGet(1, out snap);
+        Assert.True(snap!.RepeatUsed);
+        Assert.True(snap.RerollUsed);
+
+        // Симметрично: ролл → переброс → повтор. rerollUsed=true не
+        // теряется при записи повтора — «Переброс» не возвращается.
+        reg.Clear();
+        reg.Record(1, 10, new[] { 2, 3 }, Array.Empty<int>(), null, 1, 6, rerollUsed: true);
+        Assert.True(reg.TryGet(1, out snap));
+        Assert.True(snap!.RerollUsed);
+        Assert.False(snap.RepeatUsed);
+        reg.Record(1, 10, new[] { 4 }, Array.Empty<int>(), null, 1, 7,
+            repeatUsed: true, rerollUsed: true);
+        reg.TryGet(1, out snap);
+        Assert.True(snap!.RepeatUsed && snap.RerollUsed);
+    }
+
+    [Fact]
     public void TryGet_Missing_ReturnsFalse()
     {
         var reg = new VampireRollRegistry();

@@ -12,8 +12,13 @@ namespace RPBot.VtM
     ///   • при броске кубов в <c>/v_roll</c> сюда пишется regular/hunger/bundle и messageId;
     ///   • при нажатии на «Переброс 1/2/3» handler читает запись и применяет <see cref="WillpowerReroll"/>;
     ///   • при нажатии на «🔁 Повторить» handler читает запись и применяет <see cref="VampireRepeatReroll"/>;
-    ///   • TTL — 15 секунд (по согласованию 2026-09-09: кнопки не плодят UI, не висят минуту);
-    ///   • после первого переброса/повтора запись удаляется (1 бросок = 1 переброс).
+    ///   • TTL — 1 минута (см. DefaultTtl); при перебросе/повторе запись не удаляется,
+    ///     а перезаписывается (раньше удалялась — кнопки после действия отвечали
+    ///     «снапшот истёк», фидбек 2026-11-14);
+    ///   • маркеры RepeatUsed/RerollUsed (решение владельца 2026-11-15): каждая из
+    ///     кнопок «Повторить» и «Переброс за волю» доступна один раз на всю жизнь
+    ///     кнопок под сообщением (ролл→повтор→переброс или ролл→переброс→повтор =
+    ///     дальше ни одной кнопки действия). При перезаписи маркеры переносятся.
     ///
     /// Класс не зависит от Discord и может быть покрыт юнит-тестами.
     /// </remarks>
@@ -55,7 +60,8 @@ namespace RPBot.VtM
             int difficulty,
             bool isMessy = false,
             string? checkLine = null,
-            bool repeatUsed = false)
+            bool repeatUsed = false,
+            bool rerollUsed = false)
         {
             if (regularDice == null) throw new ArgumentNullException(nameof(regularDice));
             if (hungerDice == null) throw new ArgumentNullException(nameof(hungerDice));
@@ -75,7 +81,8 @@ namespace RPBot.VtM
                 DateTime.UtcNow,
                 isMessy,
                 checkLine,
-                repeatUsed);
+                repeatUsed,
+                rerollUsed);
         }
 
         /// <summary>
@@ -104,6 +111,7 @@ namespace RPBot.VtM
             {
                 IsMessy = raw.IsMessy,
                 RepeatUsed = raw.RepeatUsed,
+                RerollUsed = raw.RerollUsed,
             };
             return true;
         }
@@ -134,15 +142,20 @@ namespace RPBot.VtM
             public bool IsMessy { get; }
             public string? CheckLine { get; }
 
-            /// <summary>Последним действием была повторная попытка:
-            /// кнопка «Повторить» больше не должна предлагаться (V20:
-            /// рассказчик решает, продолжать ли рост сложности).</summary>
+            /// <summary>Повторная попытка уже исполнена: кнопка «Повторить»
+            /// больше не предлагается — она доступна один раз на всю жизнь
+            /// кнопок под сообщением (решение владельца 2026-11-15).</summary>
             public bool RepeatUsed { get; }
+
+            /// <summary>Переброс за волю уже исполнен: кнопка «Переброс»
+            /// больше не предлагается — одна кнопка = одно использование
+            /// (решение владельца 2026-11-15).</summary>
+            public bool RerollUsed { get; }
 
             public Entry(ulong messageId, int[] regularDice, int[] hungerDice,
                 string? specialization, int poolSize, int difficulty,
                 DateTime recordedAt, bool isMessy, string? checkLine = null,
-                bool repeatUsed = false)
+                bool repeatUsed = false, bool rerollUsed = false)
             {
                 MessageId = messageId;
                 RegularDice = regularDice;
@@ -154,6 +167,7 @@ namespace RPBot.VtM
                 IsMessy = isMessy;
                 CheckLine = checkLine;
                 RepeatUsed = repeatUsed;
+                RerollUsed = rerollUsed;
             }
         }
     }
@@ -190,9 +204,13 @@ namespace RPBot.VtM
         /// </summary>
         public bool IsMessy { get; init; }
 
-        /// <summary>Последним действием была повторная попытка: кнопка
-        /// «Повторить» при возврате из picker'а («Назад») не должна
-        /// появляться снова — повтор уже был использован.</summary>
+        /// <summary>Повторная попытка уже исполнена: кнопка «Повторить»
+        /// при возврате из picker'а («Назад») не предлагается — она доступна
+        /// один раз на всю жизнь кнопок под сообщением.</summary>
         public bool RepeatUsed { get; init; }
+
+        /// <summary>Переброс за волю уже исполнен: кнопка «Переброс»
+        /// не предлагается — одна кнопка = одно использование.</summary>
+        public bool RerollUsed { get; init; }
     }
 }
