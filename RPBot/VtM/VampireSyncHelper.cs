@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RPBot.VtM;
@@ -68,6 +69,16 @@ public static class VampireSyncHelper
     /// раньше debounce 1.5 сек оставлял впечатление «кнопка нажата — embed не
     /// обновился», и игрок успевал нажать ещё раз и получить дубль блока.
     /// <para>Ошибки сети проглатываются — следующий клик попробует снова.</para>
+    /// <para>
+    /// Сериализация (2026-11-15, лог теста: «обновляю 3 блок(ов)» каждые 2–6
+    /// секунд и TimeoutException): раньше каждый вызов создавал свой
+    /// <see cref="VampireSyncService"/> и синхронизации одного персонажа шли
+    /// вперегонки. Теперь первый запрос занимает слот и исполняет sync сам;
+    /// параллельные заявки сливаются в один финальный прон после завершения
+    /// (пауза 300 мс — дать последнему клику дописать файлы персонажа).
+    /// Вызывающий код, который <c>await</c>ит этот метод, по-прежнему ждёт
+    /// именно своей синхронизации — исполнение осталось inline.
+    /// </para>
     /// </summary>
     public static async Task RequestImmediateSyncAsync(
         ulong guildId, Guid characterId, ulong userId)
@@ -75,19 +86,61 @@ public static class VampireSyncHelper
         if (characterId == Guid.Empty) return;
         if (_accessor == null) return;
 
+        if (!_immediateQueue.Request(characterId, userId))
+            return; // слот занят — заявка слилась с текущим прогоном
+
         try
         {
-            var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-            var displayIndex = new VampireDisplayIndex(guildId);
-            await displayIndex.LoadAsync().ConfigureAwait(false);
-            var service = new VampireSyncService(storage, displayIndex, _accessor);
-            await service.SyncAllAsync(characterId, userId, CancellationToken.None)
+            await RunImmediateSyncCoreAsync(guildId, characterId, userId)
                 .ConfigureAwait(false);
+
+            // Во время прогона могли накапиться клики — исполняем ровно один
+            // финальный прон на каждый набор накоплений (не на каждый клик).
+            int tails = 0;
+            while (_immediateQueue.TakePending(characterId) > 0)
+            {
+                if (++tails > MaxTailRuns)
+                    break; // защита от вечного цикла при непрерывном клике
+
+                await Task.Delay(TailPause).ConfigureAwait(false);
+                await RunImmediateSyncCoreAsync(guildId, characterId, userId)
+                    .ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
             try { BotLogger.Warn(LogCategory.Discord,
                 $"[vtm-immediate-sync] {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
+        finally
+        {
+            _immediateQueue.Release(characterId);
+            // Гонка: заявка пришла между финальным TakePending и Release —
+            // она слилась в Pending «занятого» слота и потерялась бы.
+            if (_immediateQueue.TakePending(characterId) > 0)
+                _ = RequestImmediateSyncAsync(guildId, characterId, userId);
+        }
+    }
+
+    /// <summary>Сколько финальных прогонов максимум на одну заявку
+    /// (защита от вечного цикла при непрерывном клике).</summary>
+    private const int MaxTailRuns = 5;
+
+    /// <summary>Пауза перед финальным прогоном: последний клик должен
+    /// успеть дописать состояние персонажа до пересинхронизации.</summary>
+    private static readonly TimeSpan TailPause = TimeSpan.FromMilliseconds(300);
+
+    private static readonly VampireImmediateSyncQueue _immediateQueue =
+        new VampireImmediateSyncQueue();
+
+    private static async Task RunImmediateSyncCoreAsync(
+        ulong guildId, Guid characterId, ulong userId)
+    {
+        var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
+        var displayIndex = new VampireDisplayIndex(guildId);
+        await displayIndex.LoadAsync().ConfigureAwait(false);
+        var service = new VampireSyncService(storage, displayIndex, _accessor!);
+        await service.SyncAllAsync(characterId, userId, CancellationToken.None)
+            .ConfigureAwait(false);
     }
 }
