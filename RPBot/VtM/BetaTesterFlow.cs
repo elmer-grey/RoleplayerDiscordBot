@@ -26,14 +26,18 @@ namespace RPBot.VtM;
 ///           append запись в vtm_beta_assignments.json.
 ///
 /// Файлы:
-///   %LOCALAPPDATA%\RPBot\vtm_beta_tasks.json       — шаблон приветствия + 13 блоков задач
-///   %LOCALAPPDATA%\RPBot\vtm_beta_assignments.json — накопительная история распределений
+///   {Data}/vtm_beta_tasks.json       — шаблон приветствия + 12 блоков задач
+///   {Data}/vtm_beta_assignments.json — накопительная история распределений
+/// где {Data} = BotConfig.GetDataDirectory() (учитывает RPBOT_DATA_DIR).
+/// Одноразовая миграция: если файлы остались в старом месте
+/// (%LOCALAPPDATA%\RPBot — жёсткий путь до единообразия путей),
+/// они копируются в новый каталог при первом обращении.
 /// </summary>
 public static class BetaTesterFlow
 {
     public const ulong BetaTesterRoleId = 1555082454874988644UL;
 
-    private const string DataDirName = "RPBot";
+    private const string LegacyDataDirName = "RPBot";
     private const string TasksFileName = "vtm_beta_tasks.json";
     private const string AssignmentsFileName = "vtm_beta_assignments.json";
 
@@ -308,14 +312,56 @@ public static class BetaTesterFlow
 
     // ---------- Файлы ----------
 
-    internal static string GetDataDir()
+    /// <summary>
+    /// Каталог бета-файлов — общий data-каталог бота (учитывает RPBOT_DATA_DIR).
+    /// Прежний жёсткий %LOCALAPPDATA%\RPBot ломался на Linux-инсталляциях
+    /// с ProtectHome=read-only (EROFS на записи истории распределений).
+    /// </summary>
+    internal static string GetDataDir() => BotConfig.GetDataDirectory();
+
+    /// <summary>Старый каталог (%LOCALAPPDATA%\RPBot) — источник одноразовой миграции.</summary>
+    private static string GetLegacyDataDir()
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Path.Combine(localAppData, DataDirName);
+        return Path.Combine(localAppData, LegacyDataDirName);
     }
 
-    internal static string GetTasksPath() => Path.Combine(GetDataDir(), TasksFileName);
-    internal static string GetAssignmentsPath() => Path.Combine(GetDataDir(), AssignmentsFileName);
+    /// <summary>
+    /// Одноразовый перенос файла из устаревшего каталога: если в новом месте
+    /// файла нет, а в старом лежит настоящий (не плейсхолдер) файл — копируем.
+    /// Вызывается перед каждым обращением к путям, после миграции — no-op.
+    /// </summary>
+    private static void MigrateLegacyFile(string fileName)
+    {
+        try
+        {
+            var newPath = Path.Combine(GetDataDir(), fileName);
+            if (File.Exists(newPath)) return;
+            var legacyPath = Path.Combine(GetLegacyDataDir(), fileName);
+            if (!File.Exists(legacyPath) || new FileInfo(legacyPath).Length == 0) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
+            File.Copy(legacyPath, newPath, overwrite: false);
+            BotLogger.Info(LogCategory.Beta,
+                $"[BetaTester] Миграция {fileName}: {legacyPath} → {newPath}.");
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Beta,
+                $"[BetaTester] Не удалось мигрировать {fileName}: {ex.GetType().Name}: {ex.Message}.");
+        }
+    }
+
+    internal static string GetTasksPath()
+    {
+        MigrateLegacyFile(TasksFileName);
+        return Path.Combine(GetDataDir(), TasksFileName);
+    }
+
+    internal static string GetAssignmentsPath()
+    {
+        MigrateLegacyFile(AssignmentsFileName);
+        return Path.Combine(GetDataDir(), AssignmentsFileName);
+    }
 
     internal static BetaTasksTemplate? LoadOrCreateTasks()
     {
