@@ -101,6 +101,9 @@ public static class VampireCreateResolver
                 draft.Clan = normalizedClan;
                 // Клановый изъян сохраняем в Weakness сразу — чтобы не вводить отдельно.
                 draft.Weakness = VampireParameterCatalog.GetClanFlawShort(normalizedClan);
+                // Привлекательность к клановой базе: у Носферату — 0 (изъян), иначе минимум 1.
+                // Драфт дефолтит Appearance=1, что у Носферату до фикс давало фантомное +1 потрачено.
+                VampireAttributesResolver.NormalizeAppearanceToClanBase(draft);
                 return CompleteCheck(draft, clanChanged);
 
             case "nature":

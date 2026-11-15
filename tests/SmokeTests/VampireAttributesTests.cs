@@ -202,20 +202,23 @@ public class VampireAttributesTests
     [Fact]
     public void Decrement_Nosferatu_AppearanceCanBeZero()
     {
+        // База у Носферату = 0 (клановый изъян): SetPriority нормализует Appearance
+        // к базе сразу — декремент ниже нуля никуда не увёл и был отклонён.
         var draft = NewDraft(clan: "Носферату");
         VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.PhysicalPrimary);
-        // Привлекательность=0 (Носферату): уменьшить можно, база=0.
+        Assert.Equal(0, draft.AttributesStruct.Appearance);
         var dec = VampireAttributesResolver.Decrement(draft, "Привлекательность");
-        Assert.True(dec.IsSuccess);
+        Assert.False(dec.IsSuccess);
+        Assert.Equal(VampireAttributesFailure.BelowBase, dec.Failure);
         Assert.Equal(0, draft.AttributesStruct.Appearance);
     }
 
     [Fact]
     public void Decrement_Nosferatu_AppearanceBelowZero_Fails()
     {
+        // Appearance уже на базе 0 (нормализация при SetPriority) — декремент запрещён.
         var draft = NewDraft(clan: "Носферату");
         VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.PhysicalPrimary);
-        VampireAttributesResolver.Decrement(draft, "Привлекательность"); // 1 → 0
         var dec = VampireAttributesResolver.Decrement(draft, "Привлекательность");
         Assert.Equal(VampireAttributesFailure.BelowBase, dec.Failure);
     }
@@ -531,6 +534,43 @@ public class VampireAttributesTests
             var msg = VampireAttributesResolver.BuildAttributesStatusMessage(draft);
             // В тексте статус-сообщения Привлекательность идёт со значением 0.
             Assert.Contains("Привлекательность: **0**", msg);
+        }
+
+        [Fact]
+        public void BuildStatus_Nosferatu_DefaultDraft_NoPhantomSpent()
+        {
+            // Баг (2026-11-15): драфт дефолтил Appearance=1, и у Носферату Шаг 2
+            // начинался с «Привлекательность: 1 (+1)» и фантомного +1 потрачено.
+            // Фикс: SetPriority и рендер статуса нормализуют базу по клану.
+            var draft = NewDraft(clan: "Носферату");
+
+            VampireAttributesResolver.SetPriority(draft, VampireAttributePriority.SocialPrimary);
+            var msg = VampireAttributesResolver.BuildAttributesStatusMessage(draft);
+
+            Assert.Equal(0, draft.AttributesStruct.Appearance);
+            Assert.Contains("Привлекательность: **0**", msg);
+            Assert.DoesNotContain("Привлекательность: **1**", msg);
+            Assert.Contains("**Социальные** (потрачено 0/7)", msg);
+            Assert.Contains("**Итого потрачено:** 0/15", msg);
+        }
+
+        [Fact]
+        public void ClanChange_NormalizesAppearanceBase()
+        {
+            // Выбор Носферату на Шаге 1: изъян клана — Привлекательность = 0.
+            // Nature/Demeanor заданы, иначе IsSuccess не пройдёт (IsConceptComplete).
+            var draft = NewDraft();
+            draft.Nature = "Бонвиван";
+            draft.Demeanor = "Борец";
+            Assert.Equal(VampireCreateConceptFailure.None, VampireCreateResolver.ApplyConceptField(draft, "concept", "Частный детектив").Failure);
+            var ok = VampireCreateResolver.ApplyConceptField(draft, "clan", "Носферату");
+            Assert.True(ok.IsSuccess, ok.Message);
+            Assert.Equal(0, draft.AttributesStruct.Appearance);
+
+            // Смена на обычный клан возвращает базу 1 (untouched 0 → 1).
+            var back = VampireCreateResolver.ApplyConceptField(draft, "clan", "Вентру");
+            Assert.True(back.IsSuccess, back.Message);
+            Assert.Equal(1, draft.AttributesStruct.Appearance);
         }
 
         // ── Специализации характеристик (V20 стр. 101) ────────────────────

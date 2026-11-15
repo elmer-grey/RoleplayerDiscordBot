@@ -1633,7 +1633,7 @@ public static class VampireWizardComponents
                                                                             VampireAttributeCatalog.Physical, VampireAttributeCatalog.Social, VampireAttributeCatalog.Mental
                                                                         }.SelectMany(g => g))
                                                                         {
-                                                                            // Skip база = 0 (Носферату/Последователь Сета — Привлекательность).
+                                                                            // Skip база = 0 (Носферату — Привлекательность зачёркнута изъяном).
                                                                             if (GetBaseValue(draft, name) == 0 && GetAttrValue(draft, name) == 0) continue;
                                                                             var cur = draft.GetAttributeValue(name);
                                                                             if (cur < 4) continue;
@@ -1916,8 +1916,9 @@ public static class VampireWizardComponents
 
             private static int GetBaseValue(VampireCharacter draft, string name)
             {
+                // По canon-изъянам (clan_flaws.v20.json) база 0 — только у Носферату.
                 if (name == "Привлекательность"
-                    && VampireParameterCatalog.NormalizeClan(draft.Clan) is "Носферату" or "Последователи Сета")
+                    && VampireParameterCatalog.NormalizeClan(draft.Clan) is "Носферату")
                 {
                     return 0;
                 }

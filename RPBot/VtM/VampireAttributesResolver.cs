@@ -14,7 +14,7 @@ public enum VampireAttributesFailure
     PriorityRequired,
     /// <summary>Атрибут не найден в каталоге.</summary>
     UnknownAttribute,
-    /// <summary>Уменьшение ниже базы (1; для Привлекательности у Носферату/Самеди — 0).</summary>
+    /// <summary>Уменьшение ниже базы (1; для Привлекательности у Носферату — 0).</summary>
     BelowBase,
     /// <summary>Превышен групповой бюджет (7/5/3).</summary>
     GroupBudgetExceeded,
@@ -73,6 +73,7 @@ public static class VampireAttributesResolver
                 "Приоритет должен быть одной из 6 стандартных перестановок 7/5/3.");
 
         draft.AttributesPriority = priority.ToString();
+        NormalizeAppearanceToClanBase(draft);
         TrimGroupsToBudget(draft);
         return CompleteCheck(draft);
     }
@@ -89,9 +90,9 @@ public static class VampireAttributesResolver
         if (!TryParsePriority(draft.AttributesPriority, out var priority)) return;
 
         // Базовые значения атрибутов по правилам V20: 1 для всех, кроме
-        // Внешности у Носферату/Последователь Сета (0).
-        bool appearanceZero = draft.Clan == "Носферату" || draft.Clan == "Последователь Сета";
-        int GetBase(string attr) => (appearanceZero && attr == "Внешность") ? 0 : 1;
+        // Привлекательности у Носферату (0; клановый изъян — clan_flaws.v20.json).
+        bool appearanceZero = IsAppearanceClanZero(draft.Clan);
+        int GetBase(string attr) => (appearanceZero && attr == "Привлекательность") ? 0 : 1;
 
         foreach (VampireAttributeGroup group in System.Enum.GetValues(typeof(VampireAttributeGroup)))
         {
@@ -126,7 +127,7 @@ public static class VampireAttributesResolver
         "Выносливость"    => draft.AttributesStruct.Stamina,
         "Обаяние"         => draft.AttributesStruct.Charisma,
         "Манипуляция"     => draft.AttributesStruct.Manipulation,
-        "Внешность"       => draft.AttributesStruct.Appearance,
+        "Привлекательность" => draft.AttributesStruct.Appearance,
         "Восприятие"      => draft.AttributesStruct.Perception,
         "Интеллект"       => draft.AttributesStruct.Intelligence,
         "Смекалка"        => draft.AttributesStruct.Wits,
@@ -142,7 +143,7 @@ public static class VampireAttributesResolver
             case "Выносливость":    draft.AttributesStruct.Stamina       = value; break;
             case "Обаяние":         draft.AttributesStruct.Charisma      = value; break;
             case "Манипуляция":     draft.AttributesStruct.Manipulation  = value; break;
-            case "Внешность":       draft.AttributesStruct.Appearance    = value; break;
+            case "Привлекательность": draft.AttributesStruct.Appearance  = value; break;
             case "Восприятие":      draft.AttributesStruct.Perception    = value; break;
             case "Интеллект":       draft.AttributesStruct.Intelligence  = value; break;
             case "Смекалка":        draft.AttributesStruct.Wits          = value; break;
@@ -163,24 +164,22 @@ public static class VampireAttributesResolver
         foreach (var attr in VampireAttributeCatalog.NamesInGroup(group))
         {
             int cur = GetRaw(draft, attr);
-            int baseV = (appearanceZero && attr == "Внешность") ? 0 : 1;
+            int baseV = (appearanceZero && attr == "Привлекательность") ? 0 : 1;
             total += System.Math.Max(0, cur - baseV);
         }
         return total;
     }
 
         /// <summary>
-        /// Применить специальные клановые правила к атрибутам (V20).
-        /// Вызывается при выборе клана в визарде (VampireCreateResolver.SetClan).
+        /// Применить клановые правила к базе привлекательности (V20).
+        /// Вызывается при выборе/смене клана (VampireCreateResolver.ApplyConceptField «clan»);
+        /// тесты применяют вручную. Делегирует <see cref="NormalizeAppearanceToClanBase"/>
+        /// (0 у Носферату, минимум 1 в остальных случаях).
         /// </summary>
         public static void ApplyClanRules(VampireCharacter draft)
         {
             if (draft == null) throw new System.ArgumentNullException(nameof(draft));
-            if (IsAppearanceClanZero(draft.Clan))
-            {
-                if (draft.AttributesStruct.Appearance > 0)
-                    draft.AttributesStruct.Appearance = 0;
-            }
+            NormalizeAppearanceToClanBase(draft);
         }
 
     /// <summary>
@@ -208,7 +207,7 @@ public static class VampireAttributesResolver
             return Increment(draft, group.Value, attributeName);
         }
 
-        /// <summary>Декрементировать атрибут на 1 (не ниже базы — 1, или 0 для Привлекательности Носферату/Самеди).</summary>
+        /// <summary>Декрементировать атрибут на 1 (не ниже базы — 1, или 0 для Привлекательности Носферату).</summary>
         public static VampireAttributesDecision Decrement(
             VampireCharacter draft,
             VampireAttributeGroup group,
@@ -236,12 +235,13 @@ public static class VampireAttributesResolver
     {
         if (draft == null) throw new System.ArgumentNullException(nameof(draft));
         draft.AttributesStruct = new VampireAttributes();
+        NormalizeAppearanceToClanBase(draft);
         return CompleteCheck(draft);
     }
 
     /// <summary>Сбросить атрибуты только в одной группе (для кнопки «Сбросить группу» на Шаге 2).
     /// Приоритет и атрибуты остальных групп сохраняются. Атрибуты возвращаются в базу
-    /// (1 для всех, кроме Привлекательности = 0 у Носферату/Самеди), а не в 0 —
+    /// (1 для всех, кроме Привлекательности = 0 у Носферату), а не в 0 —
     /// иначе GetGroupSpent (sum - 3) даст отрицательное значение.</summary>
     public static VampireAttributesDecision ResetGroup(VampireCharacter draft, VampireAttributeGroup group)
     {
@@ -266,7 +266,7 @@ public static class VampireAttributesResolver
     /// <remarks>
     /// <see cref="VampireAttributes"/> хранит ИТОГОВОЕ значение характеристики
     /// (1 = база + 0 потрачено). После сброса все поля возвращаются к базовому
-    /// значению 1 (или 0 для Привлекательности Носферату/Самеди) — это поведение
+    /// значению 1 (или 0 для Привлекательности Носферату) — это поведение
     /// идентично конструктору по умолчанию и согласовано с
     /// <see cref="ResetProgress"/>.
     /// </remarks>
@@ -275,6 +275,7 @@ public static class VampireAttributesResolver
         if (draft == null) throw new System.ArgumentNullException(nameof(draft));
         draft.AttributesStruct = new VampireAttributes();
         draft.AttributesPriority = "";
+        NormalizeAppearanceToClanBase(draft);
         return new VampireAttributesResetAllResult(draft);
     }
 
@@ -374,10 +375,13 @@ public static class VampireAttributesResolver
     public static string BuildAttributesStatusMessage(VampireCharacter draft)
     {
         if (draft == null) throw new System.ArgumentNullException(nameof(draft));
+        // Идемпотентная нормализация база/клан — лечит фантомное «+1 потрачено»
+        // у Носферату (драфт хранит Appearance=1 до первой нормализации).
+        NormalizeAppearanceToClanBase(draft);
         var sb = new StringBuilder();
         sb.AppendLine("**Шаг 2 — Характеристики**");
         sb.AppendLine();
-        sb.AppendLine("Выберите приоритет групп и распределите очки (7/5/3). Каждая характеристика стартует с 1 пункта. Исключения: Носферату и Самеди имеют Привлекательность = 0.");
+        sb.AppendLine("Выберите приоритет групп и распределите очки (7/5/3). Каждая характеристика стартует с 1 пункта. Исключение: Носферату имеют Привлекательность = 0 (клановый изъян).");
         sb.AppendLine();
 
         if (TryParsePriority(draft.AttributesPriority, out var priority))
@@ -469,7 +473,7 @@ public static class VampireAttributesResolver
         var current = GetAttributeValue(draft.AttributesStruct, attributeName);
         var newValue = current + delta;
 
-        // Если база = 0 (Привлекательность Носферату/Самеди) — атрибут всегда 0,
+        // Если база = 0 (Привлекательность Носферату) — атрибут всегда 0,
         // никакие операции изменения недопустимы (V20 стр. 91 + изъян клана).
         if (baseVal == 0 && current == 0)
             return Fail(draft, VampireAttributesFailure.BelowBase,
@@ -531,7 +535,7 @@ public static class VampireAttributesResolver
         return list;
     }
 
-    /// <summary>База: для Привлекательности у Носферату/Последователей Сета = 0, иначе 1.</summary>
+    /// <summary>База: для Привлекательности у Носферату = 0 (клановый изъян), иначе 1.</summary>
     private static int GetBaseValue(VampireCharacter draft, string attributeName)
     {
         if (attributeName == "Привлекательность" && IsAppearanceClanZero(draft.Clan))
@@ -539,6 +543,20 @@ public static class VampireAttributesResolver
             return 0;
         }
         return 1;
+    }
+
+    /// <summary>
+    /// Привести Привлекательность к клановой базе: 0 у Носферату (изъян клана —
+    /// вложить очки нельзя), иначе минимум 1. Драфт по умолчанию хранит 1 —
+    /// без нормализации Шаг 2 у Носферату начинался с фантомного «+1 потрачено».
+    /// Вызывается при выборе/смене клана, сбросах и на входе Шага 2 (идемпотентно).
+    /// </summary>
+    internal static void NormalizeAppearanceToClanBase(VampireCharacter draft)
+    {
+        if (draft == null) return;
+        draft.AttributesStruct.Appearance = IsAppearanceClanZero(draft.Clan)
+            ? 0
+            : System.Math.Max(1, draft.AttributesStruct.Appearance);
     }
 
     /// <summary>Получить значение атрибута по русскому имени (например, «Обаяние» → Charisma).</summary>
@@ -595,7 +613,7 @@ public static class VampireAttributesResolver
     private static int GetGroupSpent(VampireAttributes attrs, VampireAttributeGroup group) => GetGroupSpent(attrs, group, clan: null);
 
     /// <summary>
-    /// Потрачено очков в группе. Для Социальных у Носферату/Самеди база Привлекательности = 0,
+    /// Потрачено очков в группе. Для Социальных у Носферату база Привлекательности = 0,
     /// значит «− 3» нужно заменить на «− 2» (базы двух нетривиальных характеристик).
     /// <paramref name="clan"/> может быть null — в этом случае используется обычная формула
     /// (вызывающий код, который знает клан, передаст его явно).
@@ -614,7 +632,9 @@ public static class VampireAttributesResolver
     }
 
     private static bool IsAppearanceClanZero(string? clan)
-        => VampireParameterCatalog.NormalizeClan(clan) is "Носферату" or "Последователи Сета";
+        // По канону V20 (clan_flaws.v20.json) изъян «привлекательность = 0» есть
+        // только у Носферату; у Последователей Сета изъян — яркость/солнечный свет.
+        => VampireParameterCatalog.NormalizeClan(clan) is "Носферату";
 
     private static int GetTotalSpent(VampireCharacter draft)
     {
@@ -622,7 +642,7 @@ public static class VampireAttributesResolver
         var sum = attrs.Strength + attrs.Dexterity + attrs.Stamina
                 + attrs.Charisma + attrs.Manipulation + attrs.Appearance
                 + attrs.Perception + attrs.Intelligence + attrs.Wits;
-        // База: 9 характеристик по 1. У Носферату/Самеди Привлекательность = 0 → база 8.
+        // База: 9 характеристик по 1. У Носферату Привлекательность = 0 → база 8.
         var baseSum = IsAppearanceClanZero(draft.Clan) ? 8 : 9;
         return sum - baseSum;
     }

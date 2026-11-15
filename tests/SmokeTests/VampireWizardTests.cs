@@ -570,7 +570,7 @@ public class VampireWizardTests : IsolatedDataTestBase
         // п.1: «изъян», не «слабость».
         Assert.Contains("клановый изъян", concept, StringComparison.Ordinal);
         Assert.DoesNotContain("слабость", concept, StringComparison.Ordinal);
-        // п.3: Носферату/Самеди — «зачёркнута изъяном, всегда 0».
+        // п.3: Носферату — «зачёркнута изъяном, всегда 0».
         Assert.Contains("зачёркнута клановым изъяном", attributes, StringComparison.Ordinal);
         // п.4: никакого «freebie-каскада» и «задизейблены».
         Assert.DoesNotContain("freebie", attributes + mf + finishing, StringComparison.OrdinalIgnoreCase);
