@@ -625,7 +625,7 @@ public static class VampireNpcWizardDmHandler
                     CatalogLine(AttributeCatalog) + "\n\n" +
                     "Пример:\n```\nСила 4, Ловкость 3, Выносливость 2\nВосприятие 3, Интеллект 4, Смекалка 2\n```\n" +
                     $"Принимаю от 0 до {VampireNpcWizardParser.MaxDots} " +
-                    "(книжная шкала — 1..5; выше — для старейшин и boss-NPC).";
+                    "(книжная шкала — 1..5; выше — для старейшин и босс-NPC).";
             case VampireNpcWizardPrompt.Abilities:
                 return "Перечисли способности и значения:\n" +
                     CatalogLine(AbilityCatalog) + "\n\n" +

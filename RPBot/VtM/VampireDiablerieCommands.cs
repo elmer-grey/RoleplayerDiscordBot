@@ -146,6 +146,7 @@ internal sealed class VampireDiablerieCommands
         int? conscienceDifficulty = null;
         IReadOnlyList<int> conscienceDice = Array.Empty<int>();
         VampireMoralityResolver.MoralityApplyOutcome? conscienceApplied = null;
+        VampireDerangementMechanics.HysteriaCheckOutcome? hysteriaCheck = null;
         if (consciencePool > 0)
         {
             var conscienceRoll = VampireDicePool.RollV20(consciencePool, rng);
@@ -156,6 +157,13 @@ internal sealed class VampireDiablerieCommands
             conscienceDifficulty = conscienceResult.Difficulty;
             conscienceApplied = VampireMoralityResolver.ApplyConscience(
                 attacker, VampireConscienceResolver.Apply(conscienceResult.Outcome));
+            // Истерия: при фактической деградации Человечности — авто-проверка
+            // Воли (V20), провал = немедленный приступ ярости (флаг InFrenzy
+            // сохраняется нижним UpsertAsync).
+            hysteriaCheck = conscienceApplied.AppliedHumanityLoss > 0
+                ? VampireDerangementMechanics.RollHysteriaCheck(attacker, rng)
+                : null;
+            if (hysteriaCheck is { Triggered: true }) attacker.InFrenzy = true;
         }
 
         try
@@ -204,17 +212,26 @@ internal sealed class VampireDiablerieCommands
         var checksField = BuildEuphoriaLine(euphoriaPoolInfo, result.EuphoriaDifficulty, euphoriaSuccesses) +
             "\n" + BuildConscienceLine(consciencePool, conscienceOutcome, conscienceSuccesses,
                 conscienceDifficulty, conscienceApplied);
+        if (hysteriaCheck != null)
+            checksField += "\n" + BuildHysteriaLine(hysteriaCheck);
         // Картинка кубов обеих проверок — как в /v_roll (attachment + embed
         // ImageUrl; запрос владельца 2026-11-13 «Проверки после акта»).
-        var diceRows = new List<(IReadOnlyList<int> Regular, IReadOnlyList<int> Hunger)>(2);
+        var diceRows = new List<(IReadOnlyList<int> Regular, IReadOnlyList<int> Hunger)>(3);
         if (euphoriaDice.Count > 0) diceRows.Add((euphoriaDice, Array.Empty<int>()));
         if (conscienceDice.Count > 0) diceRows.Add((conscienceDice, Array.Empty<int>()));
+        var hysteriaDice = hysteriaCheck?.Dice;
+        var hysteriaRowVisible = hysteriaDice is { Length: > 0 };
+        if (hysteriaRowVisible) diceRows.Add((hysteriaDice!, Array.Empty<int>()));
         var diceStrip = VampireDiceImageProvider.BuildStripRows(diceRows);
         if (diceStrip is { } stripImg)
         {
-            checksField += diceRows.Count == 2
-                ? "\n(на картинке: верхняя строка — эйфория, нижняя — совесть)"
-                : "\n(на картинке — кубы проверки выше)";
+            checksField += diceRows.Count == 3
+                ? "\n(на картинке сверху вниз: эйфория, совесть, проверка Истерии)"
+                : hysteriaRowVisible
+                    ? "\n(на картинке — кубы проверки Истерии)"
+                    : diceRows.Count == 2
+                        ? "\n(на картинке: верхняя строка — эйфория, нижняя — совесть)"
+                        : "\n(на картинке — кубы проверки выше)";
             eb.AddField("Проверки после акта", checksField, inline: false);
             eb.WithImageUrl("attachment://" + stripImg.FileName);
         }
@@ -241,6 +258,18 @@ internal sealed class VampireDiablerieCommands
             await command.RespondWithFileAsync(stripFile, embed: eb.Build(), ephemeral: false);
         else
             await command.RespondAsync(embed: eb.Build(), ephemeral: false);
+    }
+
+    /// <summary>Строка Истерии для поля «Проверки после акта»: авто-проверка
+    /// Воли при деградации Человечности, провал = приступ ярости.</summary>
+    private static string BuildHysteriaLine(VampireDerangementMechanics.HysteriaCheckOutcome hyst)
+    {
+        var prefix = $"Истерия (Воля {hyst.Pool.AdjustedPool}d10, сложность {hyst.Difficulty}): ";
+        if (!string.IsNullOrEmpty(hyst.Note))
+            return prefix + hyst.Note;
+        return prefix + (hyst.Triggered
+            ? $"❌ провал ({hyst.Successes} успехов) — немедленный **приступ ярости**"
+            : $"✅ сдержался ({hyst.Successes} успехов)");
     }
 
     /// <summary>Строка эйфории для поля «Проверки после акта». Показывает,

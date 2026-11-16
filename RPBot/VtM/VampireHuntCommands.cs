@@ -422,6 +422,12 @@ internal sealed class VampireHuntCommands
         var conscienceResult = VampireConscienceResolver.Roll(roll.Dice);
         var apply = VampireConscienceResolver.Apply(conscienceResult.Outcome);
         var applied = VampireMoralityResolver.ApplyConscience(character, apply);
+        // Истерия: при фактической деградации Человечности — авто-проверка
+        // Воли (V20), провал = немедленный приступ ярости (флаг InFrenzy).
+        var hysteria = applied.AppliedHumanityLoss > 0
+            ? VampireDerangementMechanics.RollHysteriaCheck(character, rng)
+            : null;
+        if (hysteria is { Triggered: true }) character.InFrenzy = true;
         await storage.UpsertAsync(character);
         await VampireSyncHelper.RequestImmediateSyncAsync(resolvedGuildId, charId, component.User.Id);
 
@@ -442,6 +448,11 @@ internal sealed class VampireHuntCommands
                 "⚠️ Канал не настроен. Установите vtm_roll_channel " +
                 "(BotUI или /set_server_property key:vtm_roll_channel).");
         }
+
+        // Истерия: исход проверки Воли — после embed'а совести, до анимизма.
+        if (hysteria != null)
+            await VampireDerangementMechanics.PublishHysteriaResultAsync(
+                component, deferred, resolvedGuildId, character, hysteria);
 
         // Кровавый анимизм: жертва осушена → проверка Воли сложность 9.
         await ApplyAnimismAsync(component, character, resolvedGuildId, deferred,
@@ -499,8 +510,16 @@ internal sealed class VampireHuntCommands
                     // и персонаж допивает жертву до полного запаса — осушение.
                     var apply = VampireConscienceResolver.Apply(result.Outcome);
                     var applied = VampireMoralityResolver.ApplyConscience(character, apply);
+                    // Истерия: при фактической деградации Человечности —
+                    // авто-проверка Воли (V20). Флаг ярости ставится ПОСЛЕ
+                    // Sweep: осушение даёт Голод 0, а Sweep снимает
+                    // InFrenzy при Голоде ≤ 1.
+                    var hysteria = applied.AppliedHumanityLoss > 0
+                        ? VampireDerangementMechanics.RollHysteriaCheck(character, rng)
+                        : null;
                     character.Hunger = 0;
                     VampireHungerFrenzy.SweepFrenzyState(character);
+                    if (hysteria is { Triggered: true }) character.InFrenzy = true;
                     await storage.UpsertAsync(character);
                     await VampireSyncHelper.RequestImmediateSyncAsync(resolvedGuildId, charId, component.User.Id);
                     drained = true;
@@ -536,6 +555,11 @@ internal sealed class VampireHuntCommands
                             "⚠️ Канал не настроен. Установите vtm_roll_channel " +
                             "(BotUI или /set_server_property key:vtm_roll_channel).");
                     }
+
+                    // Истерия: исход проверки Воли — после embed'а осушения.
+                    if (hysteria != null)
+                        await VampireDerangementMechanics.PublishHysteriaResultAsync(
+                            component, deferred, resolvedGuildId, character, hysteria);
                 }
             }
         }
@@ -562,7 +586,10 @@ internal sealed class VampireHuntCommands
         var difficulty = victimDrained
             ? VampireDerangementMechanics.AnimismDifficultyVictimDead
             : VampireDerangementMechanics.AnimismDifficultyVictimAlive;
-        var pool = VampireFinishingResolver.ComputeWillpower(character);
+        // Канон V20: пул Воли = ТЕКУЩИЕ временные очки (решение владельца
+        // 2026-11-17), с модами Мегаломании (+1) и Шизофрении (−3).
+        var poolInfo = VampireDerangementMechanics.WillpoolForAutoRoll(character);
+        var pool = poolInfo.AdjustedPool;
         if (pool < 1)
         {
             await SafeFollowupAsync(component, deferred,
@@ -586,6 +613,10 @@ internal sealed class VampireHuntCommands
                     : "жертва жива — нужно удержать рассудок (сложность 6)."),
         };
         eb.AddField("Пул Воли", $"{pool} d10", inline: true);
+        if (poolInfo.BasePool != pool)
+            eb.AddField("Базовый пул", $"{poolInfo.BasePool}", inline: true);
+        if (poolInfo.Adjustments.Count > 0)
+            eb.AddField("Моды пула", string.Join("\n", poolInfo.Adjustments), inline: true);
         eb.AddField("Сложность", difficulty.ToString(), inline: true);
         eb.AddField("Успехов", successes.ToString(), inline: true);
         eb.AddField("Исход", isSuccess

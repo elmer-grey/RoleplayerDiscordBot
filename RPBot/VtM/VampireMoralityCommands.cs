@@ -114,6 +114,12 @@ internal sealed class VampireMoralityCommands
         var apply = VampireConscienceResolver.Apply(conscienceResult.Outcome);
 
         var applied = VampireMoralityResolver.ApplyConscience(character, apply);
+        // Истерия: при фактической деградации Человечности — авто-проверка
+        // Воли (V20), провал = немедленный приступ ярости (флаг InFrenzy).
+        var hysteria = applied.AppliedHumanityLoss > 0
+            ? VampireDerangementMechanics.RollHysteriaCheck(character, rng)
+            : null;
+        if (hysteria is { Triggered: true }) character.InFrenzy = true;
         await storage.UpsertAsync(character);
         // В DM component.GuildId == null — используем резолвленную guildId.
         // Немедленная синхронизация: embed блока «Мораль» и счётчики
@@ -155,5 +161,10 @@ internal sealed class VampireMoralityCommands
         await SafeFollowupAsync(component, deferred,
             "⚠️ Канал не настроен. Установите vtm_roll_channel " +
             "(BotUI или /set_server_property key:vtm_roll_channel).");
+
+        // Истерия: исход проверки Воли — после embed'а совести, в тот же пакет.
+        if (hysteria != null)
+            await VampireDerangementMechanics.PublishHysteriaResultAsync(
+                component, deferred, resolvedGuildId, character, hysteria);
     }
 }

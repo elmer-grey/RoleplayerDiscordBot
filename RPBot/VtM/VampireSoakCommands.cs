@@ -192,7 +192,7 @@ internal sealed class VampireSoakCommands
             .AppendLine($"Нейтрализовано: **{r.Neutralized}** из **{r.RawDamage}**");
         if (r.Evaluation != null)
         {
-            lines.AppendLine($"Кровавая проверка: {(r.Evaluation.HasHungerPool ? r.Evaluation.Outcome.ToString() : "нет голодного пула")}");
+            lines.AppendLine($"Кровавая проверка: {(r.Evaluation.HasHungerPool ? r.Evaluation.Label() : "нет голодного пула")}");
         }
         if (r.Halved)
             lines.AppendLine($"⤷ Башинг: остаток делится пополам (вниз) → **{r.Remaining}**.");

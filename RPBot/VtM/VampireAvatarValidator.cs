@@ -61,7 +61,7 @@ public static class VampireAvatarValidator
 
             if (await ValidateMagicBytesAsync(attach.Url))
                 return AvatarValidationResult.Ok(attach.Url);
-            return AvatarValidationResult.Fail("Вложение не прошло проверку magic bytes (ожидается jpg/png/webp).");
+            return AvatarValidationResult.Fail("Файл не выглядит допустимым изображением (ожидаются jpg/png/webp).");
         }
 
         // 2. Текст-ссылка.
