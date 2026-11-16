@@ -146,16 +146,14 @@ internal static class DmBlockToggle
     /// <summary>
     /// Безопасный Followup: если удалось задеферить — шлём сообщение;
     /// если нет (двойной defer/токен истёк) — молча проглатываем.
+    /// В ЛС ответ транзитный — удаляется через 10 секунд (решение владельца
+    /// 2026-11-16); сами блоки листа управляются тогглом и остаются.
     /// </summary>
     private static async Task SafeFollowupAsync(
         SocketMessageComponent component, bool deferred, string text)
     {
         if (!deferred) return;
-        try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
-        catch (Exception ex)
-        {
-            try { BotLogger.Warn(LogCategory.VtM, $"[DmBlockToggle/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
-        }
+        await VampireDmReply.FollowupAsync(component, deferred, text);
     }
 }
 

@@ -137,6 +137,16 @@ public static class VampireRollModifierResolver
                 "V20: социальные проверки — сложность повышена на 2"));
         }
 
+        // Паранойя (расстройство, V20 стр. 313–317): авто-часть — социальные
+        // проверки сложнее на 1; ярость-по-подозрению — СТ-строка ниже.
+        if (VampireParameterCatalog.Social.Contains(characteristic, StringComparer.Ordinal)
+            && VampireDerangementMechanics.HasParanoia(character))
+        {
+            mods.Add(new VampireRollModifier(
+                "Паранойя", 0, +1, true,
+                "V20: социальные проверки — сложность повышена на 1"));
+        }
+
         if (string.Equals(ability, "Стрельба", StringComparison.Ordinal))
         {
             if (character.Flaws.ContainsKey("Одноглазый"))
@@ -227,6 +237,9 @@ public static class VampireRollModifierResolver
         {
             Hint("Каскадёр", "+3 d10 к пулу за очень рискованное небоевое действие (одну «1» можно игнорировать)");
         }
+
+        // Расстройства с СТ-триггером: строки «решение мастера» (V20 стр. 313–317).
+        hints.AddRange(VampireDerangementMechanics.StDescriptionLines(character));
 
         return new AdvantagesResolution(mods, hints);
     }

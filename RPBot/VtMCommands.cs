@@ -3503,25 +3503,15 @@ public sealed class VampireCommands
     public Task HandleExperienceButtonAsync(SocketMessageComponent component) => _experience.HandleExperienceButtonAsync(component);
 
     /// <summary>
-    /// Обработка сабмита модалки опыта: применяет дельту к персонажу и сохраняет.
-    /// </summary>
-    public Task HandleExperienceModalAsync(SocketModal modal) => _experience.HandleExperienceModalAsync(modal);
-
-    /// <summary>
     /// Обработка нажатий кнопок блока «Описание» (vtm_desc:*).
     /// </summary>
     public Task HandleDescriptionButtonAsync(SocketMessageComponent component) => _description.HandleDescriptionButtonAsync(component);
 
     /// <summary>
     /// Обработка нажатий кнопок блока «Мораль» (Roadmap #37):
-    /// Add — открывает меню расстройств; Remove — убирает последнее; Close — закрывает.
+    /// осталась «Проверка совести»; расстройства — в /v_derangements.
     /// </summary>
     public Task HandleMoralityButtonAsync(SocketMessageComponent component) => _morality.HandleMoralityButtonAsync(component);
-
-    /// <summary>
-    /// Обработка выбора расстройства в SelectMenu блока «Мораль» (Roadmap #37).
-    /// </summary>
-    public Task HandleMoralitySelectAsync(SocketMessageComponent component) => _morality.HandleMoralitySelectAsync(component);
 
     /// <summary>
     /// Обработка кнопок блока «Воля» (vtm_will:*).
@@ -3705,31 +3695,42 @@ public sealed class VampireCommands
                         "🛏 Персонаж уже в торпоре — выход из торпора решается по правилам торпора (без кнопки пробуждения).");
                     return;
                 }
-                var wakeReport = ApplyWakeUp(h, character);
+                var (wakeReport, wakeDie, wakeSuccess) = ApplyWakeUp(h, character);
                 await storage.UpsertAsync(character);
                 await VampireSyncHelper.RequestImmediateSyncAsync(
                     resolvedGuildId, charId, component.User.Id);
                 var wakeStatus = h.IsTorpor ? "🛏 Торпор." : "✅ Состояние обновлено.";
-                await SafeFollowup(component, deferred,
-                    $"{wakeReport}\n{wakeStatus}\nГолод: {VampireHealthEmbed.BuildHungerLine(character)}");
 
-                // П.13 фидбека 2026-10-25: пробуждение — полноценное игровое
-                // событие (испытание Крови + возможный голод/торпор), мастер и
-                // остальные игроки должны видеть результат. Публикуем отчёт в
-                // канал VtM-бросков гильды. Кнопки здоровья приходят из ЛС
-                // (component.GuildId == null), поэтому гильду задаём явно через
-                // SetPendingGuildId. Если канал не привязан (VtMRollChannelID = 0)
-                // — PublishAsync тихо вернёт false и останется только DM-ответ.
+                // П.13 фидбека 2026-10-25 + фидбек 2026-11-16: пробуждение —
+                // полноценное событие с испытанием Крови, кубик должен быть
+                // нарисован ВНУТРИ embed (как в совести), а не текстом/файлом рядом.
+                var wakeStrip = VampireDiceImageProvider.BuildStrip(
+                    new[] { wakeDie }, Array.Empty<int>());
+                var wakeEmbed = new EmbedBuilder()
+                    .WithTitle("☀️ Пробуждение от дневного сна")
+                    .WithDescription($"**{character.CharacterName}**\n{wakeReport}\n{wakeStatus}\n{VampireHealthEmbed.BuildHungerLine(character)}")
+                    .WithColor(wakeSuccess ? VampireSheetEmbed.DefaultColor : Color.DarkOrange)
+                    .WithFooter("V20/V5 · испытание Крови");
+                if (wakeStrip is FileAttachment wakeStripFile)
+                    wakeEmbed.WithImageUrl("attachment://" + wakeStripFile.FileName);
+                var wakeResultEmbed = wakeEmbed.Build();
+
+                // Публикация в канал VtM-бросков гильды (кнопки приходят из ЛС,
+                // component.GuildId == null — гильду задаём через SetPendingGuildId).
+                // Если канал не привязан — PublishAsync тихо вернёт false.
                 if (resolvedGuildId > 0)
                 {
-                    var wakeEmbed = new EmbedBuilder()
-                        .WithTitle("☀️ Пробуждение от дневного сна")
-                        .WithDescription($"**{character.CharacterName}**\n{wakeReport}")
-                        .WithColor(VampireSheetEmbed.DefaultColor)
-                        .WithFooter("V20/V5 · испытание Крови");
                     VampireRollChannelPublisher.SetPendingGuildId(resolvedGuildId);
-                    await VampireRollChannelPublisher.PublishAsync(component, wakeEmbed.Build());
+                    await VampireRollChannelPublisher.PublishAsync(
+                        component, wakeResultEmbed, null,
+                        wakeStrip is FileAttachment wf ? new[] { wf } : null);
                 }
+
+                // DM-ответ — дубликат embed с кубиком, транзитный (10 секунд,
+                // решение владельца 2026-11-16); итог остаётся в канале бросков.
+                await VampireDmReply.FollowupWithFileAsync(
+                    component, deferred, wakeResultEmbed,
+                    wakeStrip is FileAttachment wakeFile ? wakeFile : null);
                 return;
             }
             case HealthAction.HuntFeed:
@@ -3752,15 +3753,12 @@ public sealed class VampireCommands
                         "ℹ️ Голод уже 0 — персонаж сыт, охота не требуется.");
                     return;
                 }
-                // V5 печатная 212–214: утоление Голод — всегда питьё крови без
-                // бросков; объём зависит от источника, потому −1 за нажатие,
-                // сколько раз жать — решает мастер по отыгранной сцене охоты.
-                character.Hunger = hungerBefore - 1;
-                await storage.UpsertAsync(character);
-                await VampireSyncHelper.RequestImmediateSyncAsync(
-                    resolvedGuildId, charId, component.User.Id);
+                // Редизайн охоты (решение владельца 2026-11-17): кнопка открывает
+                // выбор района → способ → бросок → сцена питья. Логика живёт в
+                // VampireHuntCommands (customId vtm_hunt:*).
                 await SafeFollowup(component, deferred,
-                    $"🩸 Охота удалась. Голод: **{hungerBefore} → {character.Hunger}**.\nОбъём утолённого Голод (1–5 пунктов за сцену) — на совести мастера (V5 печатная 212).\nГолод: {VampireHealthEmbed.BuildHungerLine(character)}");
+                    $"🩸 **{character.CharacterName}** идёт на охоту (Голод: {hungerBefore}).\nВыбери район:",
+                    components: VampireHuntComponents.BuildDistrictMenu(charId));
                 return;
             }
             case HealthAction.HealNonLethal:
@@ -3910,33 +3908,35 @@ public sealed class VampireCommands
     /// должен превысить 5, — НЕ голодная ярость, а сразу торпор
     /// (<see cref="HealthState.EnterTorpor"/>). Возвращает текст отчёта.
     /// </summary>
-    private static string ApplyWakeUp(HealthState h, VampireCharacter character)
+    private static (string Report, int Die, bool Success) ApplyWakeUp(HealthState h, VampireCharacter character)
     {
         var (die, success) = VampireDicePool.RollRouseCheck(new SystemRandomAdapter());
         var hungerBefore = Math.Clamp(character.Hunger, 0, VampireDicePool.MaxHunger);
         if (success)
-            return $"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — успех. Голод остаётся {hungerBefore}.";
+            return ($"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — успех. Голод остаётся {hungerBefore}.", die, success);
         if (hungerBefore >= VampireDicePool.MaxHunger)
         {
             // V5 печатная ~221: «Если он проваливает это испытание и из-за этого
             // значение Голода должно превысить 5 … вместо этого он впадает в торпор».
             h.EnterTorpor();
-            return $"🎲 {die} — провал. Голод должен превысить 5 — вместо голодной ярости персонаж впадает в ТОРПОР (V5 печатная 221).";
+            return ($"🎲 {die} — провал. Голод должен превысить 5 — вместо голодной ярости персонаж впадает в ТОРПОР (V5 печатная 221).", die, success);
         }
         character.Hunger = hungerBefore + 1;
-        return $"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — провал. Голод: **{hungerBefore} → {hungerBefore + 1}** (+1 за провал испытания при пробуждении).";
+        return ($"☀️ Персонаж пробуждается от дневного сна. Испытание Крови: 🎲 {die} — провал. Голод: **{hungerBefore} → {hungerBefore + 1}** (+1 за провал испытания при пробуждении).", die, success);
     }
 
     /// <summary>
     /// Безопасный Followup после DeferAsync: если удалось задеферить —
     /// шлём сообщение; иначе (двойной defer / токен истёк) — молча проглатываем.
+    /// В ЛС ответ транзитный — удаляется через 10 секунд (решение владельца
+    /// 2026-11-16); в гильдовом канале остаётся ephemeral как раньше.
     /// </summary>
     private static async Task SafeFollowup(
-        SocketMessageComponent component, bool deferred, string text)
+        SocketMessageComponent component, bool deferred, string text,
+        MessageComponent? components = null)
     {
         if (!deferred) return;
-        try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
-        catch { /* token expired / unknown interaction */ }
+        await VampireDmReply.FollowupAsync(component, deferred, text, components);
     }
 
     /// <summary>

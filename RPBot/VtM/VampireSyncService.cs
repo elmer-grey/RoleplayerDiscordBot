@@ -264,7 +264,7 @@ public class VampireSyncService
                 return _discord.UpdateEmbedAndComponentsAsync(
                     handle,
                     VampireExperienceEmbed.Build(ch),
-                    VampireExperienceComponents.Build(ch.CharacterId),
+                    VampireExperienceComponents.BuildMainMenu(ch.CharacterId),
                     ct);
             case DmBlockKind.Clan:
             {

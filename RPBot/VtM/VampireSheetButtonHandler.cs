@@ -123,14 +123,14 @@ internal sealed class VampireSheetButtonHandler
             }
             case VampireSheetAction.Experience:
             {
-                // Опыт — блок в личке (toggle, как Воля/Мораль). Показывает
-                // текущий запас и кнопки «Начислить»/«Потратить», которые
-                // открывают модалку. Повторное нажатие скрывает блок.
+                // Опыт — блок в личке (toggle, как Воля/Мораль). Счётчики +
+                // пикер: SelectMenu «категория → цель» и кнопка «+1 XP»
+                // (редизайн 2026-11-17, модалки убраны).
                 await DmBlockToggle.TryToggleAsync(
                     component, storage, character, charId, DmBlockKind.Experience,
                     _ => Task.FromResult<(Embed?, MessageComponent?)>(
                         (VampireExperienceEmbed.Build(character),
-                         VampireExperienceComponents.Build(charId))));
+                         VampireExperienceComponents.BuildMainMenu(charId))));
                 return;
             }
             case VampireSheetAction.Frenzy:
@@ -362,26 +362,12 @@ internal sealed class VampireSheetButtonHandler
     /// <summary>
     /// Безопасный Followup: если удалось задеферить в начале — шлём сообщение;
     /// если нет (двойной клик / токен истёк) — молча проглатываем.
+    /// В ЛС ответ транзитный — удаляется через 10 секунд (решение владельца
+    /// 2026-11-16).
     /// </summary>
-    private static async Task SafeFollowupAsync(
+    private static Task SafeFollowupAsync(
         SocketMessageComponent component, bool deferred, string text)
-    {
-        if (!deferred)
-        {
-            try { await component.RespondAsync(text, ephemeral: !component.IsDmInteraction()); }
-            catch (Exception ex)
-            {
-                // token expired / unknown interaction — первичная ошибка уже залогирована выше.
-                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-sheet/safe-followup] RespondAsync failed: customId={component.Data.CustomId} user={component.User.Id} text='{Truncate(text)}' {ex}"); } catch { }
-            }
-            return;
-        }
-        try { await component.FollowupAsync(text, ephemeral: !component.IsDmInteraction()); }
-        catch (Exception ex)
-        {
-            try { BotLogger.Warn(LogCategory.Discord, $"[vtm-sheet/safe-followup] FollowupAsync failed: customId={component.Data.CustomId} user={component.User.Id} text='{Truncate(text)}' {ex}"); } catch { }
-        }
-    }
+        => VampireDmReply.FollowupAsync(component, deferred, text);
 
     private static string Truncate(string s) => s.Length > 60 ? s.Substring(0, 60) + "…" : s;
 }

@@ -8,8 +8,9 @@ using RPBot.VtM;
 namespace RPBot;
 
 /// <summary>
-/// Обработка кнопок блока «Мораль»: проверка совести, добавление/удаление
-/// расстройства через SelectMenu.
+/// Кнопка «Проверка совести» под листом. Расстройства перенесены в
+/// СТ-команду /v_derangements (решение владельца 2026-11-17): старые
+/// live-сообщения с кнопками «Добавить/Удалить» получают подсказку.
 /// </summary>
 internal sealed class VampireMoralityCommands
 {
@@ -60,26 +61,12 @@ internal sealed class VampireMoralityCommands
         switch (action)
         {
             case MoralityAction.RemoveLastDerangement:
-                if (character.Derangements == null || character.Derangements.Count == 0)
-                {
-                    await SafeFollowupAsync(component, deferred, "ℹ️ Список расстройств пуст.");
-                    return;
-                }
-                var removed = character.Derangements[^1];
-                character.Derangements.RemoveAt(character.Derangements.Count - 1);
-                await storage.UpsertAsync(character);
-                // Немедленная синхронизация — embed блока «Мораль» и основной
-                // лист должны обновиться до ephemeral-ответа (баг 13).
-                await VampireSyncHelper.RequestImmediateSyncAsync(
-                    resolvedGuildId, charId, component.User.Id);
-                await SafeFollowupAsync(component, deferred,
-                    $"✅ Удалено расстройство «{removed}».");
-                return;
-
             case MoralityAction.StartAddDerangement:
+                // Расстройства переехали в СТ-инструмент /v_derangements —
+                // старые кнопки live-сообщений только поясняют это.
                 await SafeFollowupAsync(component, deferred,
-                    "Выберите расстройство для добавления:",
-                    components: VampireMoralityComponents.Build(charId, withDerangementMenu: true));
+                    "ℹ️ Расстройствами теперь управляет мастер: /v_derangements " +
+                    "(таблица гильдии → персонаж → начислить/удалить).");
                 return;
 
             case MoralityAction.ConscienceCheck:
@@ -91,27 +78,12 @@ internal sealed class VampireMoralityCommands
     /// <summary>
     /// Безопасный Followup: если удалось задеферить — шлём сообщение;
     /// если нет (двойной defer/токен истёк) — молча проглатываем.
+    /// В ЛС ответ транзитный: удаляется через 10 секунд (решение владельца
+    /// 2026-11-16), итоги бросков остаются в канале бросков.
     /// </summary>
-    private static async Task SafeFollowupAsync(
-        SocketMessageComponent component, bool deferred, string text,
-        MessageComponent? components = null)
-    {
-        if (!deferred)
-        {
-            try { await component.RespondAsync(text, components: components, ephemeral: !component.IsDmInteraction()); }
-            catch (Exception ex)
-            {
-                // token expired — ответить уже нельзя; фиксируем для диагностики.
-                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-morality/safe-followup] RespondAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
-            }
-            return;
-        }
-        try { await component.FollowupAsync(text, components: components, ephemeral: !component.IsDmInteraction()); }
-        catch (Exception ex)
-        {
-            try { BotLogger.Warn(LogCategory.Discord, $"[vtm-morality/safe-followup] FollowupAsync failed: user={component.User.Id} text='{(text.Length > 60 ? text.Substring(0, 60) + "…" : text)}' {ex}"); } catch { }
-        }
-    }
+    private static Task SafeFollowupAsync(
+        SocketMessageComponent component, bool deferred, string text)
+        => VampireDmReply.FollowupAsync(component, deferred, text);
 
     /// <summary>
     /// Обработка нажатия «Проверка совести» (Roadmap #37, V20 стр. 333).
@@ -150,8 +122,13 @@ internal sealed class VampireMoralityCommands
         await VampireSyncHelper.RequestImmediateSyncAsync(
             resolvedGuildId, charId, component.User.Id);
 
-        var embed = VampireEmbeds.BuildConscienceCheckEmbed(character, poolSize, roll, conscienceResult, apply, applied);
         var conscienceStrip = VampireDiceImageProvider.BuildStrip(roll.Dice, Array.Empty<int>());
+        // Картинка кубов должна жить ВНУТРИ embed (attachment://), а не рядом —
+        // иначе Discord рендерит «embed и файл» как два отдельных блока
+        // (фидбек владельца 2026-11-16).
+        var embed = VampireEmbeds.BuildConscienceCheckEmbed(
+            character, poolSize, roll, conscienceResult, apply, applied,
+            conscienceStrip is FileAttachment sf2 ? sf2 : null);
 
         // Лист с кнопками публикуется в DM, поэтому у component нет
         // GuildId. VampireRollChannelPublisher.PublishAsync сам по себе
@@ -165,22 +142,11 @@ internal sealed class VampireMoralityCommands
 
         // Политика вызова с листа: статический эмбед уходит в канал бросков,
         // а игроку в личку — ephemeral-дубликат того же эмбеда (всегда,
-        // независимо от успеха публикации).
-        try
-        {
-            if (conscienceStrip is FileAttachment stripFile)
-            {
-                if (deferred)
-                    await component.FollowupWithFileAsync(stripFile, embed: embed, ephemeral: !component.IsDmInteraction());
-                else
-                    await component.RespondWithFileAsync(stripFile, embed: embed, ephemeral: !component.IsDmInteraction());
-            }
-            else if (deferred)
-                await component.FollowupAsync(embed: embed, ephemeral: !component.IsDmInteraction());
-            else
-                await component.RespondAsync(embed: embed, ephemeral: !component.IsDmInteraction());
-        }
-        catch { /* token expired */ }
+        // независимо от успеха публикации). В ЛС он транзитный — удаляется
+        // через 10 секунд (решение владельца 2026-11-16), итог остаётся в канале.
+        await VampireDmReply.FollowupWithFileAsync(
+            component, deferred, embed,
+            conscienceStrip is FileAttachment stripFile ? stripFile : null);
 
         if (published)
             return;
@@ -189,79 +155,5 @@ internal sealed class VampireMoralityCommands
         await SafeFollowupAsync(component, deferred,
             "⚠️ Канал не настроен. Установите vtm_roll_channel " +
             "(BotUI или /set_server_property key:vtm_roll_channel).");
-    }
-
-    public async Task HandleMoralitySelectAsync(SocketMessageComponent component)
-    {
-        // ── DeferAsync сразу, до любых IO. Иначе ResolveGuildForCharacterAsync
-        // + storage.LoadAsync уходят за 3 сек на холодном кеше, и Discord
-        // показывает «Приложение не ответило» (баг 17 — SelectMenu расстройств
-        // не работает).
-        bool deferred = false;
-        try
-        {
-            await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-            deferred = true;
-        }
-        catch (Exception ex)
-        {
-            try { BotLogger.Warn(LogCategory.VtM,
-                $"[MoralitySelect] DeferAsync провалился: {ex.GetType().Name}: {ex.Message}"); } catch { }
-        }
-
-        var charId = VampireMoralityComponents.TryParseSelectedMenu(component.Data.CustomId);
-        if (charId == null)
-        {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось разобрать выбор расстройства.");
-            return;
-        }
-        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, charId.Value);
-        if (resolvedGuildId == 0)
-        {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.");
-            return;
-        }
-        var storage = await VampireStorageCache.GetAsync(resolvedGuildId);
-        var character = storage.GetByCharacterId(charId.Value);
-        if (character == null)
-        {
-            await SafeFollowupAsync(component, deferred, "❌ Чарник не найден.");
-            return;
-        }
-        if (character.PlayerId != component.User.Id)
-        {
-            await SafeFollowupAsync(component, deferred,
-                "⚠️ Только владелец чарника может менять мораль.");
-            return;
-        }
-        var values = component.Data.Values;
-        if (values == null || values.Count == 0)
-        {
-            await SafeFollowupAsync(component, deferred, "ℹ️ Ничего не выбрано.");
-            return;
-        }
-        var picked = values.First();
-        if (!VampireDerangementCatalog.IsKnown(picked))
-        {
-            await SafeFollowupAsync(component, deferred, "⚠️ Неизвестное расстройство.");
-            return;
-        }
-        character.Derangements ??= new System.Collections.Generic.List<string>();
-        if (character.Derangements.Contains(picked))
-        {
-            await SafeFollowupAsync(component, deferred,
-                $"ℹ️ «{picked}» уже в списке расстройств.");
-            return;
-        }
-        character.Derangements.Add(picked);
-        await storage.UpsertAsync(character);
-        // Немедленная синхронизация — embed блока «Мораль» и основной лист
-        // должны обновиться до ephemeral-ответа.
-        await VampireSyncHelper.RequestImmediateSyncAsync(
-            resolvedGuildId, charId.Value, component.User.Id);
-        await SafeFollowupAsync(component, deferred,
-            $"✅ Добавлено расстройство «{picked}».");
     }
 }

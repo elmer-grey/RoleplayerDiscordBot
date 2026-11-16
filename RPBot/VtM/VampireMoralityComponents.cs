@@ -7,11 +7,17 @@ namespace RPBot.VtM
     /// <summary>
     /// Действие под блоком «Мораль».
     /// </summary>
+    /// <remarks>
+    /// Расстройства (StartAdd/RemoveLast/:sel:) убраны по решению владельца
+    /// 2026-11-17: игрок сам не выбирает расстройства — только мастер через
+    /// <c>/v_derangements</c>. Значения enum оставлены для парсинга старых
+    /// live-сообщений (чтобы старые кнопки отвечали понятным текстом).
+    /// </remarks>
     public enum MoralityAction
     {
-        /// <summary>Начать выбор расстройства для добавления (показывает SelectMenu).</summary>
+        /// <summary>Архив: кнопка расстройств перенесена в /v_derangements.</summary>
         StartAddDerangement,
-        /// <summary>Удалить последнее расстройство из списка (для отмены ошибки/теста).</summary>
+        /// <summary>Архив: кнопка расстройств перенесена в /v_derangements.</summary>
         RemoveLastDerangement,
         /// <summary>Бросить проверку совести (Roadmap #37, V20 стр. 333). Инициатор — игрок,
         /// но V20 предполагает, что назначает рассказчик; сейчас бросает сам владелец чарника
@@ -20,61 +26,23 @@ namespace RPBot.VtM
     }
 
     /// <summary>
-    /// Кнопки + SelectMenu для блока «Мораль» под листом персонажа.
+    /// Кнопки блока «Мораль» под листом персонажа: осталась только
+    /// «Проверка совести» — расстройствами управляет мастер.
     /// </summary>
     public static class VampireMoralityComponents
     {
         public const string Prefix = "vtm_moral";
 
-        /// <summary>Собрать ActionRow с кнопками (Add/Remove/Close).</summary>
-        public static MessageComponent Build(Guid characterId) => Build(characterId, withDerangementMenu: false);
-
-        /// <summary>
-        /// Собрать ActionRow с кнопками и опциональным SelectMenu расстройств.
-        /// Discord ограничивает 5 элементов в ActionRow, поэтому если показываем меню — оставляем 3 кнопки.
-        /// </summary>
-        public static MessageComponent Build(Guid characterId, bool withDerangementMenu)
+        /// <summary>Собрать ActionRow с кнопкой «Проверка совести».</summary>
+        public static MessageComponent Build(Guid characterId)
         {
             if (characterId == Guid.Empty)
                 throw new ArgumentException("CharacterId обязателен", nameof(characterId));
-
-            // Discord ограничивает 5 элементов в ActionRow.
-            // Базовая раскладка: 3 кнопки (Conscience / Add / Remove). При показе
-            // SelectMenu расстройств — раньше тут оставались «Проверка совести»
-            // и «Удалить последнее», но они дублировали кнопки основного блока
-            // «Мораль» под листом (баг 16). Поэтому в режиме выбора расстройства
-            // показываем ТОЛЬКО SelectMenu — выбор пункта добавит расстройство
-            // и сразу вернёт управление в основной блок.
-            if (withDerangementMenu)
-            {
-                var cb = new ComponentBuilder();
-
-                var menu = new SelectMenuBuilder()
-                    .WithCustomId(BuildSelectId(characterId))
-                    .WithPlaceholder("Выберите расстройство…")
-                    .WithMinValues(1)
-                    .WithMaxValues(1);
-                foreach (var d in VampireDerangementCatalog.All())
-                {
-                    menu.AddOption(new SelectMenuOptionBuilder()
-                        .WithLabel(d.NameRu)
-                        .WithValue(d.NameRu)
-                        .WithDescription(Truncate(d.Effect, 100)));
-                }
-                cb.WithSelectMenu(menu);
-                return cb.Build();
-            }
 
             return new ComponentBuilder()
                 .WithButton("Проверка совести",
                     BuildId(MoralityAction.ConscienceCheck, characterId),
                     ButtonStyle.Success)
-                .WithButton("Добавить расстройство",
-                    BuildId(MoralityAction.StartAddDerangement, characterId),
-                    ButtonStyle.Primary)
-                .WithButton("Удалить последнее",
-                    BuildId(MoralityAction.RemoveLastDerangement, characterId),
-                    ButtonStyle.Secondary)
                 .Build();
         }
 
@@ -82,15 +50,11 @@ namespace RPBot.VtM
         public static string BuildId(MoralityAction action, Guid characterId)
             => $"{Prefix}:{ActionToString(action)}:{characterId:N}";
 
-        /// <summary>CustomId SelectMenu выбора расстройства.</summary>
-        public static string BuildSelectId(Guid characterId)
-            => $"{Prefix}:sel:{characterId:N}";
-
         /// <summary>Это наш customId (кнопка или меню).</summary>
         public static bool IsOurs(string customId)
             => !string.IsNullOrEmpty(customId) && customId.StartsWith(Prefix + ":");
 
-        /// <summary>Распарсить customId кнопки. Меню (sel) — false.</summary>
+        /// <summary>Распарсить customId. Старые SelectMenu (sel) — false.</summary>
         public static bool TryParse(string customId, out MoralityAction action, out Guid characterId)
         {
             action = default;
@@ -98,19 +62,10 @@ namespace RPBot.VtM
             if (!IsOurs(customId)) return false;
             var parts = customId.Split(':');
             if (parts.Length != 3) return false;
-            if (parts[1] == "sel") return false; // SelectMenu обрабатывается отдельно через TryParseSelectedMenu
+            if (parts[1] == "sel") return false; // старые live-сообщения — расстройства перенесены в /v_derangements
             if (!TryParseAction(parts[1], out action)) return false;
             if (!Guid.TryParseExact(parts[2], "N", out characterId)) return false;
             return characterId != Guid.Empty;
-        }
-
-        /// <summary>Распарсить customId SelectMenu. Возвращает null если не наш.</summary>
-        public static Guid? TryParseSelectedMenu(string customId)
-        {
-            if (!IsOurs(customId)) return null;
-            var parts = customId.Split(':');
-            if (parts.Length != 3 || parts[1] != "sel") return null;
-            return Guid.TryParseExact(parts[2], "N", out var id) && id != Guid.Empty ? id : null;
         }
 
         private static string ActionToString(MoralityAction action) => action switch
@@ -131,8 +86,5 @@ namespace RPBot.VtM
                 default:          action = default;                              return false;
             }
         }
-
-        private static string Truncate(string s, int max)
-            => string.IsNullOrEmpty(s) || s.Length <= max ? s ?? "" : s[..(max - 1)] + "…";
     }
 }

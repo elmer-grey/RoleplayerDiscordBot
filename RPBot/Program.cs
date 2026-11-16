@@ -105,6 +105,7 @@ private MusicQueueStore? _musicQueueStore;
 private MusicStats? _musicStats;
 private VampireCommands? _vampireCommands;
 private VampireSoakCommands? _vampireSoakCommands;
+private VampireHuntCommands? _vampireHuntCommands;
 private VampireRollButtonHandler? _vampireRollButtonHandler;
 private VampireRollRegistry? _vampireRollRegistry;
 private DiscordSocketMessageAccessor? _vampireMessageAccessor;
@@ -1917,6 +1918,7 @@ private void SaveServerConfigs()
                     SlashModuleRegistry.Register(new VampireCombatSlashModule());
                     SlashModuleRegistry.Register(new VampireRollSlashModule());
                     SlashModuleRegistry.Register(new VampireStEditSlashModule());
+                    SlashModuleRegistry.Register(new VampireDerangementsSlashModule());
                     SlashModuleRegistry.Register(new VampireTableSlashModule());
                     SlashModuleRegistry.Register(new VampireStListSlashModule());
                     SlashModuleRegistry.Register(new VampireNpcWizardSlashModule());
@@ -5750,24 +5752,6 @@ await Task.CompletedTask;
                     return;
                 }
 
-                // VtM: начисление/трата опыта (vtm_xp_modal:grant|spend:<characterId>)
-                if (parts[0] == VampireExperienceModal.Prefix)
-                {
-                    await _vampireCommands!.HandleExperienceModalAsync(modal);
-                    // Перепланировать debounce для конкретного чарника модалки —
-                    // чтобы лист/блоки в DM обновились после начисления/траты.
-                    var modalCustomId = modal.Data.CustomId ?? string.Empty;
-                    if (modal.GuildId.HasValue &&
-                        VampireExperienceModal.TryParse(modalCustomId, out _, out var modalCharId) &&
-                        modalCharId != Guid.Empty &&
-                        modal.User is not null)
-                    {
-                        await QueueVampireDebounceForCharacterAsync(
-                            modal.GuildId.Value, modalCharId, modal.User.Id);
-                    }
-                    return;
-                }
-
                 // VtM: модалка поглощения (vtm_soak_modal:<characterId>) — результат
                 // только рассчитан, лист не мутирует: debounce не нужен, ответ
                 // ephemeral показан сразу.
@@ -6421,13 +6405,22 @@ await Task.CompletedTask;
                                                                                         }
                                                                                     }
                                                                                 }
+                                                                                else if (cid.StartsWith(VampireDerangementStComponents.Prefix + ":"))
+                                                                                {
+                                                                                    // СТ-инструмент расстройств (2026-11-17):
+                                                                                    // каскад «игрок → начислить/удалить»;
+                                                                                    // sync делает сам хэндлер.
+                                                                                    await VampireDerangementsSlashModule.HandleComponentsAsync(component);
+                                                                                }
                                                                                 else if (cid.StartsWith("vtm_moral:sel:"))
                                                                                 {
-                                                                                    // SelectMenu выбора расстройства в блоке «Мораль» — раньше
-                                                                                    // был зарегистрирован только в if-блоке для кнопок, поэтому
-                                                                                    // отвечал «Приложение не ответило» (баг 17).
-                                                                                    var vampire = _vampireCommands ??= new VampireCommands();
-                                                                                    await vampire.HandleMoralitySelectAsync(component);
+                                                                                    // Старые live-сообщения: SelectMenu расстройств
+                                                                                    // в блоке «Мораль» перенесён в /v_derangements.
+                                                                                    try { await component.RespondAsync(
+                                                                                        "ℹ️ Расстройствами теперь управляет мастер: /v_derangements " +
+                                                                                        "(таблица гильдии → персонаж → начислить/удалить).",
+                                                                                        ephemeral: !component.IsDmInteraction()); }
+                                                                                    catch { }
                                                                                 }
                                                                                 else if (cid.StartsWith("vtm_help:") || cid.StartsWith("vtm_help_nav:")
                                                                                          || cid.StartsWith(VampireHelpComponents.CombatPrefix + ":"))
@@ -8997,13 +8990,10 @@ await Task.CompletedTask;
                     }
                     if (cid.StartsWith(VampireMoralityComponents.Prefix, StringComparison.Ordinal))
                     {
-                        // Меню выбора расстройства имеет :sel: и не является кнопкой —
-                        // отдельный метод.
-                        var isSelectMenu = cid.Contains(":sel:", StringComparison.Ordinal);
-                        if (isSelectMenu)
-                            await vampire.HandleMoralitySelectAsync(component);
-                        else
-                            await vampire.HandleMoralityButtonAsync(component);
+                        // Старые live-листы содержали SelectMenu расстройств (:sel:) —
+                        // управление перенесено в /v_derangements, кнопка «Проверка
+                        // совести» продолжает работать.
+                        await vampire.HandleMoralityButtonAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
@@ -9025,6 +9015,15 @@ await Task.CompletedTask;
                             return;
                         }
                         await vampire.HandleHealthButtonAsync(component);
+                        await QueueVampireDebounceForGuildAsync(component);
+                        return;
+                    }
+                    if (cid.StartsWith(VampireHuntComponents.Prefix, StringComparison.Ordinal))
+                    {
+                        // Охота (редизайн 2026-11-17): SelectMenu районов/способов
+                        // и кнопки сцены питья — общий хэндлер, defer внутри.
+                        var huntCommands = _vampireHuntCommands ??= new VampireHuntCommands();
+                        await huntCommands.HandleAsync(component);
                         await QueueVampireDebounceForGuildAsync(component);
                         return;
                     }
@@ -9887,10 +9886,26 @@ private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage mes
     // Если сейчас бот ждёт значение поля.
     if (string.IsNullOrEmpty(session.PendingField))
     {
-        // Не запрошен ввод — подсказываем, что визард ждёт кнопок.
+        // Не запрошен ввод — подсказываем, где остановились и как выйти
+        // (фидбек владельца 2026-11-16: заглушка без шага не помогала
+        // понять, что визард не завершён; брошенные сессии оставались
+        // «живыми» и перехватывали весь DM-текст).
+        var stepTitle = session.Step switch
+        {
+            VampireWizardStep.Concept => "1. Концепция",
+            VampireWizardStep.Attributes => "2. Характеристики",
+            VampireWizardStep.Abilities => "3. Способности",
+            VampireWizardStep.Advantages => "4. Преимущества",
+            VampireWizardStep.MeritsFlaws => "5.1. Достоинства и недостатки",
+            VampireWizardStep.FinishingTouches => "5.2. Последние штрихи",
+            VampireWizardStep.Completed => "6. Имя персонажа (финализация)",
+            _ => session.Step.ToString(),
+        };
         var hint = await message.Channel.SendMessageAsync(
-            "ℹ️ Сейчас я жду нажатия кнопки в визарде. Текст пока не нужен. " +
-            "Если хотите отменить — нажмите «Отмена» в визарде.");
+            "ℹ️ У вас активен незавершённый визард создания персонажа " +
+            $"(Шаг {stepTitle}).\n" +
+            "Текст пока не нужен — продолжайте по кнопкам в сообщении визарда. " +
+            "Прервать визард целиком: команда /v_cancel (или кнопка «Отмена» в визарде).");
         // Подсказка должна исчезнуть сама через 10 секунд, чтобы DM не захламлялся.
         WizardMessageCleaner.ScheduleAsync(hint, 10);
         return true;

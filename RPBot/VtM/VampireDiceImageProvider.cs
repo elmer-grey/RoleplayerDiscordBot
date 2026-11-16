@@ -44,14 +44,16 @@ public static class VampireDiceImageProvider
     /// <summary>Имя подпапки для hunger d10.</summary>
     public const string HungerFolder = "d10_hunger";
 
-    /// <summary>Размер одного куба в склеенном strip'е (px). Discord ограничивает inline-картинку ~300px по ширине, но 5 кубов по 56px = 280, плюс разделитель — влезает.</summary>
-    public const int StripDieSize = 56;
+    /// <summary>Размер одного куба в склеенном strip'е (px). Оригиналы PNG — 1335×1155,
+    /// поэтому вниз скейлится чисто. Раньше было 56 — при апскейле в мобильном чате
+    /// кубы выглядели «очень низкого качества» (фидбек владельца 2026-11-16).</summary>
+    public const int StripDieSize = 96;
 
     /// <summary>Горизонтальный отступ между кубиками в склейке (px).</summary>
-    public const int StripGap = 8;
+    public const int StripGap = 10;
 
     /// <summary>Внешний padding всего strip'а (px).</summary>
-    public const int StripPadding = 6;
+    public const int StripPadding = 8;
 
     /// <summary>
     /// Корень с подпапками <see cref="RegularFolder"/>/<see cref="HungerFolder"/>

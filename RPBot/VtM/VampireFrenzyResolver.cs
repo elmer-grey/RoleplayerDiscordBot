@@ -134,6 +134,12 @@ public static class VampireFrenzyResolver
         {
             baseDiff = Math.Min(MaxDifficulty, baseDiff + 2);
         }
+        // Шизофрения (расстройство, V20): +3 к сложности проверки ярости.
+        if (VampireDerangementMechanics.HasSchizophrenia(character))
+        {
+            baseDiff = Math.Min(MaxDifficulty,
+                baseDiff + VampireDerangementMechanics.SchizophreniaFrenzyPenalty);
+        }
         return baseDiff;
     }
 
