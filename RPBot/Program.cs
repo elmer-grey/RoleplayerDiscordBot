@@ -8921,6 +8921,17 @@ await Task.CompletedTask;
                         await vampire.HandleMeritFlawsSearchButtonAsync(component);
                         return;
                     }
+                    // Кнопки карточки найденного ДиН («➕ Добавить»/«➖ Удалить») —
+                    // это кнопки, а не SelectMenu: взаимодействие приходит в
+                    // ButtonExecuted. Раньше роут жил только в HandleSelectMenuExecuted,
+                    // куда кнопки не попадают, — клик падал в дефолт без ответа
+                    // («Приложение не отвечает»).
+                    if (VampireMfSearchComponents.IsOurCardButton(cid))
+                    {
+                        await Task.Yield();
+                        await vampire.HandleMfSearchCardButtonAsync(component);
+                        return;
+                    }
                     // Кнопки выбора, которые /v_create показывает, когда у игрока
                     // уже есть драфт или готовые персонажи (см. SendCreateChoiceMenuAsync).
                     if (cid.StartsWith(VampireCharacterCommands.CreateChoice.Prefix + ":", StringComparison.Ordinal))
