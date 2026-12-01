@@ -1,4 +1,4 @@
-﻿using Discord;
+using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
@@ -6431,6 +6431,26 @@ await Task.CompletedTask;
                                                                                     // SelectMenu боевой справки /v_combat_help.
                                                                                     await HandleVampireHelpAsync(component);
                                                                                 }
+                                                                                 else if (cid.StartsWith(VampireHuntComponents.Prefix, StringComparison.Ordinal))
+                                                                                 {
+                                                                                     // Охота (редизайн 2026-11-16): SelectMenu района/способа приходит как
+                                                                                     // SelectMenuExecuted, а не ButtonExecuted — раньше меню роутились только
+                                                                                     // в кнопочный ProcessButtonAsync и падали в default («Неизвестный
+                                                                                     // customId: vtm_hunt:d» в логах теста 2026-11-16).
+                                                                                     var huntCommands = _vampireHuntCommands ??= new VampireHuntCommands();
+                                                                                     await huntCommands.HandleAsync(component);
+                                                                                     // Выбор района/способа меняет сцену охоты — debounce-sync листа.
+                                                                                     await QueueVampireDebounceForGuildAsync(component);
+                                                                                 }
+                                                                                 else if (cid.StartsWith(VampireExperienceComponents.Prefix, StringComparison.Ordinal))
+                                                                                 {
+                                                                                     // Пикер опыта: SelectMenu категорий/целей — values[0] разбирается внутри
+                                                                                     // HandleExperienceButtonAsync, тот же хэндлер, что и у кнопок блока.
+                                                                                     var vampire = _vampireCommands ??= new VampireCommands();
+                                                                                     await vampire.HandleExperienceButtonAsync(component);
+                                                                                     // Покупка за опыт меняет прокачку — debounce-sync листа.
+                                                                                     await QueueVampireDebounceForGuildAsync(component);
+                                                                                 }
                                                                                 else
                                                                                 {
                                                                                     BotLogger.Warn(LogCategory.Discord,
