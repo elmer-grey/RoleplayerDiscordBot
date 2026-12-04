@@ -94,6 +94,13 @@ private VoicePointsService? _voicePointsService;
 private GoogleSheetsService? _googleSheetsService;
 private LavalinkService? _lavalinkService;
 private MusicCommands? _musicCommands;
+
+// === Календарь событий сервера (feature/calendar, UTC+3) ===
+private RPBot.Calendar.CalendarStore? _calendarStore;
+private RPBot.Calendar.CalendarCommands? _calendarCommands;
+private RPBot.Calendar.CalendarReminderService? _calendarReminderService;
+private CancellationTokenSource? _calendarReminderCts;
+private Task? _calendarReminderTask;
 private MusicPlaylistStore? _playlistStore;
 private MusicQueueStore? _musicQueueStore;
 private MusicStats? _musicStats;
@@ -333,6 +340,7 @@ private Task? _dailyRestartTask;
                 // с устаревшим состоянием, перетирая свежий баланс.
                 StopPersistenceFlushLoop();
                 StopTelegramMirrorService();
+                StopCalendarReminderService();
 
                 if (_reconnectionService != null)
                 {
@@ -1350,6 +1358,19 @@ private void SaveServerConfigs()
         () => _serverConfigs!);
     _eventOpsLifecycle.Attach(_eventOpsOrchestrator);
 
+        // === КАЛЕНДАРЬ (/calendar): хранилище данных, slash-модуль и фоновые напоминания ===
+        _calendarStore = new RPBot.Calendar.CalendarStore(Path.Combine(BotConfig.GetDataDirectory(), "calendar.json"));
+        _calendarCommands = new RPBot.Calendar.CalendarCommands(
+            () => _client,
+            _calendarStore,
+            guildId => GetServerConfigInternal(guildId),
+            () => _telegramNotifier);
+        _calendarReminderService = new RPBot.Calendar.CalendarReminderService(
+            () => _client,
+            _calendarStore,
+            () => _telegramNotifier);
+    BotLogger.Info(LogCategory.Boot, "[Calendar] Модуль календаря инициализирован.");
+
         // 🩹 safeinvoke-lambda-name: раньше OnCreatedAsync/OnUpdatedAsync/...
         // назначались лямбдами `e => _eventAnnouncer!.AnnounceCreatedAsync(e)`.
         // Multicast `GetInvocationList()` в EventOpsOrchestrator.SafeInvokeAsync
@@ -2081,6 +2102,7 @@ public Task RestartAsync()
         // поднимет свой, а старый не должен доживать до Dispose.
         StopPersistenceFlushLoop();
         StopTelegramMirrorService();
+        StopCalendarReminderService();
 
         // ✅ Bug 6 / Round 7-A2: сообщаем PredictionService, что это restart, а не offline.
         WriteRestartPendingFlag();
@@ -2259,6 +2281,7 @@ public async Task GracefulShutdownAsync(string reason)
         StopDailyRestartScheduler();
                 StopPersistenceFlushLoop();
                 StopTelegramMirrorService();
+        StopCalendarReminderService();
 
             try { _reconnectionService?.Shutdown(); } catch { }
 
@@ -2351,6 +2374,28 @@ private void StopTelegramMirrorService()
     // По образцу StopPersistenceFlushLoop: чистим ссылку, т.к. сразу после Cancel
     // IsCompleted ещё false и guard в Start-методе счесть луп живым.
     _telegramMirrorTask = null;
+}
+
+// === Календарь: фоновые напоминания (за день до события) ===
+private void StartCalendarReminderService()
+{
+    if (_calendarReminderTask != null && !_calendarReminderTask.IsCompleted) return;
+    if (_calendarReminderService == null)
+    {
+        BotLogger.Warn(LogCategory.Boot, "[Calendar] ReminderService не создан — фоновые напоминания не запущены.");
+        return;
+    }
+    StopCalendarReminderService();
+    _calendarReminderCts = new CancellationTokenSource();
+    _calendarReminderTask = Task.Run(() => _calendarReminderService.RunAsync(_calendarReminderCts.Token));
+}
+
+private void StopCalendarReminderService()
+{
+    try { _calendarReminderCts?.Cancel(); } catch { }
+    try { _calendarReminderCts?.Dispose(); } catch { }
+    _calendarReminderCts = null;
+    _calendarReminderTask = null;
 }
 
 /// <summary>Цели зеркала по всем серверам: включённое зеркало + ТГ-данные + Discord-канал приёма.</summary>
@@ -3371,6 +3416,9 @@ private static BotUI? _ui;
 
                 // ✅ TG-mirror: фоновый long polling постов Telegram-канала.
                 StartTelegramMirrorService();
+
+                // ✅ Календарь: фоновые напоминания (за день до события, DM + TG).
+                StartCalendarReminderService();
 
                                 // Запускаем фоновый мониторинг (с обёрткой для логирования ошибок)
                                 _backgroundMonitoringCts?.Cancel();
@@ -6014,6 +6062,22 @@ await Task.CompletedTask;
                     await new VoiceChannelCommands().HandleLimitButtonAsync(component);
                     break;
 
+                case "cal_prev":
+                case "cal_next":
+                case "cal_today":
+                    if (_calendarCommands is not null)
+                        await _calendarCommands.HandleNavButtonAsync(component);
+                    else
+                        await component.RespondAsync("Модуль календаря недоступен.", ephemeral: true);
+                    break;
+
+                case "cal_sub":
+                    if (_calendarCommands is not null)
+                        await _calendarCommands.HandleSubButtonAsync(component);
+                    else
+                        await component.RespondAsync("Модуль календаря недоступен.", ephemeral: true);
+                    break;
+
                 default:
                     var cid = component.Data.CustomId;
                     if (_musicCommands is not null &&
@@ -6609,6 +6673,16 @@ private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessag
                         break;
                     case "event_notify":
                         await EventNotifyCommand(command);
+                        break;
+                    case "calendar":
+                        if (_calendarCommands is not null)
+                        {
+                            await _calendarCommands.HandleAsync(command);
+                        }
+                        else
+                        {
+                            await command.RespondAsync("Модуль календаря недоступен.", ephemeral: true);
+                        }
                         break;
                     case "bwonk":
                         // handled by BwonkCommand (subscribed handler)

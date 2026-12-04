@@ -505,6 +505,9 @@ new SlashCommandBuilder()
                         .AddChoice("личный",   "private")
                         .AddChoice("публичный","public")
                         .WithRequired(false)),
+
+                // === КАЛЕНДАРЬ СОБЫТИЙ СЕРВЕРА (/calendar, время UTC+3) ===
+                RPBot.Calendar.CalendarCommands.BuildCommand(),
             };
         }
     }
