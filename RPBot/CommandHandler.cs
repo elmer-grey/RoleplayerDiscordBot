@@ -527,6 +527,10 @@ new SlashCommandBuilder()
                         .AddChoice("публичный","public")
                         .WithRequired(false)),
 
+                // === КАЛЕНДАРЬ СОБЫТИЙ СЕРВЕРА (/calendar, время UTC+3) ===
+                // (вне SlashModuleRegistry: собирается статическим BuildCommand() в CalendarCommands)
+                RPBot.Calendar.CalendarCommands.BuildCommand(),
+
                                     // === МОДУЛИ (slash-реестр) ===
                                     // Новые команды добавляются не сюда, а отдельным ISlashCommandModule
                                     // и регистрируются в SlashModuleRegistry. Старые блоки выше со временем
