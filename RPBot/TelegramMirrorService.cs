@@ -103,6 +103,12 @@ namespace RPBot
         /// </summary>
         private readonly Func<TgPrivateMessage, Task>? _privateMessageHandler;
 
+        /// <summary>
+        /// Обработчик callback_query (нажатия inline-кнопок визарда в личке).
+        /// null — апдейты callback_query только подтверждаются offset'ом.
+        /// </summary>
+        private readonly Func<TgCallbackQuery, Task>? _callbackHandler;
+
         /// <summary>Личное сообщение боту из getUpdates (для визарда событий).</summary>
         public sealed class TgPrivateMessage
         {
@@ -118,6 +124,24 @@ namespace RPBot
             /// <summary>Токен бота, на котором пришёл апдейт (визарду нужен для ответов).</summary>
             public string Token { get; set; } = "";
         }
+
+        /// <summary>callback_query из getUpdates: нажатие inline-кнопки визарда в личке бота.</summary>
+        public sealed class TgCallbackQuery
+        {
+            public long UpdateId { get; set; }
+            public string CallbackId { get; set; } = "";
+            public long ChatId { get; set; }
+            public long AuthorId { get; set; }
+            public string? AuthorUsername { get; set; }
+            /// <summary>Сообщение с кнопкой, которую нажали.</summary>
+            public int MessageId { get; set; }
+            public string Data { get; set; } = "";
+            /// <summary>Токен бота, на котором пришёл апдейт (визарду нужен для ответов).</summary>
+            public string Token { get; set; } = "";
+        }
+
+        /// <summary>Кнопка inline-клавиатуры ТГ (текст + callback_data).</summary>
+        public sealed record TgInlineButton(string Text, string Data);
 
         /// <summary>Долгий опрос Telegram (официальный потолок 50 с).</summary>
         private const int TelegramLongPollTimeoutSeconds = 50;
@@ -162,9 +186,11 @@ namespace RPBot
 
         public TelegramMirrorService(DiscordSocketClient client, Func<IReadOnlyList<MirrorTarget>> targetsProvider,
             string? discordBotToken = null, HttpClient? httpClient = null,
-            Func<TgPrivateMessage, Task>? privateMessageHandler = null)
+            Func<TgPrivateMessage, Task>? privateMessageHandler = null,
+            Func<TgCallbackQuery, Task>? callbackHandler = null)
         {
             _privateMessageHandler = privateMessageHandler;
+            _callbackHandler = callbackHandler;
             _client = client ?? throw new ArgumentNullException(nameof(client));
             _targetsProvider = targetsProvider ?? throw new ArgumentNullException(nameof(targetsProvider));
             _discordBotToken = discordBotToken;
@@ -240,7 +266,7 @@ namespace RPBot
             var json = await GetUpdatesAsync(token, offset, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json)) return;
 
-            var posts = ParseUpdates(json, out var privateMessages, out var allMaxUpdateId);
+            var posts = ParseUpdates(json, out var privateMessages, out var allMaxUpdateId, out var callbackQueries);
 
             // Личные сообщения боту (визард событий): сначала обрабатываем, потом
             // единым offset'ом подтверждаем всё (channel_post + message + прочее).
@@ -254,6 +280,21 @@ namespace RPBot
                     {
                         BotLogger.Error(LogCategory.System,
                             $"[tg_mirror] private-message handler failed chat={pm.ChatId} user={pm.AuthorId}: {ex.GetType().Name}: {ex.Message}");
+                    }
+                }
+            }
+
+            // Нажатия inline-кнопок визарда.
+            if (callbackQueries.Count > 0 && _callbackHandler != null)
+            {
+                foreach (var cbq in callbackQueries)
+                {
+                    cbq.Token = token;
+                    try { await _callbackHandler(cbq).ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Error(LogCategory.System,
+                            $"[tg_mirror] callback handler failed chat={cbq.ChatId} user={cbq.AuthorId}: {ex.GetType().Name}: {ex.Message}");
                     }
                 }
             }
@@ -1011,18 +1052,24 @@ namespace RPBot
 
         /// <summary>Разбор ответа getUpdates: channel_post + message (private) для визарда.</summary>
         public static List<TgChannelPost> ParseChannelPosts(string json)
-        => ParseUpdates(json, out _, out _);
+        {
+            var posts = ParseUpdates(json, out _, out _, out _);
+            return posts;
+        }
 
         /// <summary>
         /// Полный разбор ответа getUpdates. Возвращает канал-посты для зеркала;
         /// <paramref name="privateMessages"/> — личные сообщения боту (chat.type=private)
-        /// для визарда событий; <paramref name="maxUpdateId"/> — максимальный update_id
+        /// для визарда событий; <paramref name="callbackQueries"/> — нажатия inline-кнопок
+        /// визарда; <paramref name="maxUpdateId"/> — максимальный update_id
         /// среди ВСЕХ разобранных апдейтов (для смещения offset'а).
         /// </summary>
-        public static List<TgChannelPost> ParseUpdates(string json, out List<TgPrivateMessage> privateMessages, out long maxUpdateId)
+        public static List<TgChannelPost> ParseUpdates(string json, out List<TgPrivateMessage> privateMessages,
+            out long maxUpdateId, out List<TgCallbackQuery> callbackQueries)
         {
             var result = new List<TgChannelPost>();
             privateMessages = new List<TgPrivateMessage>();
+            callbackQueries = new List<TgCallbackQuery>();
             maxUpdateId = -1;
             if (string.IsNullOrWhiteSpace(json)) return result;
             using var doc = JsonDocument.Parse(json);
@@ -1067,6 +1114,30 @@ namespace RPBot
                     if (msgEl.TryGetProperty("photo", out var pmPhoto) && pmPhoto.ValueKind == JsonValueKind.Array)
                         pm.PhotoFileId = ExtractLargestPhotoFileId(pmPhoto);
                     privateMessages.Add(pm);
+                    continue;
+                }
+
+                // Апдейты визарда: callback_query (inline-кнопки).
+                if (update.TryGetProperty("callback_query", out var cbqEl)
+                    && cbqEl.ValueKind == JsonValueKind.Object)
+                {
+                    var cbq = new TgCallbackQuery { UpdateId = updIdRead ? updIdVal : 0 };
+                    if (cbqEl.TryGetProperty("id", out var cbId) && cbId.ValueKind == JsonValueKind.String)
+                        cbq.CallbackId = cbId.GetString() ?? "";
+                    if (cbqEl.TryGetProperty("data", out var cbData) && cbData.ValueKind == JsonValueKind.String)
+                        cbq.Data = cbData.GetString() ?? "";
+                    if (cbqEl.TryGetProperty("from", out var cbFrom))
+                    {
+                        if (cbFrom.TryGetProperty("id", out var cbFromId)) cbq.AuthorId = cbFromId.GetInt64();
+                        if (cbFrom.TryGetProperty("username", out var cbUn)) cbq.AuthorUsername = cbUn.GetString();
+                    }
+                    if (cbqEl.TryGetProperty("message", out var cbMsg) && cbMsg.ValueKind == JsonValueKind.Object)
+                    {
+                        if (cbMsg.TryGetProperty("message_id", out var cbMid)) cbq.MessageId = cbMid.GetInt32();
+                        if (cbMsg.TryGetProperty("chat", out var cbChat) && cbChat.TryGetProperty("id", out var cbChatId))
+                            cbq.ChatId = cbChatId.GetInt64();
+                    }
+                    callbackQueries.Add(cbq);
                     continue;
                 }
 
@@ -1191,9 +1262,10 @@ namespace RPBot
                 ["timeout"] = TelegramLongPollTimeoutSeconds.ToString(),
                 // Правки постов приходят отдельным типом апдейта edited_channel_post —
                 // без них в подписке EditMirrorAsync недостижим. message — личные
-                // сообщения боту (визард событий); поллер один на токен, второй
-                // getUpdates с тем же токеном вернёт 409.
-                ["allowed_updates"] = "[\"channel_post\",\"edited_channel_post\",\"message\"]",
+                // сообщения боту (визард событий); callback_query — нажатия его
+                // inline-кнопок. Поллер один на токен, второй getUpdates с тем же
+                // токеном вернёт 409.
+                ["allowed_updates"] = "[\"channel_post\",\"edited_channel_post\",\"message\",\"callback_query\"]",
             };
             var json = await PostTelegramAsync(token, "getUpdates", args, ct).ConfigureAwait(false);
             if (json == null) return null;
@@ -1303,6 +1375,122 @@ namespace RPBot
             if (json != null && json.Contains("\"ok\":true")) return true;
             BotLogger.Warn(LogCategory.System, $"[tg_wizard] sendMessage в личку chat={chatId} не удался: {(json ?? "null")}");
             return false;
+        }
+
+        /// <summary>
+        /// Отправить текст в личку с inline-клавиатурой; возвращает message_id при успехе (для правок).
+        /// </summary>
+        public async Task<long> SendPrivateKeyboardAsync(string token, long chatId, string text,
+            IReadOnlyList<IReadOnlyList<TgInlineButton>> rows, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0) return 0;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["text"] = text,
+                ["parse_mode"] = "HTML",
+                ["reply_markup"] = BuildTgInlineKeyboardJson(rows),
+            };
+            var json = await PostTelegramAsync(token, "sendMessage", args, ct).ConfigureAwait(false);
+            long messageId = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(json ?? "{}");
+                if (doc.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("message_id", out var midEl))
+                    messageId = midEl.GetInt64();
+            }
+            catch { }
+            if (json != null && json.Contains("\"ok\":true")) return messageId;
+            BotLogger.Warn(LogCategory.System, $"[tg_wizard] sendMessage+keyboard chat={chatId} не удался: {(json ?? "null")}");
+            return 0;
+        }
+
+        /// <summary>Правка текста и клавиатуры ранее отправленного сообщения (перерисовка экрана визарда).</summary>
+        public async Task<bool> EditPrivateMessageAsync(string token, long chatId, int messageId, string text,
+            IReadOnlyList<IReadOnlyList<TgInlineButton>> rows, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0 || messageId == 0) return false;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["message_id"] = messageId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["text"] = text,
+                ["parse_mode"] = "HTML",
+                ["reply_markup"] = BuildTgInlineKeyboardJson(rows),
+            };
+            var json = await PostTelegramAsync(token, "editMessageText", args, ct).ConfigureAwait(false);
+            if (json != null && json.Contains("\"ok\":true")) return true;
+            BotLogger.Warn(LogCategory.System,
+                $"[tg_wizard] editMessageText chat={chatId} msg={messageId} не удался: {(json ?? "null")}");
+            return false;
+        }
+
+        /// <summary>Ответ на нажатие кнопки: убирает «часики» у кнопки и может показать тост.</summary>
+        public async Task<bool> AnswerCallbackAsync(string token, string callbackId, string? toast = null, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || callbackId.Length == 0) return false;
+            var args = new Dictionary<string, string> { ["callback_query_id"] = callbackId };
+            if (!string.IsNullOrEmpty(toast)) args["text"] = toast;
+            var json = await PostTelegramAsync(token, "answerCallbackQuery", args, ct).ConfigureAwait(false);
+            return json != null && json.Contains("\"ok\":true");
+        }
+
+        /// <summary>Удалить сообщение визарда (закрытие сессии/дубля).</summary>
+        public async Task<bool> DeletePrivateMessageAsync(string token, long chatId, int messageId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0 || messageId == 0) return false;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["message_id"] = messageId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            };
+            var json = await PostTelegramAsync(token, "deleteMessage", args, ct).ConfigureAwait(false);
+            return json != null && json.Contains("\"ok\":true");
+        }
+
+        /// <summary>Сборка reply_markup (inline_keyboard) для sendMessage/editMessageText.</summary>
+        public static string BuildTgInlineKeyboardJson(IReadOnlyList<IReadOnlyList<TgInlineButton>> rows)
+        {
+            var sb = new StringBuilder("{\"inline_keyboard\":[");
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('[');
+                for (var j = 0; j < rows[i].Count; j++)
+                {
+                    if (j > 0) sb.Append(',');
+                    var t = TgJsonEscape(rows[i][j].Text);
+                    var d = TgJsonEscape(rows[i][j].Data);
+                    sb.Append("{\"text\":\"").Append(t).Append("\",\"callback_data\":\"").Append(d).Append("\"}");
+                }
+                sb.Append(']');
+            }
+            return sb.Append("]}").ToString();
+        }
+
+        /// <summary>JSON-экранирование строки для reply_markup: HTML-сущности там литеральны (в отличие от parse_mode=HTML).</summary>
+        private static string TgJsonEscape(string value)
+        {
+            if (value.Length == 0) return value;
+            var sb = new StringBuilder(value.Length + 8);
+            foreach (var c in value)
+            {
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
 
         /// <summary>Читаем сохранённые offset-ы (по хэшу токена, чтобы не хранить секреты).</summary>

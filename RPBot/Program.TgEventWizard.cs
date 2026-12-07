@@ -12,99 +12,113 @@ using System.Threading.Tasks;
 namespace RPBot
 {
     /// <summary>
-    /// Визард создания Discord-событий из Telegram-лички (partial Program).
+    /// Интерактивный визард создания Discord-событий из Telegram-лички (partial Program).
     /// <para>
-    /// Мастер из whitelist'а <c>tg_event_wizard_users</c> пишет боту в личку ТГ «паспорт» события:
-    /// фото (обложка; можно пропустить) + текст:
-    /// <code>
-    /// Название: ...
-    /// Описание: ... (многострочное, до следующего поля)
-    /// Мастер: &lt;discord_id&gt; | @&lt;tg_username&gt;
-    /// Дата: 14.12.2025 | 2025-12-14
-    /// Время: 18:00
-    /// Место: ... (необязательно; пусто — событие без места)
-    /// </code>
-    /// Бот создаёт GuildScheduledEvent (External, приватное для членов сервера) в Discord;
-    /// анонс/напоминания уходят штатно, а автор события подменяется на мастера:
-    /// EvCreatorOverrideId в EventAnnouncementStore, поле «👤 Мастер» в анонсе перерисовывается.
-    /// Авторство в ТГ определяется по username-паре «discord_id:@tg_username» из whitelist'а.
+    /// Мастер из whitelist'а <c>tg_event_wizard_users</c> начинает сессию командой
+    /// «/событие» (или «/event») в личке бота. Дальше — экран с inline-кнопками:
+    /// по очереди заполняются Название, Описание, Мастер (кнопки), Дата и Время
+    /// (кнопки быстрого выбора или текстом), Место — строго выбор голосовой комнаты
+    /// кнопками. Нажатие «Создать» показывает список будущих событий сервера
+    /// («занятость»), при наложении в той же комнате ±2 часа — отдельный экран
+    /// подтверждения. Событие создаётся типом Voice с выбранной комнатой; анонс,
+    /// напоминания и подмена автора (EvCreatorOverrideId + перерисовка «👤 Мастер»)
+    /// работают штатно. Обложка — необязательное фото, присланное во время сессии.
     /// </para>
     /// </summary>
     public partial class Program
     {
         // ======================= Типы визарда =======================
 
-        /// <summary>Черновик события визарда: накапливается между сообщениями мастера в ТГ.</summary>
-        private sealed class TgEventDraft
+        private enum TgWizAwait { None, Name, Desc, Date, Time }
+
+        private enum TgWizScreen { Main, Master, Place, Date, Time, Busy, CreateWarn }
+
+        /// <summary>Сессия визанда: один черновик события на ТГ-чат.</summary>
+        private sealed class TgWizSession
         {
             public ulong GuildId { get; set; }
+            /// <summary>ТГ-юзер, которому принадлежит сессия (чужие нажатия отсекаются).</summary>
+            public long AuthorTgId { get; set; }
+            public string AuthorUsername { get; set; } = "";
+            /// <summary>Экранное сообщение с inline-клавиатурой (перерисовывается editMessageText).</summary>
+            public int ScreenMessageId { get; set; }
+            public string Name { get; set; } = "";
+            public string Desc { get; set; } = "";
+            public ulong MasterId { get; set; }
+            public string MasterName { get; set; } = "";
+            public ulong ChannelId { get; set; }
+            public string ChannelName { get; set; } = "";
+            /// <summary>Дата начала (00:00, Kind Unspecified, UTC+3); время задаётся отдельно.</summary>
+            public DateTime? DateLocal { get; set; }
+            public TimeSpan? TimeOfDay { get; set; }
             public string? PhotoFileId { get; set; }
+            public TgWizAwait Await { get; set; } = TgWizAwait.None;
+            public TgWizScreen Screen { get; set; } = TgWizScreen.Main;
+            /// <summary>Текст последнего экрана (дедуп editMessageText — ТГ отвечает 400 на идентичную правку).</summary>
+            public string LastScreen { get; set; } = "";
+            public int MasterPage { get; set; }
+            public int PlacePage { get; set; }
             public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
         }
 
-        /// <summary>Результат разбора паспорта из текста сообщения.</summary>
-        private sealed class TgEventPassport
-        {
-            public string Name = "";
-            public string Description = "";
-            public string Master = "";
-            public string Date = "";
-            public string Time = "";
-            public string Place = "";
-        }
+        // ======================= Константы =======================
 
-        /// <summary>Результат разрешения мастера из паспорт-спецификации.</summary>
-        private sealed class TgWizardMasterResult
-        {
-            public ulong MasterId;
-            public string DisplayName = "";
-            public string? Error;
-        }
+        private const int TgWizSessionTtlHours = 24;
+        private const int TgWizNameMaxLen = 100;
+        private const int TgWizDescMaxLen = 1000;
+        private const int TgWizMaxHorizonDays = 365;
+        /// <summary>Кнопок-выборов (мастера/комнаты) на страницу.</summary>
+        private const int TgWizChoicesPerPage = 8;
 
-        /// <summary>Результат валидации даты/времени паспорта.</summary>
-        private sealed class TgWizardTimingResult
-        {
-            public DateTime StartLocal;
-            public string Formatted = "";
-            public string? Error;
-        }
+        private const string TgWizStartHint =
+            "Здесь я помогу создать событие на сервере Discord.\n\n" +
+            "Отправьте <code>/событие</code> — я покажу форму с кнопками: название, описание, " +
+            "мастер, дата, время, место (голосовая комната) и необязательная обложка.\n\n" +
+            "Заново начать: /событие   •   Отменить: /отмена";
 
-        // ======================== Хранение черновиков ========================
+        // callback_data-коды (лимит ТГ — 64 байта на кнопку):
+        private const string TgWizCbBack = "w:back";
+        private const string TgWizCbName = "w:f_name";
+        private const string TgWizCbDesc = "w:f_desc";
+        private const string TgWizCbMaster = "w:f_master";
+        private const string TgWizCbDate = "w:f_date";
+        private const string TgWizCbTime = "w:f_time";
+        private const string TgWizCbDateToday = "w:f_date_today";
+        private const string TgWizCbDateTomorrow = "w:f_date_tmrw";
+        private const string TgWizCbPlace = "w:f_place";
+        private const string TgWizCbCover = "w:f_cover";
+        private const string TgWizCbRmCover = "w:rm_photo";
+        private const string TgWizCbBusy = "w:busy";
+        private const string TgWizCbCreate = "w:create";
+        private const string TgWizCbCreateYes = "w:create_yes";
+        private const string TgWizCbCancel = "w:cancel";
+        private const string TgWizCbMasterPrev = "w:mp_rev";
+        private const string TgWizCbMasterNext = "w:mp_fwd";
+        private const string TgWizCbPlacePrev = "w:vp_rev";
+        private const string TgWizCbPlaceNext = "w:vp_fwd";
+        private const string TgWizCbDateTyped = "w:f_date_txt";
+        private const string TgWizCbTimeTyped = "w:f_time_txt";
+        private const string TgWizCbMasterPrefix = "wm:";
+        private const string TgWizCbPlacePrefix = "wv:";
+        private const string TgWizCbTimePrefix = "wt:";
 
-        private readonly object _tgEventWizardLock = new();
-        /// <summary>Черновики по ключу tg chatId (только из поллер-потока + лок).</summary>
-        private readonly Dictionary<long, TgEventDraft> _tgEventWizardDrafts = new();
+        // ======================== Хранение сессий ========================
 
-        private const int TgEventDraftTtlHours = 24;
-        private const int TgEventNameMaxLen = 100;
-        private const int TgEventDescMaxLen = 1000;
-        private const int TgEventPlaceMaxLen = 100;
-        private const int TgEventMaxHorizonDays = 365;
+        private readonly object _tgWizLock = new();
+        /// <summary>Сессии визанда по ключу ТГ-чата (только поллер-поток + лок).</summary>
+        private readonly Dictionary<long, TgWizSession> _tgWizSessions = new();
 
-        private const string TgWizardPassportTemplate =
-            "Название: ...\n" +
-            "Описание: ... (необязательно)\n" +
-            "Мастер: <discord_id> или @<tg_username>\n" +
-            "Дата: 14.12.2025 (или 2025-12-14)\n" +
-            "Время: 18:00\n" +
-            "Место: ... (необязательно)";
-
-        // ======================== Входная точка: личка ТГ → визард ========================
+        // ======================== Входная точка: личка ТГ ========================
 
         /// <summary>
         /// Обработчик личных ТГ-сообщений (поллер зеркала пробрасывает сюда).
-        /// Фото → в черновик (обложка). Текст с паспортом → создание события.
+        /// Ввод текстом работает только при ожидании поля (Await != None); прочее — подсказка.
         /// Не-whitelist'енный автор → тихо игнор.
         /// </summary>
         private async Task HandleTgEventWizardPrivateMessageAsync(TelegramMirrorService.TgPrivateMessage pm)
         {
-            var (guildId, cfg) = ResolveTgEventWizardGuild(pm);
-            if (cfg == null)
-            {
-                BotLogger.Info(LogCategory.System,
-                    $"[tg_wizard] автор chat={pm.ChatId} user={pm.AuthorId} (@{pm.AuthorUsername ?? "-"}) не в whitelist'е визарда — игнор");
-                return;
-            }
+            var (guildId, cfg) = ResolveTgWizWhitelistAuthor(pm.AuthorUsername);
+            if (cfg == null) return;
 
             var svc = _telegramMirrorService;
             if (svc == null)
@@ -113,156 +127,370 @@ namespace RPBot
                 return;
             }
 
-            PruneTgEventDrafts();
+            var session = TryGetTgWizSession(pm.ChatId);
 
-            // Фото (с caption или без) → в черновик как обложка.
-            var hasPhoto = false;
-            if (!string.IsNullOrWhiteSpace(pm.PhotoFileId))
+            // Обложка: фото приходит вне зависимости от экрана.
+            if (!string.IsNullOrWhiteSpace(pm.PhotoFileId) && session != null)
             {
-                lock (_tgEventWizardLock)
+                session.PhotoFileId = pm.PhotoFileId;
+                if (session.Await == TgWizAwait.None && session.Screen == TgWizScreen.Main)
                 {
-                    _tgEventWizardDrafts.TryGetValue(pm.ChatId, out var d);
-                    d ??= new TgEventDraft();
-                    d.GuildId = guildId;
-                    d.PhotoFileId = pm.PhotoFileId;
-                    d.CreatedAtUtc = DateTime.UtcNow;
-                    _tgEventWizardDrafts[pm.ChatId] = d;
+                    await TgWizShowMainAsync(svc, pm.Token, pm.ChatId, session,
+                        append: "🖼 Обложка сохранена.\n");
+                    return;
                 }
-                hasPhoto = true;
             }
 
             var text = (pm.Text ?? "").Trim();
-            if (text.Length == 0)
+            if (text.Length == 0) return;
+
+            if (IsTgWizCancelCommand(text))
             {
-                if (hasPhoto)
+                if (session == null) return;
+                await CancelTgWizAsync(svc, pm.Token, pm.ChatId, session);
+                return;
+            }
+
+            if (IsTgWizStartCommand(text))
+            {
+                if (session != null)
                 {
-                    await SendTgWizardTextAsync(svc, pm,
-                        "📷 Обложка сохранена. Теперь пришли паспорт события одним сообщением:\n\n"
-                        + TgWizardPassportTemplate);
+                    // Повторный /событие — просто показать текущий экран, черновик не сбрасываем.
+                    await TgWizRedrawAsync(svc, pm.Token, pm.ChatId, session);
+                    return;
+                }
+                session = CreateTgWizSession(guildId, pm);
+                var sent = await svc.SendPrivateKeyboardAsync(pm.Token, pm.ChatId,
+                    TgWizBuildMainText(session, null), TgWizMainButtons(session));
+                lock (_tgWizLock)
+                {
+                    if (sent != 0)
+                    {
+                        session.ScreenMessageId = (int)sent;
+                        session.LastScreen = TgWizBuildMainText(session, null);
+                    }
+                    // Сообщение не уходит (лимиты/ошибки ТГ) — сессию сохраняем всё равно:
+                    // повторный /событие перерисует экран.
+                    _tgWizSessions[pm.ChatId] = session;
                 }
                 return;
             }
 
-            // Паспорт из текста (caption с фото тоже попадает сюда — обложка уже в черновике).
-            var p = ParseTgEventPassport(text);
-            if (p == null)
+            if (session == null)
             {
-                await SendTgWizardTextAsync(svc, pm,
-                    "Не удалось распознать паспорт события — он должен начинаться со строки «Название:».\n\nШаблон:\n"
-                    + TgWizardPassportTemplate);
+                await SendTgWizTextAsync(svc, pm.Token, pm.ChatId, TgWizStartHint);
                 return;
             }
 
-            var missing = new List<string>();
-            if (p.Name.Length == 0) missing.Add("Название");
-            if (p.Master.Length == 0) missing.Add("Мастер");
-            if (p.Date.Length == 0) missing.Add("Дата");
-            if (p.Time.Length == 0) missing.Add("Время");
-            if (missing.Count > 0)
+            if (IsTgWizBackCommand(text))
             {
-                await SendTgWizardTextAsync(svc, pm,
-                    "Не хватает обязательных полей: " + string.Join(", ", missing) + ".\n\nШаблон:\n"
-                    + TgWizardPassportTemplate);
+                session.Await = TgWizAwait.None;
+                await TgWizGoMainAsync(svc, pm.Token, pm.ChatId, session);
                 return;
             }
 
-            var timing = ValidateTgWizardTiming(p.Date, p.Time);
-            if (timing.Error != null)
+            if (session.Await == TgWizAwait.None)
             {
-                await SendTgWizardTextAsync(svc, pm, "❌ " + timing.Error);
+                await SendTgWizTextAsync(svc, pm.Token, pm.ChatId,
+                    "Сейчас ввод текстом не нужен — заполняйте кнопками под сообщением. (Отменить: /отмена)");
                 return;
             }
 
-            var guild = _client!.GetGuild(guildId);
-            if (guild == null)
+            switch (session.Await)
             {
-                await SendTgWizardTextAsync(svc, pm, "❌ Сервер Discord недоступен для бота — попробуйте позже.");
+                case TgWizAwait.Name:
+                    if (text.Length == 0)
+                    {
+                        await SendTgWizTextAsync(svc, pm.Token, pm.ChatId, "Название не может быть пустым.");
+                        return;
+                    }
+                    session.Name = CutTgWizText(text, TgWizNameMaxLen);
+                    session.Await = TgWizAwait.None;
+                    await TgWizGoMainAsync(svc, pm.Token, pm.ChatId, session);
+                    return;
+
+                case TgWizAwait.Desc:
+                    session.Desc = CutTgWizText(text, TgWizDescMaxLen);
+                    session.Await = TgWizAwait.None;
+                    await TgWizGoMainAsync(svc, pm.Token, pm.ChatId, session);
+                    return;
+
+                case TgWizAwait.Date:
+                    await TgWizAcceptTypedDateAsync(svc, pm.Token, pm.ChatId, session, text);
+                    return;
+
+                case TgWizAwait.Time:
+                    await TgWizAcceptTypedTimeAsync(svc, pm.Token, pm.ChatId, session, text);
+                    return;
+            }
+        }
+
+        // ======================== Входная точка: колбэки ========================
+
+        /// <summary>Обработчик нажатий inline-кнопок визарда в ТГ-личке.</summary>
+        private async Task HandleTgEventWizardCallbackAsync(TelegramMirrorService.TgCallbackQuery cbq)
+        {
+            var (guildId, cfg) = ResolveTgWizWhitelistAuthor(cbq.AuthorUsername);
+            if (cfg == null) return;
+
+            var svc = _telegramMirrorService;
+            if (svc == null) return;
+
+            var session = TryGetTgWizSession(cbq.ChatId);
+            if (session == null || session.ScreenMessageId != cbq.MessageId)
+            {
+                await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "Сессия устарела. Отправьте /событие");
+                return;
+            }
+            if (session.AuthorTgId != cbq.AuthorId)
+            {
+                await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "Это чужая сессия.");
                 return;
             }
 
-            var master = ResolveTgWizardMaster(guild, cfg, p.Master);
-            if (master.Error != null)
+            await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId);
+
+            if (cbq.Data == TgWizCbCancel)
             {
-                await SendTgWizardTextAsync(svc, pm, "❌ " + master.Error);
+                await CancelTgWizAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbBack)
+            {
+                session.Await = TgWizAwait.None;
+                await TgWizGoMainAsync(svc, cbq.Token, cbq.ChatId, session);
                 return;
             }
 
-            // Обложка из черновика (или из caption этого же сообщения).
-            string? photoFileId;
-            lock (_tgEventWizardLock)
+            if (cbq.Data == TgWizCbName)
             {
-                photoFileId = _tgEventWizardDrafts.TryGetValue(pm.ChatId, out var d) ? d.PhotoFileId : null;
+                session.Await = TgWizAwait.Name;
+                await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                    TgWizPromptText(session, "название события", TgWizNameMaxLen),
+                    TgWizPromptButtons());
+                return;
+            }
+            if (cbq.Data == TgWizCbDesc)
+            {
+                session.Await = TgWizAwait.Desc;
+                await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                    TgWizPromptText(session, "описание (многострочное)", TgWizDescMaxLen),
+                    TgWizPromptButtons());
+                return;
+            }
+            if (cbq.Data == TgWizCbDateTyped)
+            {
+                session.Await = TgWizAwait.Date;
+                session.Screen = TgWizScreen.Date;
+                await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                    TgWizPromptText(session, "дату в формате ДД.ММ.ГГГГ", 0, dateStr: session.DateLocal?.ToString("dd.MM.yyyy")),
+                    TgWizPromptButtons());
+                return;
+            }
+            if (cbq.Data == TgWizCbTimeTyped)
+            {
+                session.Await = TgWizAwait.Time;
+                session.Screen = TgWizScreen.Time;
+                await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                    TgWizPromptText(session, "время в формате ЧЧ:ММ", 0, timeStr: TgWizTimeStr(session.TimeOfDay)),
+                    TgWizPromptButtons());
+                return;
+            }
+            if (cbq.Data == TgWizCbMaster)
+            {
+                session.MasterPage = 0;
+                session.Screen = TgWizScreen.Master;
+                await TgWizShowMasterListAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbDate)
+            {
+                session.Await = TgWizAwait.Date;
+                session.Screen = TgWizScreen.Date;
+                await TgWizShowDateScreenAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbDateToday || cbq.Data == TgWizCbDateTomorrow)
+            {
+                var day = RPBot.Calendar.CalendarTime.NowLocal().Date
+                    + (cbq.Data == TgWizCbDateToday ? TimeSpan.Zero : TimeSpan.FromDays(1));
+                await TgWizAcceptDateYMDAsync(svc, cbq.Token, cbq.ChatId, session, day);
+                return;
+            }
+            if (cbq.Data == TgWizCbTime)
+            {
+                session.Await = TgWizAwait.Time;
+                session.Screen = TgWizScreen.Time;
+                await TgWizShowTimeScreenAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data.StartsWith(TgWizCbTimePrefix, StringComparison.Ordinal))
+            {
+                await TgWizAcceptTypedTimeAsync(svc, cbq.Token, cbq.ChatId, session,
+                    cbq.Data[TgWizCbTimePrefix.Length..]);
+                return;
+            }
+            if (cbq.Data == TgWizCbPlace)
+            {
+                session.PlacePage = 0;
+                session.Screen = TgWizScreen.Place;
+                await TgWizShowPlaceListAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbCover)
+            {
+                await SendTgWizTextAsync(svc, cbq.Token, cbq.ChatId,
+                    "Пришлите фото следующим сообщением — оно станет обложкой события. Можно пропустить.");
+                return;
+            }
+            if (cbq.Data == TgWizCbRmCover)
+            {
+                session.PhotoFileId = null;
+                await TgWizGoMainAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbBusy)
+            {
+                session.Screen = TgWizScreen.Busy;
+                await TgWizShowBusyScreenAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbCreate)
+            {
+                await TgWizHandleCreatePressedAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbCreateYes)
+            {
+                await TryTgWizCreateAndFinishAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
             }
 
-            var name = CutTgWizardText(p.Name, TgEventNameMaxLen);
-            var desc = CutTgWizardText(p.Description, TgEventDescMaxLen);
-            var place = CutTgWizardText(p.Place, TgEventPlaceMaxLen);
+            if (cbq.Data == TgWizCbMasterPrev || cbq.Data == TgWizCbMasterNext)
+            {
+                var masters = CollectTgWizMasters(guildId, cfg);
+                if (masters.Count == 0)
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "Мастера не найдены.");
+                    return;
+                }
+                var pages = Math.Max(1, (int)Math.Ceiling(masters.Count / (double)TgWizChoicesPerPage));
+                session.MasterPage = cbq.Data == TgWizCbMasterPrev
+                    ? (session.MasterPage - 1 + pages) % pages
+                    : (session.MasterPage + 1) % pages;
+                await TgWizShowMasterListAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbPlacePrev || cbq.Data == TgWizCbPlaceNext)
+            {
+                var guild = _client?.GetGuild(guildId);
+                if (guild == null) return;
+                var rooms = guild.VoiceChannels
+                    .OrderBy(c => c.Position).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                if (rooms.Count == 0)
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "На сервере нет голосовых комнат.");
+                    return;
+                }
+                var pages = Math.Max(1, (int)Math.Ceiling(rooms.Count / (double)TgWizChoicesPerPage));
+                session.PlacePage = cbq.Data == TgWizCbPlacePrev
+                    ? (session.PlacePage - 1 + pages) % pages
+                    : (session.PlacePage + 1) % pages;
+                await TgWizShowPlaceListAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data.StartsWith(TgWizCbMasterPrefix, StringComparison.Ordinal))
+            {
+                if (!ulong.TryParse(cbq.Data[TgWizCbMasterPrefix.Length..], out var masterId))
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "Не понял выбор мастера.");
+                    return;
+                }
+                var masters = CollectTgWizMasters(guildId, cfg);
+                var pick = masters.FirstOrDefault(m => m.Id == masterId);
+                if (pick == null)
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId,
+                        "Кандидат недоступен — обновите список.");
+                    await TgWizShowMasterListAsync(svc, cbq.Token, cbq.ChatId, session);
+                    return;
+                }
+                session.MasterId = pick.Id;
+                session.MasterName = pick.DisplayName;
+                await TgWizGoMainAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data.StartsWith(TgWizCbPlacePrefix, StringComparison.Ordinal))
+            {
+                if (!ulong.TryParse(cbq.Data[TgWizCbPlacePrefix.Length..], out var channelId))
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId, "Не понял выбор комнаты.");
+                    return;
+                }
+                var guild = _client?.GetGuild(guildId);
+                var channel = guild?.GetVoiceChannel(channelId);
+                if (channel == null)
+                {
+                    await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId,
+                        "Комната недоступна — возможно, удалена. Обновите список.");
+                    await TgWizShowPlaceListAsync(svc, cbq.Token, cbq.ChatId, session);
+                    return;
+                }
+                session.ChannelId = channel.Id;
+                session.ChannelName = channel.Name;
+                await TgWizGoMainAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
 
-            IGuildScheduledEvent ev;
+            // Неизвестный код — просто тост.
+            await svc.AnswerCallbackAsync(cbq.Token, cbq.CallbackId);
+        }
+
+        // ======================== Команды, утилиты ========================
+
+        private static bool IsTgWizStartCommand(string text)
+        {
+            var t = text.Trim().TrimStart('/').ToLowerInvariant();
+            return t is "событие" or "event" or "start" or "старт";
+        }
+
+        private static bool IsTgWizCancelCommand(string text)
+        {
+            var t = text.Trim().TrimStart('/').ToLowerInvariant();
+            return t is "отмена" or "cancel" or "стоп" or "stop";
+        }
+
+        private static bool IsTgWizBackCommand(string text)
+        {
+            var t = text.Trim().TrimStart('/').ToLowerInvariant();
+            return t is "назад" or "back" or "н" or "b";
+        }
+
+        private static string CutTgWizText(string value, int maxLen)
+            => value.Length <= maxLen ? value : value[..maxLen];
+
+        private static async Task SendTgWizTextAsync(TelegramMirrorService svc, string token, long chatId, string text)
+        {
             try
             {
-                var startUtc = new DateTimeOffset(
-                    DateTime.SpecifyKind(timing.StartLocal, DateTimeKind.Unspecified),
-                    RPBot.Calendar.CalendarConst.ZoneOffset);
-
-                var coverStream = photoFileId == null
-                    ? null
-                    : await svc.DownloadPhotoToStreamAsync(pm.Token, photoFileId);
-                if (photoFileId != null && coverStream == null)
-                {
-                    BotLogger.Warn(LogCategory.System,
-                        $"[tg_wizard] обложка не скачалась file_id={photoFileId} — событие создаётся без обложки");
-                }
-
-                if (coverStream != null)
-                {
-                    using (coverStream)
-                    {
-                        ev = await guild.CreateEventAsync(
-                            name, startUtc, GuildScheduledEventType.External, GuildScheduledEventPrivacyLevel.Private,
-                            string.IsNullOrEmpty(desc) ? null : desc,
-                            endTime: null, channelId: null, location: string.IsNullOrEmpty(place) ? null : place,
-                            coverImage: new Image(coverStream));
-                    }
-                }
-                else
-                {
-                    ev = await guild.CreateEventAsync(
-                        name, startUtc, GuildScheduledEventType.External, GuildScheduledEventPrivacyLevel.Private,
-                        string.IsNullOrEmpty(desc) ? null : desc,
-                        endTime: null, channelId: null, location: string.IsNullOrEmpty(place) ? null : place);
-                }
+                await svc.SendPrivateTextAsync(token, chatId, text);
             }
             catch (Exception ex)
             {
                 BotLogger.Error(LogCategory.System,
-                    $"[tg_wizard] создание события не удалось guild={guildId}: {ex.GetType().Name}: {ex.Message}");
-                await SendTgWizardTextAsync(svc, pm, "❌ Discord не принял событие: " + ex.Message);
-                return;
+                    $"[tg_wizard] sendMessage error chat={chatId}: {ex.GetType().Name}: {ex.Message}");
             }
-
-            // Событие создано — черновик больше не нужен.
-            lock (_tgEventWizardLock) _tgEventWizardDrafts.Remove(pm.ChatId);
-
-            // Подмена автора в store-анонсов + перерисовка поля «Мастер» после отправки анонса.
-            _ = Task.Run(() => TryApplyTgWizardOverrideAsync(guildId, ev.Id, master.MasterId));
-
-            var link = $"https://discord.com/events/{guildId}/{ev.Id}";
-            await SendTgWizardTextAsync(svc, pm,
-                $"✅ Событие создано: «{name}»\n📅 {timing.Formatted}\n👤 Мастер: {master.DisplayName}\n🔗 {link}");
-            BotLogger.Info(LogCategory.System,
-                $"[tg_wizard] событие создано guild={guildId} event={ev.Id} master={master.MasterId} from chat={pm.ChatId}");
         }
 
         // ======================== Whitelist-резолв ========================
 
         /// <summary>
-        /// Гильдия + конфиг, где автор pm попадает в whitelist визарда по username-паре
-        /// «discord_id:@tg_username» (у ТГ-аккаунта должен быть username). Без совпадения — null.
+        /// Гильдия + конфиг, где автор попадает в whitelist визарда по username-паре
+        /// «discord_id:@tg_username». Требуется username у ТГ-аккаунта. Без совпадения — null.
         /// </summary>
-        private (ulong GuildId, ServerConfig? Cfg) ResolveTgEventWizardGuild(TelegramMirrorService.TgPrivateMessage pm)
+        private (ulong GuildId, ServerConfig? Cfg) ResolveTgWizWhitelistAuthor(string? authorUsername)
         {
-            var authorName = (pm.AuthorUsername ?? "").Trim().TrimStart('@');
+            var authorName = (authorUsername ?? "").Trim().TrimStart('@');
             if (authorName.Length == 0) return (0, null);
 
             var snapshot = _serverConfigs;
@@ -287,212 +515,616 @@ namespace RPBot
             return (0, null);
         }
 
-        // ======================== Разбор паспорта ========================
+        // ======================== Сессии: доступ и служебное ========================
 
-        /// <summary>Парс паспорта: поля-префиксы «Название:» и т.д.; продолжения строк приклеиваются к последнему полю.</summary>
-        private static TgEventPassport? ParseTgEventPassport(string text)
+        private TgWizSession? TryGetTgWizSession(long chatId)
         {
-            var name = new StringBuilder();
-            var desc = new StringBuilder();
-            var master = new StringBuilder();
-            var date = new StringBuilder();
-            var time = new StringBuilder();
-            var place = new StringBuilder();
-
-            StringBuilder? current = null;
-            foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
+            lock (_tgWizLock)
             {
-                var line = rawLine.Trim();
-                if (line.Length == 0)
-                {
-                    current?.Append('\n');
-                    continue;
-                }
-
-                var m = Regex.Match(line, @"^(название|описание|мастер|дата|время|место)\s*[:：]\s*(.*)$",
-                    RegexOptions.IgnoreCase);
-                if (m.Success)
-                {
-                    current = m.Groups[1].Value.ToLowerInvariant() switch
-                    {
-                        "название" => name,
-                        "описание" => desc,
-                        "мастер" => master,
-                        "дата" => date,
-                        "время" => time,
-                        _ => place,
-                    };
-                    AppendTgWizardLine(current, m.Groups[2].Value.Trim());
-                }
-                else if (current != null)
-                {
-                    AppendTgWizardLine(current, line);
-                }
-                // строки до первого поля игнорируем
+                PruneTgWizSessions();
+                return _tgWizSessions.TryGetValue(chatId, out var s) ? s : null;
             }
+        }
 
-            var passport = new TgEventPassport
+        private TgWizSession CreateTgWizSession(ulong guildId, TelegramMirrorService.TgPrivateMessage pm)
+        {
+            return new TgWizSession
             {
-                Name = name.ToString().Trim(),
-                Description = desc.ToString().Trim(),
-                Master = master.ToString().Trim(),
-                Date = date.ToString().Trim(),
-                Time = time.ToString().Trim(),
-                Place = place.ToString().Trim(),
+                GuildId = guildId,
+                AuthorTgId = pm.AuthorId,
+                AuthorUsername = pm.AuthorUsername ?? "",
             };
-            if (passport.Name.Length == 0 && passport.Date.Length == 0 && passport.Time.Length == 0
-                && passport.Master.Length == 0)
-                return null;
-            return passport;
         }
 
-        private static void AppendTgWizardLine(StringBuilder sb, string line)
+        private void PruneTgWizSessions()
         {
-            var trimmedSb = sb.ToString().TrimEnd('\n');
-            sb.Clear();
-            sb.Append(trimmedSb);
-            if (sb.Length > 0) sb.Append('\n');
-            sb.Append(line);
+            var cutoff = DateTime.UtcNow.AddHours(-TgWizSessionTtlHours);
+            var stale = _tgWizSessions.Where(kv => kv.Value.CreatedAtUtc < cutoff).Select(kv => kv.Key).ToList();
+            foreach (var key in stale) _tgWizSessions.Remove(key);
         }
 
-        private static string CutTgWizardText(string value, int maxLen)
-            => value.Length <= maxLen ? value : value[..maxLen];
+        // ======================== Экраны ========================
 
-        // ======================== Валидация даты/времени ========================
-
-        /** Валидирует дату (ДД.ММ.ГГГГ или ГГГГ-ММ-ДД) и время (ЧЧ:ММ) в поясе UTC+3;
-         *  начало обязано быть в будущем и не дальше года. */
-        private static TgWizardTimingResult ValidateTgWizardTiming(string dateSpec, string timeSpec)
+        /// <summary>Главный экран: сводка черновика + кнопки полей.</summary>
+        private async Task TgWizGoMainAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
         {
-            var r = new TgWizardTimingResult();
+            session.Await = TgWizAwait.None;
+            session.Screen = TgWizScreen.Main;
+            await TgWizShowMainAsync(svc, token, chatId, session);
+        }
 
-            int year, month, day;
-            var dmy = Regex.Match(dateSpec, @"^(\d{1,2})\.(\d{1,2})\.(\d{4})$");
-            var iso = Regex.Match(dateSpec, @"^(\d{4})-(\d{1,2})-(\d{1,2})$");
-            if (dmy.Success)
+        private async Task TgWizShowMainAsync(TelegramMirrorService svc, string token, long chatId,
+            TgWizSession session, string? append = null)
+        {
+            await TgWizSwapScreenAsync(svc, token, chatId, session,
+                TgWizBuildMainText(session, append), TgWizMainButtons(session));
+        }
+
+        private static string TgWizBuildMainText(TgWizSession session, string? append)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("🗓 Создание события Discord");
+            sb.AppendLine($"Сервер: <b>{TgHtmlEscape(session.GuildId.ToString())}</b>");
+            sb.AppendLine();
+            if (append != null) sb.AppendLine(append.TrimEnd());
+            sb.AppendLine($"{TgWizMark(session.Name.Length > 0)} Название: <b>{TgWizOrPlaceholder(session.Name)}</b>");
+            sb.AppendLine($"{TgWizMark(session.Desc.Length > 0)} Описание: {TgWizOrPlaceholder(session.Desc.Length > 0 ? session.Desc : null)}");
+            sb.AppendLine($"{TgWizMark(session.MasterId != 0)} Мастер: <b>{TgWizOrPlaceholder(session.MasterName.Length > 0 ? session.MasterName : null)}</b>");
+            var dateStr = session.DateLocal?.ToString("dd.MM.yyyy") ?? "—";
+            var timeStr = session.TimeOfDay != null
+                ? $"{session.TimeOfDay.Value.Hours:00}:{session.TimeOfDay.Value.Minutes:00}"
+                : "—";
+            sb.AppendLine($"{TgWizMark(session.DateLocal != null)} Дата: <b>{dateStr}</b>");
+            sb.AppendLine($"{TgWizMark(session.TimeOfDay != null)} Время: <b>{timeStr}</b>");
+            sb.AppendLine($"{TgWizMark(session.ChannelId != 0)} Место: <b>{TgWizOrPlaceholder(session.ChannelName.Length > 0 ? session.ChannelName : null)}</b>");
+            sb.AppendLine($"{TgWizMark(session.PhotoFileId != null, "🖼")} Обложка: {(session.PhotoFileId != null ? "прикреплена" : "нет")}");
+            sb.AppendLine();
+            sb.AppendLine("Место — обязательное: голосовая комната сервера.");
+            return sb.ToString();
+        }
+
+        private static string TgWizMark(bool done, string mark = "✅") => done ? mark : "▫️";
+
+        private static string TgWizOrPlaceholder(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+        private static string TgHtmlEscape(string value)
+            => System.Net.WebUtility.HtmlEncode(value ?? "");
+
+        private static IReadOnlyList<IReadOnlyList<TelegramMirrorService.TgInlineButton>> TgWizMainButtons(TgWizSession session)
+        {
+            var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
             {
-                day = int.Parse(dmy.Groups[1].Value, CultureInfo.InvariantCulture);
-                month = int.Parse(dmy.Groups[2].Value, CultureInfo.InvariantCulture);
-                year = int.Parse(dmy.Groups[3].Value, CultureInfo.InvariantCulture);
+                Row(
+                    new TelegramMirrorService.TgInlineButton("📝 Название", TgWizCbName),
+                    new TelegramMirrorService.TgInlineButton("📄 Описание", TgWizCbDesc)),
+                Row(
+                    new TelegramMirrorService.TgInlineButton("👤 Мастер", TgWizCbMaster),
+                    new TelegramMirrorService.TgInlineButton("📍 Место", TgWizCbPlace)),
+                Row(
+                    new TelegramMirrorService.TgInlineButton("📅 Дата", TgWizCbDate),
+                    new TelegramMirrorService.TgInlineButton("⏰ Время", TgWizCbTime)),
+                Row(
+                    new TelegramMirrorService.TgInlineButton("🖼 Обложка", TgWizCbCover)),
+            };
+            if (session.PhotoFileId != null)
+                rows.Add(Row(new TelegramMirrorService.TgInlineButton("🗑 Убрать обложку", TgWizCbRmCover)));
+            rows.Add(Row(
+                new TelegramMirrorService.TgInlineButton("👀 Занятость", TgWizCbBusy),
+                new TelegramMirrorService.TgInlineButton("🚀 Создать", TgWizCbCreate)));
+            rows.Add(Row(new TelegramMirrorService.TgInlineButton("✖ Отмена", TgWizCbCancel)));
+            return rows;
+        }
+
+        private static IReadOnlyList<TelegramMirrorService.TgInlineButton> Row(params TelegramMirrorService.TgInlineButton[] buttons)
+            => buttons;
+
+        // ---------- экран мастера ----------
+
+        private sealed record TgWizMasterCandidate(ulong Id, string DisplayName);
+
+        private List<TgWizMasterCandidate> CollectTgWizMasters(ulong guildId, ServerConfig cfg)
+        {
+            var guild = _client?.GetGuild(guildId);
+            if (guild == null) return new List<TgWizMasterCandidate>();
+
+            var candidates = new Dictionary<ulong, string>();
+            if (cfg.MasterRoleId.HasValue)
+            {
+                foreach (var u in guild.Users.Where(u => u.Roles.Any(r => r.Id == cfg.MasterRoleId.Value)))
+                    candidates[u.Id] = u.DisplayName;
             }
-            else if (iso.Success)
+            foreach (var key in cfg.MasterNameMap.Keys)
             {
-                year = int.Parse(iso.Groups[1].Value, CultureInfo.InvariantCulture);
-                month = int.Parse(iso.Groups[2].Value, CultureInfo.InvariantCulture);
-                day = int.Parse(iso.Groups[3].Value, CultureInfo.InvariantCulture);
+                if (ulong.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
+                    && id != 0 && guild.GetUser(id) is { } u && !u.IsBot)
+                    candidates[id] = u.DisplayName;
             }
-            else
+            return candidates
+                .Where(kv => guild.GetUser(kv.Key)?.IsBot == false)
+                .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => new TgWizMasterCandidate(kv.Key, kv.Value))
+                .ToList();
+        }
+
+        private async Task TgWizShowMasterListAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var cfg = ResolveTgWizConfigByGuildId(session.GuildId);
+            var masters = cfg == null ? new List<TgWizMasterCandidate>() : CollectTgWizMasters(session.GuildId, cfg);
+            if (masters.Count == 0)
             {
-                r.Error = "Дата должна быть в формате ДД.ММ.ГГГГ или ГГГГ-ММ-ДД (например, 14.12.2025).";
-                return r;
+                await TgWizSwapScreenAsync(svc, token, chatId, session,
+                    "Мастера на сервере не найдены (роль мастера или мастер-карта пусты).",
+                    new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) });
+                return;
             }
 
+            var pages = Math.Max(1, (int)Math.Ceiling(masters.Count / (double)TgWizChoicesPerPage));
+            session.MasterPage = Math.Clamp(session.MasterPage, 0, pages - 1);
+            var pageItems = masters.Skip(session.MasterPage * TgWizChoicesPerPage).Take(TgWizChoicesPerPage).ToList();
+
+            var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>();
+            foreach (var chunk in pageItems.Chunk(2))
+                rows.Add(Row(chunk.Select(m => new TelegramMirrorService.TgInlineButton("👤 " + TgWizTrimButton(m.DisplayName, 28), TgWizCbMasterPrefix + m.Id)).ToArray()));
+            var nav = new List<TelegramMirrorService.TgInlineButton>();
+            if (pages > 1)
+            {
+                nav.Add(new TelegramMirrorService.TgInlineButton("◀", TgWizCbMasterPrev));
+                nav.Add(new TelegramMirrorService.TgInlineButton($"{session.MasterPage + 1}/{pages}", TgWizCbBack));
+                nav.Add(new TelegramMirrorService.TgInlineButton("▶", TgWizCbMasterNext));
+            }
+            nav.Add(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack));
+            rows.Add(Row(nav.ToArray()));
+
+            await TgWizSwapScreenAsync(svc, token, chatId, session,
+                $"👤 Выберите мастера события (всего {masters.Count}, стр. {session.MasterPage + 1}/{pages}):", rows);
+        }
+
+        // ---------- экран места ----------
+
+        private async Task TgWizShowPlaceListAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var guild = _client?.GetGuild(session.GuildId);
+            var rooms = guild?.VoiceChannels
+                .OrderBy(c => c.Position).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList()
+                ?? new List<SocketVoiceChannel>();
+            if (rooms.Count == 0)
+            {
+                await TgWizSwapScreenAsync(svc, token, chatId, session,
+                    "На сервере нет голосовых комнат — событие создать нельзя (место обязательно).",
+                    new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) });
+                return;
+            }
+
+            var pages = Math.Max(1, (int)Math.Ceiling(rooms.Count / (double)TgWizChoicesPerPage));
+            session.PlacePage = Math.Clamp(session.PlacePage, 0, pages - 1);
+            var pageItems = rooms.Skip(session.PlacePage * TgWizChoicesPerPage).Take(TgWizChoicesPerPage).ToList();
+
+            var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>();
+            foreach (var chunk in pageItems.Chunk(2))
+                rows.Add(Row(chunk.Select(c => new TelegramMirrorService.TgInlineButton("🔇 " + TgWizTrimButton(c.Name, 28), TgWizCbPlacePrefix + c.Id)).ToArray()));
+            var nav = new List<TelegramMirrorService.TgInlineButton>();
+            if (pages > 1)
+            {
+                nav.Add(new TelegramMirrorService.TgInlineButton("◀", TgWizCbPlacePrev));
+                nav.Add(new TelegramMirrorService.TgInlineButton($"{session.PlacePage + 1}/{pages}", TgWizCbBack));
+                nav.Add(new TelegramMirrorService.TgInlineButton("▶", TgWizCbPlaceNext));
+            }
+            nav.Add(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack));
+            rows.Add(Row(nav.ToArray()));
+
+            await TgWizSwapScreenAsync(svc, token, chatId, session,
+                $"📍 Выберите голосовую комнату (место обязательно, стр. {session.PlacePage + 1}/{pages}):", rows);
+        }
+
+        private static string TgWizTrimButton(string text, int maxLen)
+            => text.Length <= maxLen ? text : text[..(maxLen - 1)] + "…";
+
+        // ---------- экраны даты/времени ----------
+
+        private async Task TgWizShowDateScreenAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var today = RPBot.Calendar.CalendarTime.NowLocal().Date;
+            var tomorrow = today.AddDays(1);
+            var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+            {
+                Row(
+                    new TelegramMirrorService.TgInlineButton("Сегодня " + today.ToString("dd.MM"), TgWizCbDateToday),
+                    new TelegramMirrorService.TgInlineButton("Завтра " + tomorrow.ToString("dd.MM"), TgWizCbDateTomorrow)),
+                Row(new TelegramMirrorService.TgInlineButton("⌨ Ввести дату текстом", TgWizCbDateTyped)),
+                Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)),
+            };
+            await TgWizSwapScreenAsync(svc, token, chatId, session, TgWizPromptText(session, "дату", 0, dateStr: session.DateLocal?.ToString("dd.MM.yyyy")), rows);
+        }
+
+        private async Task TgWizShowTimeScreenAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+            {
+                Row(
+                    new TelegramMirrorService.TgInlineButton("18:00", TgWizCbTimePrefix + "18:00"),
+                    new TelegramMirrorService.TgInlineButton("19:00", TgWizCbTimePrefix + "19:00"),
+                    new TelegramMirrorService.TgInlineButton("20:00", TgWizCbTimePrefix + "20:00")),
+                Row(
+                    new TelegramMirrorService.TgInlineButton("21:00", TgWizCbTimePrefix + "21:00"),
+                    new TelegramMirrorService.TgInlineButton("22:00", TgWizCbTimePrefix + "22:00"),
+                    new TelegramMirrorService.TgInlineButton("23:00", TgWizCbTimePrefix + "23:00")),
+                Row(new TelegramMirrorService.TgInlineButton("⌨ Ввести время текстом", TgWizCbTimeTyped)),
+                Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)),
+            };
+            var timeStr = session.TimeOfDay != null
+                ? $"{session.TimeOfDay.Value.Hours:00}:{session.TimeOfDay.Value.Minutes:00}"
+                : null;
+            await TgWizSwapScreenAsync(svc, token, chatId, session, TgWizPromptText(session, "время", 0, timeStr: timeStr), rows);
+        }
+
+        private async Task TgWizAcceptDateYMDAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session, DateTime day)
+        {
+            var now = RPBot.Calendar.CalendarTime.NowLocal();
+            if (day.Date < now.Date)
+            {
+                session.Await = TgWizAwait.Date;
+                session.Screen = TgWizScreen.Date;
+                await TgWizShowDateScreenAsync(svc, token, chatId, session);
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Дата уже прошла — выберите сегодняшнюю или будущую.");
+                return;
+            }
+            if (day > now.Date.AddDays(TgWizMaxHorizonDays))
+            {
+                session.Await = TgWizAwait.Date;
+                session.Screen = TgWizScreen.Date;
+                await TgWizShowDateScreenAsync(svc, token, chatId, session);
+                await SendTgWizTextAsync(svc, token, chatId, $"❌ Не дальше чем на {TgWizMaxHorizonDays} дней вперёд.");
+                return;
+            }
+            session.DateLocal = day;
+            session.Await = TgWizAwait.Time;
+            session.Screen = TgWizScreen.Time;
+            await TgWizShowTimeScreenAsync(svc, token, chatId, session);
+        }
+
+        private async Task TgWizAcceptTypedDateAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session, string text)
+        {
+            var m = Regex.Match(text, @"^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$");
+            if (!m.Success)
+            {
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат даты: ДД.ММ.ГГГГ (например, 14.12.2025). Попробуйте ещё или «назад».");
+                return;
+            }
+            var day = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            var month = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            var year = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
             if (!RPBot.Calendar.CalendarTime.IsValidDate(year, month, day))
             {
-                r.Error = $"Такой даты не существует: {dateSpec}.";
-                return r;
+                await SendTgWizTextAsync(svc, token, chatId, $"❌ Такой даты не существует: {text}. Попробуйте ещё или «назад».");
+                return;
             }
+            await TgWizAcceptDateYMDAsync(svc, token, chatId, session, new DateTime(year, month, day));
+        }
 
-            var tm = RPBot.Calendar.CalendarTime.ParseTime(timeSpec);
-            if (tm == null)
+        private async Task TgWizAcceptTypedTimeAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session, string text)
+        {
+            var parsed = RPBot.Calendar.CalendarTime.ParseTime(text);
+            if (parsed == null)
             {
-                r.Error = "Время должно быть в формате ЧЧ:ММ (например, 18:00).";
-                return r;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат времени: ЧЧ:ММ или ЧЧ ММ (например, 19:30). Попробуйте ещё или «назад».");
+                return;
             }
-
-            var start = RPBot.Calendar.CalendarTime.ComposeLocal(year, month, day, tm.Value.hour, tm.Value.minute);
+            var (hour, minute) = parsed.Value;
+            if (session.DateLocal == null)
+            {
+                session.Await = TgWizAwait.Date;
+                session.Screen = TgWizScreen.Date;
+                await TgWizShowDateScreenAsync(svc, token, chatId, session);
+                await SendTgWizTextAsync(svc, token, chatId, "Сначала выберите дату.");
+                return;
+            }
+            var start = RPBot.Calendar.CalendarTime.ComposeLocal(
+                session.DateLocal.Value.Year, session.DateLocal.Value.Month, session.DateLocal.Value.Day, hour, minute);
             if (start == null)
             {
-                r.Error = "Не удалось собрать дату и время события.";
-                return r;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Не удалось собрать дату и время. Попробуйте ещё или «назад».");
+                return;
             }
-
             var now = RPBot.Calendar.CalendarTime.NowLocal();
             if (start.Value <= now)
             {
-                r.Error = "Время события уже прошло — укажите будущее время (пояс UTC+3).";
-                return r;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Время уже прошло — выберите будущее (пояс UTC+3) или «назад».");
+                return;
             }
-            if (start.Value > now.AddDays(TgEventMaxHorizonDays))
-            {
-                r.Error = $"Событие можно назначить не дальше чем на {TgEventMaxHorizonDays} дней вперёд.";
-                return r;
-            }
-
-            r.StartLocal = start.Value;
-            r.Formatted = RPBot.Calendar.CalendarTime.FormatWithZone(start.Value, yearly: false);
-            return r;
+            session.TimeOfDay = new TimeSpan(hour, minute, 0);
+            await TgWizGoMainAsync(svc, token, chatId, session);
         }
 
-        // ======================== Резолв мастера ========================
+        // ---------- экран занятости ----------
 
-        /// <summary>Мастер-спека: числовой discord_id (должен быть в whitelist'е) или @tg_username (пара whitelist'а);
-        /// пользователь обязан существовать на сервере и быть мастером (роль MasterRole или запись в мастер-карте).</summary>
-        private TgWizardMasterResult ResolveTgWizardMaster(SocketGuild guild, ServerConfig cfg, string masterSpec)
+        private async Task TgWizShowBusyScreenAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
         {
-            var res = new TgWizardMasterResult();
-            if (masterSpec.Length == 0)
+            var guild = _client?.GetGuild(session.GuildId);
+            if (guild == null)
             {
-                res.Error = "Не указан мастер (строка «Мастер:»).";
-                return res;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Сервер Discord недоступен — попробуйте позже.");
+                return;
             }
-
-            ulong masterId;
-            var spec = masterSpec.Trim().TrimStart('@');
-            var wizardIds = cfg.TelegramEventWizardUserIds ?? new List<string>();
-
-            if (ulong.TryParse(spec, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericId))
+            IReadOnlyCollection<IGuildScheduledEvent> events;
+            try
             {
-                var allowed = wizardIds.Any(e =>
-                    (e ?? "").Trim().Split(':')[0] == numericId.ToString(CultureInfo.InvariantCulture));
-                if (!allowed)
-                {
-                    res.Error = $"Мастер {numericId} не в whitelist'е визарда. Добавьте: "
-                                + $"/settings action:set key:tg_event_wizard_users value:add {numericId}:@<tg_username>";
-                    return res;
-                }
-                masterId = numericId;
+                events = await guild.GetEventsAsync();
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.System, $"[tg_wizard] не удалось прочитать события сервера: {ex.Message}");
+                events = new List<IGuildScheduledEvent>();
+            }
+            var upcoming = events
+                .Where(e => e.StartTime.UtcDateTime >= DateTime.UtcNow.AddHours(-1) && e.StartTime.UtcDateTime <= DateTime.UtcNow.AddDays(14))
+                .OrderBy(e => e.StartTime)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(20)
+                .ToList();
+
+            var sb = new StringBuilder();
+            sb.AppendLine("👀 Занятость сервера (ближайшие события):");
+            sb.AppendLine();
+            if (upcoming.Count == 0)
+            {
+                sb.AppendLine("Пока ни одного будущего события.");
             }
             else
             {
-                var pair = wizardIds
-                    .Select(e => (e ?? "").Trim().Split(':', 2))
-                    .FirstOrDefault(parts => parts.Length == 2
-                                             && string.Equals(parts[1].TrimStart('@'), spec,
-                                                 StringComparison.OrdinalIgnoreCase));
-                if (pair == null || pair[0].Length == 0)
+                foreach (var e in upcoming)
                 {
-                    res.Error = $"ТГ-юзернейм @{spec} не найден в whitelist'е визарда. Добавьте пару: "
-                                + $"/settings action:set key:tg_event_wizard_users value:<discord_id>:@{spec}";
-                    return res;
-                }
-                if (!ulong.TryParse(pair[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out masterId)
-                    || masterId == 0)
-                {
-                    res.Error = $"Пара @{spec} в whitelist'е содержит некорректный Discord ID.";
-                    return res;
+                    var local = e.StartTime.UtcDateTime + RPBot.Calendar.CalendarConst.ZoneOffset;
+                    var where = e.ChannelId is { } evChannelId
+                        ? "📍 " + TgHtmlEscape(guild.GetChannel(evChannelId)?.Name ?? ("ID " + evChannelId))
+                        : (string.IsNullOrWhiteSpace(e.Location) ? "" : "🌍 " + TgHtmlEscape(e.Location));
+                    sb.AppendLine($"• {local:dd.MM HH:mm} «{TgHtmlEscape(e.Name)}» {where}");
                 }
             }
+            sb.AppendLine();
+            sb.AppendLine("Наложения не запрещены, но мастер решает сам — при создании в занятую комнату будет предупреждение.");
 
-            var user = guild.GetUser(masterId);
-            if (user == null)
+            var rows = new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) };
+            await TgWizSwapScreenAsync(svc, token, chatId, session, sb.ToString(), rows);
+        }
+
+        // ---------- создание ----------
+
+        private async Task TgWizHandleCreatePressedAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var missing = new List<string>();
+            if (string.IsNullOrWhiteSpace(session.Name)) missing.Add("название");
+            if (session.MasterId == 0) missing.Add("мастер");
+            if (session.DateLocal == null) missing.Add("дата");
+            if (session.TimeOfDay == null) missing.Add("время");
+            if (session.ChannelId == 0) missing.Add("место (голосовая комната)");
+            if (missing.Count > 0)
             {
-                res.Error = $"Пользователь {masterId} не найден на сервере «{guild.Name}».";
-                return res;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Не хватает: " + string.Join(", ", missing) + ".");
+                return;
             }
 
-            var isMaster = (cfg.MasterRoleId.HasValue && user.Roles.Any(r => r.Id == cfg.MasterRoleId.Value))
-                           || cfg.MasterNameMap.ContainsKey(masterId.ToString(CultureInfo.InvariantCulture));
-            if (!isMaster)
+            var guild = _client?.GetGuild(session.GuildId);
+            if (guild == null)
             {
-                res.Error = $"Пользователь {user.DisplayName} не числится мастером "
-                            + "(нужна роль мастера или запись в мастер-карте).";
-                return res;
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Сервер Discord недоступен — попробуйте позже.");
+                return;
+            }
+            var channel = guild.GetVoiceChannel(session.ChannelId);
+            if (channel == null)
+            {
+                session.ChannelId = 0;
+                session.ChannelName = "";
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Выбранная комната удалена — выберите другое место.");
+                await TgWizShowPlaceListAsync(svc, token, chatId, session);
+                return;
             }
 
-            res.MasterId = masterId;
-            res.DisplayName = user.DisplayName;
-            return res;
+            // TgWizComposeStartUtc безопасен после валидации полей выше.
+            var startUtc = TgWizComposeStartUtc(session);
+
+            // Конфликт: та же комната в окне ±2 часа от начала события.
+            var conflicts = new List<IGuildScheduledEvent>();
+            try
+            {
+                var events = await guild.GetEventsAsync();
+                var windowHours = 2;
+                conflicts.AddRange(events.Where(e => e.Status != GuildScheduledEventStatus.Cancelled
+                    && e.Status != GuildScheduledEventStatus.Completed
+                    && e.ChannelId == session.ChannelId
+                    && Math.Abs((e.StartTime.UtcDateTime - startUtc.UtcDateTime).TotalHours) < windowHours));
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.System, $"[tg_wizard] не удалось прочитать события для конфликта: {ex.Message}");
+            }
+
+            if (conflicts.Count > 0)
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("⚠ В этой комнате рядом по времени уже есть события:");
+                foreach (var e in conflicts.OrderBy(e => e.StartTime).Take(5))
+                {
+                    var local = e.StartTime.UtcDateTime + RPBot.Calendar.CalendarConst.ZoneOffset;
+                    sb.AppendLine($"• {local:dd.MM HH:mm} «{TgHtmlEscape(e.Name)}»");
+                }
+                sb.AppendLine();
+                sb.AppendLine("Создать всё равно?");
+                var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+                {
+                    Row(
+                        new TelegramMirrorService.TgInlineButton("✅ Создать всё равно", TgWizCbCreateYes),
+                        new TelegramMirrorService.TgInlineButton("✖ Отмена", TgWizCbCancel)),
+                    Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)),
+                };
+                session.Screen = TgWizScreen.CreateWarn;
+                await TgWizSwapScreenAsync(svc, token, chatId, session, sb.ToString(), rows);
+                return;
+            }
+
+            await TryTgWizCreateAndFinishAsync(svc, token, chatId, session);
+        }
+
+        private async Task TryTgWizCreateAndFinishAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var guild = _client?.GetGuild(session.GuildId);
+            if (guild == null)
+            {
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Сервер Discord недоступен — попробуйте позже.");
+                return;
+            }
+            var channel = guild.GetVoiceChannel(session.ChannelId);
+            if (channel == null)
+            {
+                session.ChannelId = 0;
+                session.ChannelName = "";
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Выбранная комната удалена — выберите другое место.");
+                await TgWizShowPlaceListAsync(svc, token, chatId, session);
+                return;
+            }
+            if (session.DateLocal == null || session.TimeOfDay == null)
+            {
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Не заданы дата и время события.");
+                return;
+            }
+            var startUtc = TgWizComposeStartUtc(session);
+
+            IGuildScheduledEvent ev;
+            try
+            {
+                Stream? coverStream = null;
+                if (session.PhotoFileId != null)
+                {
+                    coverStream = await svc.DownloadPhotoToStreamAsync(token, session.PhotoFileId);
+                    if (coverStream == null)
+                        BotLogger.Warn(LogCategory.System, "[tg_wizard] обложка не скачалась — событие создаётся без обложки");
+                }
+                if (coverStream != null)
+                {
+                    using (coverStream)
+                    {
+                        ev = await guild.CreateEventAsync(
+                            session.Name, startUtc, GuildScheduledEventType.Voice, GuildScheduledEventPrivacyLevel.Private,
+                            string.IsNullOrWhiteSpace(session.Desc) ? null : session.Desc,
+                            endTime: null, channelId: session.ChannelId, location: null,
+                            coverImage: new Image(coverStream));
+                    }
+                }
+                else
+                {
+                    ev = await guild.CreateEventAsync(
+                        session.Name, startUtc, GuildScheduledEventType.Voice, GuildScheduledEventPrivacyLevel.Private,
+                        string.IsNullOrWhiteSpace(session.Desc) ? null : session.Desc,
+                        endTime: null, channelId: session.ChannelId, location: null);
+                }
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.System,
+                    $"[tg_wizard] создание события не удалось guild={session.GuildId}: {ex.GetType().Name}: {ex.Message}");
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Discord не принял событие: " + ex.Message);
+                return;
+            }
+
+            // Подмена автора в store-анонсах + перерисовка поля «Мастер» после отправки анонса.
+            _ = Task.Run(() => TryApplyTgWizardOverrideAsync(session.GuildId, ev.Id, session.MasterId));
+
+            var local = startUtc.UtcDateTime + RPBot.Calendar.CalendarConst.ZoneOffset;
+            var link = $"https://discord.com/events/{session.GuildId}/{ev.Id}";
+            await SendTgWizTextAsync(svc, token, chatId,
+                $"✅ Событие создано: «{TgHtmlEscape(session.Name)}»\n" +
+                $"📅 {local:dd.MM.yyyy HH:mm} (UTC+3)\n" +
+                $"📍 {TgHtmlEscape(channel.Name)}\n" +
+                $"👤 Мастер: {TgHtmlEscape(session.MasterName)}\n🔗 {link}");
+            BotLogger.Info(LogCategory.System,
+                $"[tg_wizard] событие создано guild={session.GuildId} event={ev.Id} master={session.MasterId} from chat={chatId}");
+
+            lock (_tgWizLock) _tgWizSessions.Remove(chatId);
+        }
+
+        private static DateTimeOffset TgWizComposeStartUtc(TgWizSession session)
+        {
+            // Вызывается только после валидации в TgWizHandleCreatePressedAsync; здесь без try/сужения.
+            var start = RPBot.Calendar.CalendarTime.ComposeLocal(
+                session.DateLocal!.Value.Year, session.DateLocal.Value.Month, session.DateLocal.Value.Day,
+                session.TimeOfDay!.Value.Hours, session.TimeOfDay.Value.Minutes);
+            return new DateTimeOffset(
+                DateTime.SpecifyKind(start!.Value, DateTimeKind.Unspecified),
+                RPBot.Calendar.CalendarConst.ZoneOffset);
+        }
+
+        // ======================== Перерисовка и промпты ========================
+
+        private async Task TgWizSwapScreenAsync(TelegramMirrorService svc, string token, long chatId,
+            TgWizSession session, string text, IReadOnlyList<IReadOnlyList<TelegramMirrorService.TgInlineButton>> rows)
+        {
+            if (session.ScreenMessageId == 0)
+            {
+                var sent = await svc.SendPrivateKeyboardAsync(token, chatId, text, rows);
+                if (sent != 0) session.ScreenMessageId = (int)sent;
+            }
+            else if (text == session.LastScreen)
+            {
+                return; // ТГ отвечает 400 на идентичную правку
+            }
+            else
+            {
+                var ok = await svc.EditPrivateMessageAsync(token, chatId, session.ScreenMessageId, text, rows);
+                if (!ok)
+                {
+                    // Сообщение потеряли (удалено юзером) — пробуем отправить новое.
+                    var sent = await svc.SendPrivateKeyboardAsync(token, chatId, text, rows);
+                    if (sent != 0) session.ScreenMessageId = (int)sent;
+                }
+            }
+            session.LastScreen = text;
+        }
+
+        private async Task TgWizRedrawAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            switch (session.Screen)
+            {
+                case TgWizScreen.Master: await TgWizShowMasterListAsync(svc, token, chatId, session); break;
+                case TgWizScreen.Place: await TgWizShowPlaceListAsync(svc, token, chatId, session); break;
+                case TgWizScreen.Date: await TgWizShowDateScreenAsync(svc, token, chatId, session); break;
+                case TgWizScreen.Time: await TgWizShowTimeScreenAsync(svc, token, chatId, session); break;
+                case TgWizScreen.Busy: await TgWizShowBusyScreenAsync(svc, token, chatId, session); break;
+                default: await TgWizGoMainAsync(svc, token, chatId, session); break;
+            }
+        }
+
+        private async Task CancelTgWizAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
+        {
+            var msgId = session.ScreenMessageId;
+            lock (_tgWizLock) _tgWizSessions.Remove(chatId);
+            if (msgId != 0) await svc.DeletePrivateMessageAsync(token, chatId, msgId);
+            await SendTgWizTextAsync(svc, token, chatId, "Визард закрыт. Черновик удалён.");
+        }
+
+        private static string TgWizPromptText(TgWizSession session, string field, int maxLen,
+            string? dateStr = null, string? timeStr = null)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"✏ Введите {field}:");
+            sb.AppendLine("Отправьте следующим сообщением. «/назад» — вернуться к форме.");
+            var current = dateStr ?? timeStr;
+            if (current != null) sb.AppendLine($"Сейчас задано: <b>{TgHtmlEscape(current)}</b>");
+            return sb.ToString();
+        }
+
+        private static string TgWizTimeStr(TimeSpan? tod)
+            => tod == null ? "—" : $"{tod.Value.Hours:00}:{tod.Value.Minutes:00}";
+
+        private static IReadOnlyList<IReadOnlyList<TelegramMirrorService.TgInlineButton>> TgWizPromptButtons()
+            => new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) };
+
+        private ServerConfig? ResolveTgWizConfigByGuildId(ulong guildId)
+            => ServerConfigResolver != null ? ServerConfigResolver(guildId) : _serverConfigs.TryGetValue(guildId, out var cfg) ? cfg : null;
+
+        /// <summary>Строковое представление whitelist'а для /settings list/get.</summary>
+        internal static string FormatTgWizardConfigList(ServerConfig cfg)
+        {
+            var list = cfg.TelegramEventWizardUserIds;
+            return list == null || list.Count == 0 ? "(пусто)" : string.Join(", ", list);
         }
 
         // ======================== Override автора + перерисовка анонса ========================
@@ -590,42 +1222,6 @@ namespace RPBot
                 BotLogger.Error(LogCategory.System,
                     $"[tg_wizard] re-render error guild={guildId} event={entry.EventId}: {ex.GetType().Name}: {ex.Message}");
             }
-        }
-
-        // ======================== Утилиты ========================
-
-        private void PruneTgEventDrafts()
-        {
-            lock (_tgEventWizardLock)
-            {
-                var cutoff = DateTime.UtcNow.AddHours(-TgEventDraftTtlHours);
-                var stale = _tgEventWizardDrafts
-                    .Where(kv => kv.Value.CreatedAtUtc < cutoff)
-                    .Select(kv => kv.Key)
-                    .ToList();
-                foreach (var key in stale) _tgEventWizardDrafts.Remove(key);
-            }
-        }
-
-        private static async Task SendTgWizardTextAsync(
-            TelegramMirrorService svc, TelegramMirrorService.TgPrivateMessage pm, string text)
-        {
-            try
-            {
-                await svc.SendPrivateTextAsync(pm.Token, pm.ChatId, text);
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Error(LogCategory.System,
-                    $"[tg_wizard] sendMessage error chat={pm.ChatId}: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        /// <summary>Строковое представление whitelist'а для /settings list/get.</summary>
-        internal static string FormatTgWizardConfigList(ServerConfig cfg)
-        {
-            var list = cfg.TelegramEventWizardUserIds;
-            return list == null || list.Count == 0 ? "(пусто)" : string.Join(", ", list);
         }
     }
 }

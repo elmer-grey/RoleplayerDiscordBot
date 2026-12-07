@@ -2505,7 +2505,8 @@ private void StartTelegramMirrorService()
     // Сервис сам собирает цели каждый цикл через делегат: включение зеркала
     // в /settings на новом сервере подхватывается без рестарта бота.
     var service = new TelegramMirrorService(_client!, CollectMirrorTargets, GetBotToken(),
-        privateMessageHandler: HandleTgEventWizardPrivateMessageAsync);
+        privateMessageHandler: HandleTgEventWizardPrivateMessageAsync,
+        callbackHandler: HandleTgEventWizardCallbackAsync);
     _telegramMirrorService = service;
     _telegramMirrorTask = Task.Run(() => service.RunAsync(_telegramMirrorCts.Token));
 }
