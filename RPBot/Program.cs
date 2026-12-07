@@ -2504,7 +2504,8 @@ private void StartTelegramMirrorService()
     _telegramMirrorCts = new CancellationTokenSource();
     // Сервис сам собирает цели каждый цикл через делегат: включение зеркала
     // в /settings на новом сервере подхватывается без рестарта бота.
-    var service = new TelegramMirrorService(_client!, CollectMirrorTargets, GetBotToken());
+    var service = new TelegramMirrorService(_client!, CollectMirrorTargets, GetBotToken(),
+        privateMessageHandler: HandleTgEventWizardPrivateMessageAsync);
     _telegramMirrorService = service;
     _telegramMirrorTask = Task.Run(() => service.RunAsync(_telegramMirrorCts.Token));
 }
@@ -2543,20 +2544,25 @@ private void StopCalendarReminderService()
     _calendarReminderTask = null;
 }
 
-/// <summary>Цели зеркала по всем серверам: включённое зеркало + ТГ-данные + Discord-канал приёма.</summary>
+/// <summary>Цели зеркала по всем серверам: включённое зеркало + ТГ-данные + Discord-канал приёма,
+/// либо whitelist визарда событий из ТГ (тогда личные сообщения опрашиваются без зеркала).</summary>
 private IReadOnlyList<TelegramMirrorService.MirrorTarget> CollectMirrorTargets()
 {
     var targets = new List<TelegramMirrorService.MirrorTarget>();
     foreach (var kvp in _serverConfigs)
     {
         var cfg = kvp.Value;
-        if (!cfg.TelegramMirrorEnabled) continue;
+        var mirrorEnabled = cfg.TelegramMirrorEnabled && cfg.TelegramMirrorChannelID != 0;
+        var wizardEnabled = cfg.TelegramEventWizardUserIds is { Count: > 0 };
+        if (!mirrorEnabled && !wizardEnabled) continue;
+        if (string.IsNullOrWhiteSpace(cfg.TelegramBotToken) || cfg.TelegramChatId == 0) continue;
         targets.Add(new TelegramMirrorService.MirrorTarget(
             kvp.Key,
             cfg.TelegramBotToken ?? "",
             cfg.TelegramChatId,
-            cfg.TelegramMirrorChannelID,
-            cfg.TelegramMirrorLink));
+            mirrorEnabled ? cfg.TelegramMirrorChannelID : 0,
+            cfg.TelegramMirrorLink,
+            wizardEnabled));
     }
     return targets;
 }
@@ -2846,6 +2852,63 @@ public Task ReloadServerConfigsAsync()
                 case "tg_mirror":
                     if (toggle.HasValue) sconfig.TelegramMirrorEnabled = toggle.Value;
                     else if (!string.IsNullOrWhiteSpace(value) && bool.TryParse(value, out var tm)) sconfig.TelegramMirrorEnabled = tm;
+                    break;
+                case "tg_event_wizard_users":
+                    {
+                        // Whitelist визарда событий из ТГ. Формат записей:
+                        //   "<discordId>:<tgHandle>" — разрешает авторство и связывает
+                        //     TG-юзернейм с Discord-мастером;
+                        //   "<discordId>" — только цель для поля «Мастер» (сам автор
+                        //     должен быть с handle-парой).
+                        // Команды: "clear" — очистить; "add <id>[:<handle>]" / "remove <id>";
+                        // иначе — список через запятую.
+                        var trimmed = (value ?? "").Trim();
+                        sconfig.TelegramEventWizardUserIds ??= new List<string>();
+
+                        static string NormTgWizEntry(string raw)
+                        {
+                            var s = raw.Trim().TrimStart('@');
+                            // "123456 @ivan" / "123456@ivan" / "123456=ivan" → "123456:ivan"
+                            var m = Regex.Match(s, @"^(\d{2,25})[\s:@=]+(.+)$");
+                            if (m.Success) s = m.Groups[1].Value + ":" + m.Groups[2].Value.Trim().TrimStart('@');
+                            return s.Trim();
+                        }
+
+                        static bool IsValidTgWizEntry(string s)
+                            => Regex.IsMatch(s, @"^(\d{2,25})(:.+)?$");
+
+                        if (trimmed.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sconfig.TelegramEventWizardUserIds = new List<string>();
+                        }
+                        else if (trimmed.StartsWith("add ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var entry = NormTgWizEntry(trimmed[4..].Trim());
+                            if (entry.Length > 0 && IsValidTgWizEntry(entry))
+                            {
+                                var idPart = entry.Split(':')[0];
+                                sconfig.TelegramEventWizardUserIds.RemoveAll(x => x.Split(':')[0] == idPart);
+                                sconfig.TelegramEventWizardUserIds.Add(entry);
+                            }
+                        }
+                        else if (trimmed.StartsWith("remove ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var id = trimmed[7..].Trim().TrimStart('@');
+                            sconfig.TelegramEventWizardUserIds.RemoveAll(x =>
+                                x.Split(':')[0].Equals(id, StringComparison.OrdinalIgnoreCase)
+                                || (x.Contains(':') && x.Split(':')[1].Equals(id, StringComparison.OrdinalIgnoreCase)));
+                        }
+                        else if (trimmed.Length > 0)
+                        {
+                            sconfig.TelegramEventWizardUserIds = trimmed
+                                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                                .Select(NormTgWizEntry)
+                                .Where(x => x.Length > 0 && IsValidTgWizEntry(x))
+                                .GroupBy(x => x.Split(':')[0])
+                                .Select(g => g.Last())
+                                .ToList();
+                        }
+                    }
                     break;
                 case "voice_room_commands":
                     // Фича убрана (Discord 20001): ключ игнорируется, "clear"/"default"-поведение не действует.
@@ -12059,6 +12122,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("- Для текстовых параметров (welcome_message, line_message) используйте value с текстом.");
         sb.AppendLine("- В welcome_message поддерживаются плейсхолдеры: {mention} — упоминание новичка, {server} — имя сервера, {user} — ник. Пустое значение — зашитый текст по умолчанию.");
         sb.AppendLine("- Для swear_words укажите слова через запятую в value (например: слово1,слово2). value:clear — очистить список.");
+        sb.AppendLine("- Для tg_event_wizard_users используйте value:add <discordId>:@<tg_handle> (или только <discordId>), value:remove <id|handle>, value:clear. Пара \"<discordId>:@<tg_handle>\" разрешает автору создавать события из ТГ; одиночный id — только цель для поля «Мастер».");
         sb.AppendLine();
         sb.AppendLine("Примеры:");
         sb.AppendLine("/settings action:set key:moderation_channel channel:#модерация");
@@ -12069,6 +12133,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("/settings action:set key:swear_filter toggle:true");
         sb.AppendLine("/settings action:set key:swear_words value:слово1,слово2,слово3");
         sb.AppendLine("/settings action:set key:swear_words value:clear");
+        sb.AppendLine("/settings action:set key:tg_event_wizard_users value:add 123456789012345678:@ivan_dm");
         sb.AppendLine("/settings action:set key:welcome_message value:{mention}, добро пожаловать на {server}!");
         await command.RespondAsync(sb.ToString(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения справки
@@ -12109,6 +12174,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         sb.AppendLine($"tg_mirror: {sconfig.TelegramMirrorEnabled}");
                         sb.AppendLine($"tg_mirror_channel: {sconfig.TelegramMirrorChannelID}");
                         sb.AppendLine($"tg_mirror_link: {sconfig.TelegramMirrorLink ?? ""}");
+                        sb.AppendLine($"tg_event_wizard_users: {FormatTgWizardConfigList(sconfig)}");
         await command.RespondAsync(sb.ToString(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения списка настроек
     }
@@ -12144,6 +12210,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         "tg_mirror" => sconfig.TelegramMirrorEnabled.ToString(),
         "tg_mirror_channel" => sconfig.TelegramMirrorChannelID.ToString(),
         "tg_mirror_link" => sconfig.TelegramMirrorLink ?? "",
+        "tg_event_wizard_users" => FormatTgWizardConfigList(sconfig),
         #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, но /config get продолжает работать
                                     "event_voice_channel" => sconfig.EventVoiceChannelID.ToString() + " (deprecated)",
         #pragma warning restore CS0618
@@ -12261,6 +12328,16 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                     await command.RespondAsync(link.Length == 0
                                         ? "tg_mirror_link очищен — приписка будет без ссылки."
                                         : $"tg_mirror_link установлен: {link}", ephemeral: true);
+                                }
+                                break;
+                            case "tg_event_wizard_users":
+                                {
+                                    await SetServerConfigValueAsync(guildId, "tg_event_wizard_users", valueOpt);
+                                    if (_serverConfigs.TryGetValue(guildId, out var wizCfg))
+                                    {
+                                        await command.RespondAsync(
+                                            $"tg_event_wizard_users: {FormatTgWizardConfigList(wizCfg)}", ephemeral: true);
+                                    }
                                 }
                                 break;
                             case "default_role":

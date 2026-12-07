@@ -43,8 +43,10 @@ namespace RPBot
     /// </remarks>
     public sealed class TelegramMirrorService : IDisposable
     {
-        /// <summary>Цель зеркалирования: сервер + токен + ТГ-канал + Discord-канал.</summary>
-        public sealed record MirrorTarget(ulong GuildId, string Token, long ChatId, ulong ChannelId, string? LinkBase);
+        /// <summary>Цель зеркалирования: сервер + токен + ТГ-канал + Discord-канал.
+        /// WizardEnabled — гильдия с whitelist'ом визарда, но без включённого зеркала:
+        /// ChannelId == 0, опрашиваются только личные сообщения боту.</summary>
+        public sealed record MirrorTarget(ulong GuildId, string Token, long ChatId, ulong ChannelId, string? LinkBase, bool WizardEnabled = false);
 
         /// <summary>Пара «пост Telegram → уже отправленное Discord-сообщение» для правок.</summary>
         public sealed record DiscordPostRef(ulong ChannelId, ulong MessageId, string? FileName = null);
@@ -94,6 +96,29 @@ namespace RPBot
         private readonly string _offsetsPath;
         private bool _disposed;
 
+        /// <summary>
+        /// Обработчик личных сообщений боту (chat.type == private, апдейт "message").
+        /// Используется визардом создания Discord-событий из ТГ. null — private-апдейты
+        /// только подтверждаются offset'ом, как прочие посторонние.
+        /// </summary>
+        private readonly Func<TgPrivateMessage, Task>? _privateMessageHandler;
+
+        /// <summary>Личное сообщение боту из getUpdates (для визарда событий).</summary>
+        public sealed class TgPrivateMessage
+        {
+            public long UpdateId { get; set; }
+            public int MessageId { get; set; }
+            public long ChatId { get; set; }
+            public long AuthorId { get; set; }
+            public string? AuthorName { get; set; }
+            public string? AuthorUsername { get; set; }
+            public string Text { get; set; } = "";
+            /// <summary>file_id самой большой фотографии в сообщении (если есть).</summary>
+            public string? PhotoFileId { get; set; }
+            /// <summary>Токен бота, на котором пришёл апдейт (визарду нужен для ответов).</summary>
+            public string Token { get; set; } = "";
+        }
+
         /// <summary>Долгий опрос Telegram (официальный потолок 50 с).</summary>
         private const int TelegramLongPollTimeoutSeconds = 50;
 
@@ -136,8 +161,10 @@ namespace RPBot
         }
 
         public TelegramMirrorService(DiscordSocketClient client, Func<IReadOnlyList<MirrorTarget>> targetsProvider,
-            string? discordBotToken = null, HttpClient? httpClient = null)
+            string? discordBotToken = null, HttpClient? httpClient = null,
+            Func<TgPrivateMessage, Task>? privateMessageHandler = null)
         {
+            _privateMessageHandler = privateMessageHandler;
             _client = client ?? throw new ArgumentNullException(nameof(client));
             _targetsProvider = targetsProvider ?? throw new ArgumentNullException(nameof(targetsProvider));
             _discordBotToken = discordBotToken;
@@ -168,7 +195,8 @@ namespace RPBot
                 while (!ct.IsCancellationRequested)
                 {
                     var targets = _targetsProvider()
-                        .Where(t => !string.IsNullOrWhiteSpace(t.Token) && t.ChatId != 0 && t.ChannelId != 0)
+                        .Where(t => !string.IsNullOrWhiteSpace(t.Token) && t.ChatId != 0
+                                    && (t.ChannelId != 0 || t.WizardEnabled))
                         .ToList();
 
                     if (targets.Count == 0)
@@ -212,7 +240,24 @@ namespace RPBot
             var json = await GetUpdatesAsync(token, offset, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json)) return;
 
-            var posts = ParseChannelPosts(json);
+            var posts = ParseUpdates(json, out var privateMessages, out var allMaxUpdateId);
+
+            // Личные сообщения боту (визард событий): сначала обрабатываем, потом
+            // единым offset'ом подтверждаем всё (channel_post + message + прочее).
+            if (privateMessages.Count > 0 && _privateMessageHandler != null)
+            {
+                foreach (var pm in privateMessages)
+                {
+                    pm.Token = token;
+                    try { await _privateMessageHandler(pm).ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        BotLogger.Error(LogCategory.System,
+                            $"[tg_mirror] private-message handler failed chat={pm.ChatId} user={pm.AuthorId}: {ex.GetType().Name}: {ex.Message}");
+                    }
+                }
+            }
+
             if (posts.Count == 0)
             {
                 // Апдейты посторонних типов (my_chat_member, edited_message и пр.)
@@ -220,11 +265,21 @@ namespace RPBot
                 // их каждый тик, long-poll отвечает мгновенно и цикл разгоняется до
                 // десятков опросов в секунду. Без лога: это штатный случай, а тикать
                 // он может раз в 30-90 секунд — в лог попадал чистый шум.
-                ConfirmAllUpdateIds(token, json);
+                // Обработанные private-сообщения визарда попадают сюда же — offset по
+                // ним уже сдвинут (allMaxUpdateId включает их update_id).
+                if (allMaxUpdateId >= 0)
+                {
+                    _offsetsByToken[token] = allMaxUpdateId + 1;
+                    SaveOffsets();
+                }
+                else
+                {
+                    ConfirmAllUpdateIds(token, json);
+                }
                 return;
             }
 
-            var maxUpdateId = posts.Max(p => p.UpdateId);
+            var maxUpdateId = Math.Max(posts.Max(p => p.UpdateId), allMaxUpdateId);
             _offsetsByToken[token] = maxUpdateId + 1;
             SaveOffsets();
 
@@ -254,6 +309,11 @@ namespace RPBot
                     BotLogger.Debug(LogCategory.System,
                         $"[tg_mirror] poll: пост из чужого chat={group.Key} (нет цели) — пропускаем");
                     continue; // другой канал — не наш
+                }
+                if (target.ChannelId == 0)
+                {
+                    // Гильдия только для визарда (зеркало не включено) — канальные посты не зеркалим.
+                    continue;
                 }
                 var groupPosts = group.OrderBy(p => p.MessageId).ToList();
 
@@ -949,10 +1009,21 @@ namespace RPBot
             }
         }
 
-        /// <summary>Разбор ответа getUpdates: только channel_post.</summary>
+        /// <summary>Разбор ответа getUpdates: channel_post + message (private) для визарда.</summary>
         public static List<TgChannelPost> ParseChannelPosts(string json)
+        => ParseUpdates(json, out _, out _);
+
+        /// <summary>
+        /// Полный разбор ответа getUpdates. Возвращает канал-посты для зеркала;
+        /// <paramref name="privateMessages"/> — личные сообщения боту (chat.type=private)
+        /// для визарда событий; <paramref name="maxUpdateId"/> — максимальный update_id
+        /// среди ВСЕХ разобранных апдейтов (для смещения offset'а).
+        /// </summary>
+        public static List<TgChannelPost> ParseUpdates(string json, out List<TgPrivateMessage> privateMessages, out long maxUpdateId)
         {
             var result = new List<TgChannelPost>();
+            privateMessages = new List<TgPrivateMessage>();
+            maxUpdateId = -1;
             if (string.IsNullOrWhiteSpace(json)) return result;
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
@@ -960,6 +1031,45 @@ namespace RPBot
 
             foreach (var update in updates.EnumerateArray())
             {
+                var updIdRead = false;
+                long updIdVal = -1;
+                if (update.TryGetProperty("update_id", out var updIdEl) && updIdEl.TryGetInt64(out var uiv))
+                {
+                    updIdVal = uiv;
+                    updIdRead = true;
+                    if (updIdVal > maxUpdateId) maxUpdateId = updIdVal;
+                }
+
+                // Апдейты визарда: "message" в private-чате.
+                if (update.TryGetProperty("message", out var msgEl)
+                    && msgEl.ValueKind == JsonValueKind.Object
+                    && msgEl.TryGetProperty("chat", out var msgChat)
+                    && msgChat.TryGetProperty("type", out var chatType)
+                    && chatType.GetString() == "private")
+                {
+                    var pm = new TgPrivateMessage { UpdateId = updIdRead ? updIdVal : 0 };
+                    if (msgEl.TryGetProperty("message_id", out var pmMid)) pm.MessageId = pmMid.GetInt32();
+                    if (msgChat.TryGetProperty("id", out var pmChatId)) pm.ChatId = pmChatId.GetInt64();
+                    if (msgEl.TryGetProperty("from", out var pmFrom))
+                    {
+                        if (pmFrom.TryGetProperty("id", out var pmFromId)) pm.AuthorId = pmFromId.GetInt64();
+                        if (pmFrom.TryGetProperty("first_name", out var fn)) pm.AuthorName = fn.GetString();
+                        if (pmFrom.TryGetProperty("last_name", out var ln)
+                            && pm.AuthorName != null
+                            && ln.GetString() is { } lnS)
+                            pm.AuthorName = $"{pm.AuthorName} {lnS}".Trim();
+                        if (pmFrom.TryGetProperty("username", out var un)) pm.AuthorUsername = un.GetString();
+                    }
+                    if (msgEl.TryGetProperty("text", out var pmText) && pmText.ValueKind == JsonValueKind.String)
+                        pm.Text = pmText.GetString() ?? "";
+                    else if (msgEl.TryGetProperty("caption", out var pmCap) && pmCap.ValueKind == JsonValueKind.String)
+                        pm.Text = pmCap.GetString() ?? ""; // фото с подписью-паспортом визарда
+                    if (msgEl.TryGetProperty("photo", out var pmPhoto) && pmPhoto.ValueKind == JsonValueKind.Array)
+                        pm.PhotoFileId = ExtractLargestPhotoFileId(pmPhoto);
+                    privateMessages.Add(pm);
+                    continue;
+                }
+
                 var postEl = default(JsonElement);
                 var isEdit = false;
                 if (update.TryGetProperty("channel_post", out postEl))
@@ -971,10 +1081,9 @@ namespace RPBot
                     isEdit = true; // правка поста канала
                 }
                 else continue;
-                if (postEl.ValueKind != JsonValueKind.Object) continue;
 
                 var post = new TgChannelPost { IsEdit = isEdit };
-                if (update.TryGetProperty("update_id", out var updId)) post.UpdateId = updId.GetInt64();
+                if (updIdRead) post.UpdateId = updIdVal;
                 if (postEl.TryGetProperty("message_id", out var mid)) post.MessageId = mid.GetInt32();
                 if (postEl.TryGetProperty("chat", out var chat) && chat.TryGetProperty("id", out var chatId))
                     post.ChatId = chatId.GetInt64();
@@ -1081,8 +1190,10 @@ namespace RPBot
                 ["offset"] = offset.ToString(),
                 ["timeout"] = TelegramLongPollTimeoutSeconds.ToString(),
                 // Правки постов приходят отдельным типом апдейта edited_channel_post —
-                // без него в подписке EditMirrorAsync недостижим.
-                ["allowed_updates"] = "[\"channel_post\",\"edited_channel_post\"]",
+                // без них в подписке EditMirrorAsync недостижим. message — личные
+                // сообщения боту (визард событий); поллер один на токен, второй
+                // getUpdates с тем же токеном вернёт 409.
+                ["allowed_updates"] = "[\"channel_post\",\"edited_channel_post\",\"message\"]",
             };
             var json = await PostTelegramAsync(token, "getUpdates", args, ct).ConfigureAwait(false);
             if (json == null) return null;
@@ -1145,6 +1256,53 @@ namespace RPBot
                 BotLogger.Error(LogCategory.System, $"[tg_mirror] getFile не удался: {ex.Message}");
             }
             return null;
+        }
+
+        /// <summary>Публичная обёртка getFile для визарда: URL для скачивания фото по file_id.</summary>
+        public Task<string?> GetFileUrlPublicAsync(string token, string fileId)
+            => GetFileUrlAsync(token, fileId);
+
+        /// <summary>
+        /// Скачать фото из ТГ по file_id в поток (для визарда событий: обложка Discord-события).
+        /// Возвращает поток с содержимым или null.
+        /// </summary>
+        public async Task<Stream?> DownloadPhotoToStreamAsync(string token, string fileId)
+        {
+            var url = await GetFileUrlAsync(token, fileId).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            try
+            {
+                var resp = await _http.GetAsync(url).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                var ms = new MemoryStream();
+                await resp.Content.CopyToAsync(ms).ConfigureAwait(false);
+                ms.Position = 0;
+                return ms;
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.System, $"[tg_mirror] скачивание фото file_id={fileId} не удалось: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Отправить текст в личку Telegram-пользователю (визард событий).
+        /// Отдельно от уведомлений канала: chat_id = пользовательский, topic не используется.
+        /// </summary>
+        public async Task<bool> SendPrivateTextAsync(string token, long chatId, string text, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0) return false;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["text"] = text,
+                ["parse_mode"] = "HTML",
+            };
+            var json = await PostTelegramAsync(token, "sendMessage", args, ct).ConfigureAwait(false);
+            if (json != null && json.Contains("\"ok\":true")) return true;
+            BotLogger.Warn(LogCategory.System, $"[tg_wizard] sendMessage в личку chat={chatId} не удался: {(json ?? "null")}");
+            return false;
         }
 
         /// <summary>Читаем сохранённые offset-ы (по хэшу токена, чтобы не хранить секреты).</summary>

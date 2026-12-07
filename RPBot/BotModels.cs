@@ -67,6 +67,12 @@ public bool PredictionsEnabled { get; set; } = true;
         public string? TelegramMirrorLink { get; set; } = null;
 
         /// <summary>
+        /// Whitelist Telegram user ID (строки), которым разрешён визард создания
+        /// Discord-событий из лички бота (/создать). Пусто — визард выключен.
+        /// </summary>
+        public List<string>? TelegramEventWizardUserIds { get; set; } = null;
+
+        /// <summary>
         /// Маппинг Discord userId (строка) → имя мастера для Google Sheets.
         /// Если задано — используется вместо DisplayName при записи статистики.
         /// </summary>
