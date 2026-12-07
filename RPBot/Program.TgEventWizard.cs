@@ -31,12 +31,14 @@ namespace RPBot
 
         private enum TgWizAwait { None, Name, Desc, Date, Time }
 
-        private enum TgWizScreen { Main, Master, Place, Date, Time, Busy, CreateWarn }
+        private enum TgWizScreen { Main, Master, Place, Date, Time, Busy, CreateWarn, Cover }
 
         /// <summary>Сессия визанда: один черновик события на ТГ-чат.</summary>
         private sealed class TgWizSession
         {
             public ulong GuildId { get; set; }
+            /// <summary>Название сервера для шапки (пусто → fallback на GuildId).</summary>
+            public string GuildName { get; set; } = "";
             /// <summary>ТГ-юзер, которому принадлежит сессия (чужие нажатия отсекаются).</summary>
             public long AuthorTgId { get; set; }
             public string AuthorUsername { get; set; } = "";
@@ -87,6 +89,7 @@ namespace RPBot
         private const string TgWizCbDateTomorrow = "w:f_date_tmrw";
         private const string TgWizCbPlace = "w:f_place";
         private const string TgWizCbCover = "w:f_cover";
+        private const string TgWizCbCoverReplace = "w:f_cover_rep";
         private const string TgWizCbRmCover = "w:rm_photo";
         private const string TgWizCbBusy = "w:busy";
         private const string TgWizCbCreate = "w:create";
@@ -133,10 +136,16 @@ namespace RPBot
             if (!string.IsNullOrWhiteSpace(pm.PhotoFileId) && session != null)
             {
                 session.PhotoFileId = pm.PhotoFileId;
+                if (session.Screen == TgWizScreen.Cover)
+                {
+                    // ФОТО на экране обложки — подтверждение и возврат на форму.
+                    await TgWizGoMainAsync(svc, pm.Token, pm.ChatId, session);
+                    return;
+                }
                 if (session.Await == TgWizAwait.None && session.Screen == TgWizScreen.Main)
                 {
-                    await TgWizShowMainAsync(svc, pm.Token, pm.ChatId, session,
-                        append: "🖼 Обложка сохранена.\n");
+                    await TgWizSwapScreenAsync(svc, pm.Token, pm.ChatId, session,
+                        TgWizBuildMainText(session, "🖼 Обложка сохранена.\n"), TgWizMainButtons(session));
                     return;
                 }
             }
@@ -185,7 +194,8 @@ namespace RPBot
             if (IsTgWizBackCommand(text))
             {
                 session.Await = TgWizAwait.None;
-                await TgWizGoMainAsync(svc, pm.Token, pm.ChatId, session);
+                await SendTgWizTextAsync(svc, pm.Token, pm.ChatId,
+                    "⌨ Возврат — кнопкой «⬅ Назад» под сообщением. Текстом назад не работает.");
                 return;
             }
 
@@ -339,14 +349,43 @@ namespace RPBot
             }
             if (cbq.Data == TgWizCbCover)
             {
-                await SendTgWizTextAsync(svc, cbq.Token, cbq.ChatId,
-                    "Пришлите фото следующим сообщением — оно станет обложкой события. Можно пропустить.");
+                session.Await = TgWizAwait.None;
+                session.Screen = TgWizScreen.Cover;
+                if (session.PhotoFileId != null)
+                {
+                    // Обложка уже прикреплена — предложить убрать или заменить.
+                    var rowsExists = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+                    {
+                        Row(
+                            new TelegramMirrorService.TgInlineButton("🔄 Заменить", TgWizCbCoverReplace),
+                            new TelegramMirrorService.TgInlineButton("🗑 Убрать обложку", TgWizCbRmCover)),
+                        Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)),
+                    };
+                    await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                        "🖼 Обложка уже прикреплена. Пришлите новое фото — заменит текущее, либо уберите обложку.",
+                        rowsExists);
+                }
+                else
+                {
+                    await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                        "🖼 Пришлите фото следующим сообщением — оно станет обложкой события.",
+                        new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) });
+                }
                 return;
             }
             if (cbq.Data == TgWizCbRmCover)
             {
                 session.PhotoFileId = null;
                 await TgWizGoMainAsync(svc, cbq.Token, cbq.ChatId, session);
+                return;
+            }
+            if (cbq.Data == TgWizCbCoverReplace)
+            {
+                session.PhotoFileId = null;
+                session.Screen = TgWizScreen.Cover;
+                await TgWizSwapScreenAsync(svc, cbq.Token, cbq.ChatId, session,
+                    "🖼 Пришлите фото следующим сообщением — оно станет обложкой события.",
+                    new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) });
                 return;
             }
             if (cbq.Data == TgWizCbBusy)
@@ -531,6 +570,7 @@ namespace RPBot
             return new TgWizSession
             {
                 GuildId = guildId,
+                GuildName = _client?.GetGuild(guildId)?.Name ?? "",
                 AuthorTgId = pm.AuthorId,
                 AuthorUsername = pm.AuthorUsername ?? "",
             };
@@ -550,6 +590,8 @@ namespace RPBot
         {
             session.Await = TgWizAwait.None;
             session.Screen = TgWizScreen.Main;
+            if (string.IsNullOrWhiteSpace(session.GuildName))
+                session.GuildName = _client?.GetGuild(session.GuildId)?.Name ?? "";
             await TgWizShowMainAsync(svc, token, chatId, session);
         }
 
@@ -564,19 +606,19 @@ namespace RPBot
         {
             var sb = new StringBuilder();
             sb.AppendLine("🗓 Создание события Discord");
-            sb.AppendLine($"Сервер: <b>{TgHtmlEscape(session.GuildId.ToString())}</b>");
+            sb.AppendLine($"Сервер: <b>{TgHtmlEscape(string.IsNullOrWhiteSpace(session.GuildName) ? session.GuildId.ToString() : session.GuildName)}</b>");
             sb.AppendLine();
             if (append != null) sb.AppendLine(append.TrimEnd());
             sb.AppendLine($"{TgWizMark(session.Name.Length > 0)} Название: <b>{TgWizOrPlaceholder(session.Name)}</b>");
             sb.AppendLine($"{TgWizMark(session.Desc.Length > 0)} Описание: {TgWizOrPlaceholder(session.Desc.Length > 0 ? session.Desc : null)}");
             sb.AppendLine($"{TgWizMark(session.MasterId != 0)} Мастер: <b>{TgWizOrPlaceholder(session.MasterName.Length > 0 ? session.MasterName : null)}</b>");
+            sb.AppendLine($"{TgWizMark(session.ChannelId != 0)} Место: <b>{TgWizOrPlaceholder(session.ChannelName.Length > 0 ? session.ChannelName : null)}</b>");
             var dateStr = session.DateLocal?.ToString("dd.MM.yyyy") ?? "—";
             var timeStr = session.TimeOfDay != null
                 ? $"{session.TimeOfDay.Value.Hours:00}:{session.TimeOfDay.Value.Minutes:00}"
                 : "—";
             sb.AppendLine($"{TgWizMark(session.DateLocal != null)} Дата: <b>{dateStr}</b>");
             sb.AppendLine($"{TgWizMark(session.TimeOfDay != null)} Время: <b>{timeStr}</b>");
-            sb.AppendLine($"{TgWizMark(session.ChannelId != 0)} Место: <b>{TgWizOrPlaceholder(session.ChannelName.Length > 0 ? session.ChannelName : null)}</b>");
             sb.AppendLine($"{TgWizMark(session.PhotoFileId != null, "🖼")} Обложка: {(session.PhotoFileId != null ? "прикреплена" : "нет")}");
             sb.AppendLine();
             sb.AppendLine("Место — обязательное: голосовая комната сервера.");
@@ -594,6 +636,7 @@ namespace RPBot
         {
             var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
             {
+                Row(new TelegramMirrorService.TgInlineButton("👀 Занятость", TgWizCbBusy)),
                 Row(
                     new TelegramMirrorService.TgInlineButton("📝 Название", TgWizCbName),
                     new TelegramMirrorService.TgInlineButton("📄 Описание", TgWizCbDesc)),
@@ -603,15 +646,16 @@ namespace RPBot
                 Row(
                     new TelegramMirrorService.TgInlineButton("📅 Дата", TgWizCbDate),
                     new TelegramMirrorService.TgInlineButton("⏰ Время", TgWizCbTime)),
-                Row(
-                    new TelegramMirrorService.TgInlineButton("🖼 Обложка", TgWizCbCover)),
             };
             if (session.PhotoFileId != null)
-                rows.Add(Row(new TelegramMirrorService.TgInlineButton("🗑 Убрать обложку", TgWizCbRmCover)));
+                rows.Add(Row(
+                    new TelegramMirrorService.TgInlineButton("🖼 Обложка", TgWizCbCover),
+                    new TelegramMirrorService.TgInlineButton("🗑 Убрать обложку", TgWizCbRmCover)));
+            else
+                rows.Add(Row(new TelegramMirrorService.TgInlineButton("🖼 Обложка", TgWizCbCover)));
             rows.Add(Row(
-                new TelegramMirrorService.TgInlineButton("👀 Занятость", TgWizCbBusy),
-                new TelegramMirrorService.TgInlineButton("🚀 Создать", TgWizCbCreate)));
-            rows.Add(Row(new TelegramMirrorService.TgInlineButton("✖ Отмена", TgWizCbCancel)));
+                new TelegramMirrorService.TgInlineButton("🚀 Создать", TgWizCbCreate),
+                new TelegramMirrorService.TgInlineButton("✖ Отмена", TgWizCbCancel)));
             return rows;
         }
 
@@ -787,7 +831,7 @@ namespace RPBot
             var m = Regex.Match(text, @"^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$");
             if (!m.Success)
             {
-                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат даты: ДД.ММ.ГГГГ (например, 14.12.2025). Попробуйте ещё или «назад».");
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат даты: ДД.ММ.ГГГГ (например, 14.12.2025). Попробуйте ещё или кнопкой «⬅ Назад».");
                 return;
             }
             var day = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
@@ -795,7 +839,7 @@ namespace RPBot
             var year = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
             if (!RPBot.Calendar.CalendarTime.IsValidDate(year, month, day))
             {
-                await SendTgWizTextAsync(svc, token, chatId, $"❌ Такой даты не существует: {text}. Попробуйте ещё или «назад».");
+                await SendTgWizTextAsync(svc, token, chatId, $"❌ Такой даты не существует: {text}. Попробуйте ещё или кнопкой «⬅ Назад».");
                 return;
             }
             await TgWizAcceptDateYMDAsync(svc, token, chatId, session, new DateTime(year, month, day));
@@ -806,7 +850,7 @@ namespace RPBot
             var parsed = RPBot.Calendar.CalendarTime.ParseTime(text);
             if (parsed == null)
             {
-                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат времени: ЧЧ:ММ или ЧЧ ММ (например, 19:30). Попробуйте ещё или «назад».");
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Формат времени: ЧЧ:ММ или ЧЧ ММ (например, 19:30). Попробуйте ещё или кнопкой «⬅ Назад ».");
                 return;
             }
             var (hour, minute) = parsed.Value;
@@ -822,13 +866,13 @@ namespace RPBot
                 session.DateLocal.Value.Year, session.DateLocal.Value.Month, session.DateLocal.Value.Day, hour, minute);
             if (start == null)
             {
-                await SendTgWizTextAsync(svc, token, chatId, "❌ Не удалось собрать дату и время. Попробуйте ещё или «назад».");
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Не удалось собрать дату и время. Попробуйте ещё или кнопкой «⬅ Назад».");
                 return;
             }
             var now = RPBot.Calendar.CalendarTime.NowLocal();
             if (start.Value <= now)
             {
-                await SendTgWizTextAsync(svc, token, chatId, "❌ Время уже прошло — выберите будущее (пояс UTC+3) или «назад».");
+                await SendTgWizTextAsync(svc, token, chatId, "❌ Время уже прошло — выберите будущее (пояс UTC+3) или кнопкой «⬅ Назад».");
                 return;
             }
             session.TimeOfDay = new TimeSpan(hour, minute, 0);
@@ -1030,6 +1074,9 @@ namespace RPBot
 
             var local = startUtc.UtcDateTime + RPBot.Calendar.CalendarConst.ZoneOffset;
             var link = $"https://discord.com/events/{session.GuildId}/{ev.Id}";
+            // Кнопки/экранное сообщение больше не нужны — удаляем целиком, чтобы не жались.
+            var screenMsgId = session.ScreenMessageId;
+            if (screenMsgId != 0) await svc.DeletePrivateMessageAsync(token, chatId, screenMsgId);
             await SendTgWizTextAsync(svc, token, chatId,
                 $"✅ Событие создано: «{TgHtmlEscape(session.Name)}»\n" +
                 $"📅 {local:dd.MM.yyyy HH:mm} (UTC+3)\n" +
@@ -1057,26 +1104,26 @@ namespace RPBot
         private async Task TgWizSwapScreenAsync(TelegramMirrorService svc, string token, long chatId,
             TgWizSession session, string text, IReadOnlyList<IReadOnlyList<TelegramMirrorService.TgInlineButton>> rows)
         {
-            if (session.ScreenMessageId == 0)
+            // Каждый экран — новое сообщение; предыдущее экранное удаляем,
+            // чтобы последним сообщением бота всегда был текущий выбор.
+            var oldMsgId = session.ScreenMessageId;
+            var sent = await svc.SendPrivateKeyboardAsync(token, chatId, text, rows);
+            if (sent != 0)
             {
-                var sent = await svc.SendPrivateKeyboardAsync(token, chatId, text, rows);
-                if (sent != 0) session.ScreenMessageId = (int)sent;
+                session.ScreenMessageId = (int)sent;
+                session.LastScreen = text;
+                if (oldMsgId != 0 && oldMsgId != sent)
+                    await svc.DeletePrivateMessageAsync(token, chatId, oldMsgId);
             }
-            else if (text == session.LastScreen)
+            else if (oldMsgId != 0)
             {
-                return; // ТГ отвечает 400 на идентичную правку
-            }
-            else
-            {
-                var ok = await svc.EditPrivateMessageAsync(token, chatId, session.ScreenMessageId, text, rows);
-                if (!ok)
+                // Новое не ушло — пробуем отредактировать старое, иначе визард зависнет.
+                var ok = await svc.EditPrivateMessageAsync(token, chatId, oldMsgId, text, rows);
+                if (ok)
                 {
-                    // Сообщение потеряли (удалено юзером) — пробуем отправить новое.
-                    var sent = await svc.SendPrivateKeyboardAsync(token, chatId, text, rows);
-                    if (sent != 0) session.ScreenMessageId = (int)sent;
+                    session.LastScreen = text;
                 }
             }
-            session.LastScreen = text;
         }
 
         private async Task TgWizRedrawAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
@@ -1088,10 +1135,24 @@ namespace RPBot
                 case TgWizScreen.Date: await TgWizShowDateScreenAsync(svc, token, chatId, session); break;
                 case TgWizScreen.Time: await TgWizShowTimeScreenAsync(svc, token, chatId, session); break;
                 case TgWizScreen.Busy: await TgWizShowBusyScreenAsync(svc, token, chatId, session); break;
+                case TgWizScreen.Cover:
+                    await TgWizSwapScreenAsync(svc, token, chatId, session,
+                        session.PhotoFileId != null
+                            ? "🖼 Обложка уже прикреплена. Пришлите новое фото — заменит текущее, либо уберите обложку."
+                            : "🖼 Пришлите фото следующим сообщением — оно станет обложкой события.",
+                        session.PhotoFileId != null
+                            ? new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+                              {
+                                  Row(
+                                      new TelegramMirrorService.TgInlineButton("🔄 Заменить", TgWizCbCoverReplace),
+                                      new TelegramMirrorService.TgInlineButton("🗑 Убрать обложку", TgWizCbRmCover)),
+                                  Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)),
+                              }
+                            : new[] { Row(new TelegramMirrorService.TgInlineButton("⬅ Назад", TgWizCbBack)) });
+                    break;
                 default: await TgWizGoMainAsync(svc, token, chatId, session); break;
             }
         }
-
         private async Task CancelTgWizAsync(TelegramMirrorService svc, string token, long chatId, TgWizSession session)
         {
             var msgId = session.ScreenMessageId;
@@ -1105,7 +1166,7 @@ namespace RPBot
         {
             var sb = new StringBuilder();
             sb.AppendLine($"✏ Введите {field}:");
-            sb.AppendLine("Отправьте следующим сообщением. «/назад» — вернуться к форме.");
+            sb.AppendLine("Отправьте следующим сообщением. «⬅ Назад» — вернуться к форме (кнопкой).");
             var current = dateStr ?? timeStr;
             if (current != null) sb.AppendLine($"Сейчас задано: <b>{TgHtmlEscape(current)}</b>");
             return sb.ToString();

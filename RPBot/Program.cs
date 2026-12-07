@@ -10843,7 +10843,21 @@ private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component
         ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
         : $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)}.";
     cancelHint += "\nЕсли всё верно — нажми **Готово**, либо кнопки уберутся автоматически через минуту.";
-    await component.RespondAsync(cancelHint, ephemeral: true);
+    // Замещаем ephemeral-сообщение с выпадающим меню текстом подтверждения:
+    // меню исчезает, повторные смены с него невозможны.
+    try
+    {
+        await component.ModifyOriginalResponseAsync(msg =>
+        {
+            msg.Content = cancelHint;
+            msg.Components = new ComponentBuilder().Build();
+        });
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] edit menu failed (fallback respond): {ex.Message}");
+        await component.RespondAsync(cancelHint, ephemeral: true);
+    }
     BotLogger.Info(LogCategory.Discord, $"[EvAuthor] author swapped guild={guildId} event={eventId} newCreator={newCreatorId} by={component.User.Id}");
 }
 
