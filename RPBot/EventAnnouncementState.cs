@@ -73,6 +73,16 @@ public string? LastCoverImageUrl { get; set; }
 /// на каждом напоминании ради creatorId (см. rest-per-reminder).
 /// </summary>
 public ulong? LastCreatorId { get; set; }
+
+/// <summary>
+/// Переопределение отображаемого мастера события (Discord userId).
+/// Discord.API не позволяет менять Creator у GuildScheduledEvent, поэтому
+/// во ВСЕХ наших сообщениях (анонс, обновления, статусы, напоминание за час,
+/// TG) поле «Создал/Мастер» рисуется из этого поля, если задано.
+/// Ставится кнопкой «Сменить автора» под анонсом (админ/суперюзер).
+/// null/0 — показывать реального Discord-создателя.
+/// </summary>
+public ulong? EvCreatorOverrideId { get; set; }
 public string? LastUpdatedMark { get; set; }
 public DateTime? LastUpdatedAt { get; set; }
 

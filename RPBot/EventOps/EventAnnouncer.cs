@@ -86,6 +86,36 @@ namespace RPBot.EventOps
 
         public DiscordSocketClient Client => ResolveClient();
 
+        /// <summary>
+        /// Внутренний хелпер: кого показывать в поле «Создал/Мастер» для события.
+        /// Возвращает (userId, isOverride). При overrideEvCreatorId берём его,
+        /// иначе реального Discord-создателя. Override ставится кнопкой
+        /// «Сменить автора» (EvCreatorOverrideId в entry стор-анонсов).
+        /// </summary>
+        private static (ulong UserId, bool IsOverride) ResolveCreatorUser(
+            SocketGuildEvent guildEvent, EventAnnouncementEntry? entry)
+        {
+            if (entry?.EvCreatorOverrideId is { } ov && ov != 0)
+                return (ov, true);
+            if (guildEvent.Creator != null)
+                return (guildEvent.Creator.Id, false);
+            return (entry?.LastCreatorId ?? 0, false);
+        }
+
+        /// <summary>
+        /// Статический вариант для Rest-событий (ресинки, старты из REST) —
+        /// там SocketGuildEvent.Creator недоступен; создаём по entry-снапшоту.
+        /// </summary>
+        private static (ulong UserId, bool IsOverride) ResolveCreatorUser(
+            RestGuildEvent restEvent, EventAnnouncementEntry? entry)
+        {
+            if (entry?.EvCreatorOverrideId is { } ov && ov != 0)
+                return (ov, true);
+            if (restEvent.Creator != null)
+                return (restEvent.Creator.Id, false);
+            return (entry?.LastCreatorId ?? 0, false);
+        }
+
         public Task AnnounceCreatedAsync(SocketGuildEvent guildEvent)
             => AnnounceCreatedInternalAsync(guildEvent);
 
@@ -278,15 +308,20 @@ namespace RPBot.EventOps
             embedBuilder.AddField("📍 Где", whereText, true);
 
             string? createdByPlain = null;
-            if (guildEvent.Creator != null)
+            // Override мастера: entry здесь может быть из раннего Upsert'а; для Created
+            // событие только родилось — override появится позже кнопкой. Читаем стор
+            // всё равно (устойчиво к повторным.Created-событиям после resync).
+            EventAnnouncementEntry? earlyEntryForCreator = _store?.TryGet(guild.Id, guildEvent.Id);
+            var (creatorIdForEmbed, creatorIsOv) = ResolveCreatorUser(guildEvent, earlyEntryForCreator);
+            if (creatorIdForEmbed != 0)
             {
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            embedBuilder.AddField(creatorIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(creatorIdForEmbed), true);
             if (serverConfigs.TryGetValue(guild.Id, out var scCr)
-            && scCr.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedCr) == true
+            && scCr.MasterNameMap?.TryGetValue(creatorIdForEmbed.ToString(), out var mappedCr) == true
             && !string.IsNullOrWhiteSpace(mappedCr))
             createdByPlain = mappedCr;
             else
-            createdByPlain = guildEvent.Creator.Username;
+            createdByPlain = guild.GetUser(creatorIdForEmbed)?.Username ?? $"user {creatorIdForEmbed}";
             }
 
             embedBuilder.WithFooter("Чтобы это сообщение видеть и в личке: /event_notify action: Подписаться на уведомления");
@@ -305,7 +340,13 @@ namespace RPBot.EventOps
             {
                 try
                 {
-                    announceMsg = await announceChannel.SendMessageAsync(embed: embed);
+                    // Кнопки «Сменить автора»/«Готово» — только под анонсом в канале
+                    // (не в DM и не в TG). Убираются по «Готово» или через 60 сек
+                    // после смены автора (жмёт админ/суперюзер или мастер-гильдии).
+                    var evButtons = new ComponentBuilder()
+                        .WithButton("Сменить автора", $"ev_author_swap:{guild.Id}:{guildEvent.Id}", ButtonStyle.Secondary)
+                        .WithButton("Готово", $"ev_author_done:{guild.Id}:{guildEvent.Id}", ButtonStyle.Success);
+                    announceMsg = await announceChannel.SendMessageAsync(embed: embed, components: evButtons.Build());
                     Log($"[EVENT] announce sent discord_channel guild={guild.Id} event={guildEvent.Id} channel={announceChannel.Id} msg={announceMsg.Id}");
                     break;
                 }
@@ -385,15 +426,16 @@ namespace RPBot.EventOps
                         //   5) Пустая строка
                         //   6) Изменения + ссылка
                         string? creatorName = null;
-                        if (guildEvent.Creator != null)
+                        var (tgCrId, _) = ResolveCreatorUser(guildEvent, earlyEntryForCreator);
+                        if (tgCrId != 0)
                         {
                         if (serverConfigs.TryGetValue(guild.Id, out var scCr)
-                            && scCr.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedCr) == true
+                            && scCr.MasterNameMap?.TryGetValue(tgCrId.ToString(), out var mappedCr) == true
                             && !string.IsNullOrWhiteSpace(mappedCr))
                         creatorName = mappedCr;
                         else
-                        creatorName = guildEvent.Creator.Username;
-                                                }
+                        creatorName = guild.GetUser(tgCrId)?.Username ?? $"user {tgCrId}";
+                        }
 
                                                 var descTruncated = !string.IsNullOrWhiteSpace(guildEvent.Description)
                                                     ? guildEvent.Description.Trim().Length <= 800
@@ -591,8 +633,19 @@ namespace RPBot.EventOps
             embedBuilder.WithDescription(Truncate(guildEvent.Description, 2048));
             embedBuilder.AddField("🕒 Когда", $"<t:{new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc)).ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
-            if (guildEvent.Creator != null)
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            string? createdByPlain = null;
+            var (updCreatorId, updIsOv) = ResolveCreatorUser(guildEvent, entry);
+            if (updCreatorId != 0)
+            {
+            embedBuilder.AddField(updIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(updCreatorId), true);
+            if (serverConfigs.TryGetValue(guild.Id, out var scCr)
+            && scCr.MasterNameMap?.TryGetValue(updCreatorId.ToString(), out var mappedCr) == true
+            && !string.IsNullOrWhiteSpace(mappedCr))
+            createdByPlain = mappedCr;
+            else
+            createdByPlain = guild.GetUser(updCreatorId)?.Username ?? $"user {updCreatorId}";
+            }
+
             embedBuilder.AddField("✏️ Изменения", string.Join("\n", changesDiscord.Take(10)), false);
             embedBuilder.AddField("Статус", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", false);
                         embedBuilder.WithFooter("Чтобы это сообщение видеть и в личке: /event_notify action: Подписаться на уведомления");
@@ -694,15 +747,16 @@ namespace RPBot.EventOps
             if (_telegramNotifier != null && entry.TelegramMessageId > 0)
             {
                         string? creatorName = null;
-                        if (guildEvent.Creator != null)
+                        var (tgUpdCreatorId, _) = ResolveCreatorUser(guildEvent, entry);
+                        if (tgUpdCreatorId != 0)
                         {
-                                                if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scUp)
-                                                    && scUp.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedUp) == true
-                                                    && !string.IsNullOrWhiteSpace(mappedUp))
-                                                creatorName = mappedUp;
-                                                else
-                                                creatorName = guildEvent.Creator.Username;
-                                                }
+                        if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scUp)
+                            && scUp.MasterNameMap?.TryGetValue(tgUpdCreatorId.ToString(), out var mappedUp) == true
+                            && !string.IsNullOrWhiteSpace(mappedUp))
+                        creatorName = mappedUp;
+                        else
+                        creatorName = guild.GetUser(tgUpdCreatorId)?.Username ?? $"user {tgUpdCreatorId}";
+                        }
 
                                                 var descTruncated = !string.IsNullOrWhiteSpace(guildEvent.Description)
                                                     ? guildEvent.Description.Trim().Length <= 800
@@ -866,8 +920,8 @@ namespace RPBot.EventOps
             {
             embedBuilder.AddField("🕒 Начало", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
-            if (guildEvent.Creator != null)
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            var (stCreatorId, stIsOv) = ResolveCreatorUser(guildEvent, entry);
+            embedBuilder.AddField(stIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(stCreatorId), true);
             }
             else if (isCompleted)
             {
@@ -884,22 +938,22 @@ namespace RPBot.EventOps
             var completedUtc = entry.CompletedAtUtc ?? DateTimeOffset.UtcNow;
             embedBuilder.AddField("🛑 Завершение", $"<t:{completedUtc.ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
-            if (guildEvent.Creator != null)
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            var (cpCreatorId, cpIsOv) = ResolveCreatorUser(guildEvent, entry);
+            embedBuilder.AddField(cpIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(cpCreatorId), true);
             }
             else if (isCancelled)
             {
             embedBuilder.AddField("❌ Отменено", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
-            if (guildEvent.Creator != null)
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            var (cxCreatorId, cxIsOv) = ResolveCreatorUser(guildEvent, entry);
+            embedBuilder.AddField(cxIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(cxCreatorId), true);
             }
             else
             {
             embedBuilder.AddField("🕒 Когда", $"<t:{new DateTimeOffset(DateTime.SpecifyKind(guildEvent.StartTime.UtcDateTime, DateTimeKind.Utc)).ToUnixTimeSeconds()}:F>", true);
             embedBuilder.AddField("📍 Где", whereText, true);
-            if (guildEvent.Creator != null)
-            embedBuilder.AddField("👤 Создал", MentionUtils.MentionUser(guildEvent.Creator.Id), true);
+            var (dfCreatorId, dfIsOv) = ResolveCreatorUser(guildEvent, entry);
+            embedBuilder.AddField(dfIsOv ? "👤 Мастер" : "👤 Создал", MentionUtils.MentionUser(dfCreatorId), true);
             embedBuilder.AddField("Статус", $"<t:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:F>", false);
             }
                         embedBuilder.WithFooter("Чтобы это сообщение видеть и в личке: /event_notify action: Подписаться на уведомления");
@@ -1011,17 +1065,20 @@ namespace RPBot.EventOps
 
             // whoText для status:
             string? creatorNameStatus = null;
-            if (guildEvent.Creator != null)
             {
-                if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scSt)
-                    && scSt.MasterNameMap?.TryGetValue(guildEvent.Creator.Id.ToString(), out var mappedSt) == true
-                    && !string.IsNullOrWhiteSpace(mappedSt))
+                var (stTgId, stTgOv) = ResolveCreatorUser(guildEvent, entry);
+                if (stTgId != 0)
                 {
-                    creatorNameStatus = mappedSt;
-                }
-                else
-                {
-                    creatorNameStatus = guildEvent.Creator.Username;
+                    if (serverConfigs != null && serverConfigs.TryGetValue(guild.Id, out var scSt)
+                        && scSt.MasterNameMap?.TryGetValue(stTgId.ToString(), out var mappedSt) == true
+                        && !string.IsNullOrWhiteSpace(mappedSt))
+                    {
+                        creatorNameStatus = mappedSt;
+                    }
+                    else
+                    {
+                        creatorNameStatus = guild.GetUser(stTgId)?.Username ?? $"user {stTgId}";
+                    }
                 }
             }
 
@@ -1205,7 +1262,27 @@ namespace RPBot.EventOps
             // Имя создателя для REST-события: у RestGuildEvent нет удобного
             // доступа к Creator.Username, только CreatorId. Без сохранённого
             // snapshot'а мы не знаем отображаемое имя — пропускаем поле.
+            // Override мастера приоритетен: пытаемся взять имя из MasterNameMap,
+            // затем из кэша гильдии, затем из LastCreatorId.
             string? displayName = null;
+            {
+                var (restCreatorId, restIsOv) = ResolveCreatorUser(restEvent, entry);
+                if (restCreatorId != 0)
+                {
+                    if (serverConfigs != null && serverConfigs.TryGetValue(entry.GuildId, out var scRest)
+                        && scRest.MasterNameMap?.TryGetValue(restCreatorId.ToString(), out var mappedRest) == true
+                        && !string.IsNullOrWhiteSpace(mappedRest))
+                    {
+                        displayName = mappedRest;
+                    }
+                    else
+                    {
+                        var restUser = guild?.GetUser(restCreatorId) ?? await client.GetUserAsync(restCreatorId).ConfigureAwait(false)
+                                       ?? await client.Rest.GetUserAsync(restCreatorId).ConfigureAwait(false);
+                        displayName = restUser?.Username ?? $"user {restCreatorId}";
+                    }
+                }
+            }
 
             // Фактическое время старта для completed.
             DateTime? actualStartMsk = null;
@@ -1259,6 +1336,7 @@ namespace RPBot.EventOps
             if (!string.IsNullOrWhiteSpace(displayName))
                 embedBuilder.AddField(isStarted ? "👤 Мастер" : "👤 Создал", displayName, true);
             embedBuilder.WithFooter("Чтобы это сообщение видеть и в личке: /event_notify action: Подписаться на уведомления");
+            var restEmbed = embedBuilder.Build();
 
             try
             {
@@ -1266,7 +1344,7 @@ namespace RPBot.EventOps
                 var msg = ch != null ? await ch.GetMessageAsync(entry.AnnounceMessageId) as IUserMessage : null;
                 if (msg != null)
                 {
-                    await msg.ModifyAsync(m => m.Embed = embedBuilder.Build());
+                    await msg.ModifyAsync(m => m.Embed = restEmbed);
                     Log($"[EVENT] status-from-rest {status} discord_channel ok guild={entry.GuildId} event={entry.EventId} msg={entry.AnnounceMessageId}");
                 }
                 else
@@ -1292,7 +1370,7 @@ namespace RPBot.EventOps
                     var dmMsg = await dm.GetMessageAsync(kv.Value) as IUserMessage;
                     if (dmMsg != null)
                     {
-                        var dmEmbed = embedBuilder.Build().ToEmbedBuilder();
+                        var dmEmbed = restEmbed.ToEmbedBuilder();
                         dmEmbed.Footer = new EmbedFooterBuilder { Text = "Выкл: напиши «стоп» • Вкл: «хочу»" };
                         await dmMsg.ModifyAsync(m => m.Embed = dmEmbed.Build());
                         Log($"[EVENT] status-from-rest {status} discord_dm ok guild={entry.GuildId} event={entry.EventId} user={kv.Key} msg={kv.Value}");
@@ -1438,10 +1516,8 @@ namespace RPBot.EventOps
             for (int i = 0; i < changes.Count; i++)
             {
             // Защита от двойного дефиса: если элемент уже начинается с "- ", не добавляем префикс ещё раз.
-            // Префикс остаётся "• " (vtm-фикс из 18d33e0), а не "- " (новый формат master),
-            // т. к. пользователь предпочёл визуальный формат vtm-ветки.
             var item = ConvertLocalTimesToMsk(changes[i]);
-            var prefix = item.StartsWith("• ") ? string.Empty : "• ";
+            var prefix = item.StartsWith("- ") ? string.Empty : "- ";
             if (i > 0) sb.Append('\n').Append(prefix);
             else sb.Append(prefix);
             sb.Append(item);

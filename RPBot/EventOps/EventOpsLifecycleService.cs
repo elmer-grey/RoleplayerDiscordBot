@@ -1682,13 +1682,18 @@ namespace RPBot.EventOps
                 : (!string.IsNullOrWhiteSpace(entry.LastLocation) ? entry.LastLocation : "локация не указана");
             var creatorText = "(автор неизвестен)";
 
-                        // 🩹 rest-per-reminder: приоритет — LastCreatorId из стора (запомнили на Created
-                        // или LastUpdatedAnnounceAsync). Это убирает на каждом reminder блокирующий
-                        // REST-запрос GetGuildAsync + GetEventAsync. Раньше они шли всегда, и при
-                        // медленном REST reminders скапливались на dispatcher'е. Если LastCreatorId
-                        // неизвестен (старые записи до этого изменения) — fallback на REST, но с
-                        // таймаутом 2с (Task.WhenAny), чтобы не блокировать DM/TG-рассылку.
-                        if (entry.LastCreatorId is ulong storedCreatorId && storedCreatorId != 0)
+                        // 🩹 rest-per-reminder: приоритет — EvCreatorOverrideId (подмена автора
+                        // кнопкой «Сменить автора»), затем LastCreatorId из стора (запомнили на
+                        // Created или LastUpdatedAnnounceAsync). Это убирает на каждом reminder
+                        // блокирующий REST-запрос GetGuildAsync + GetEventAsync. Раньше они шли
+                        // всегда, и при медленном REST reminders скапливались на dispatcher'е.
+                        // Если оба неизвестны (старые записи) — fallback на REST, но с таймаутом
+                        // 2с (Task.WhenAny), чтобы не блокировать DM/TG-рассылку.
+                        if (entry.EvCreatorOverrideId is ulong ovCreatorId && ovCreatorId != 0)
+                        {
+                            creatorText = MentionUtils.MentionUser(ovCreatorId);
+                        }
+                        else if (entry.LastCreatorId is ulong storedCreatorId && storedCreatorId != 0)
                         {
                             creatorText = MentionUtils.MentionUser(storedCreatorId);
             }
