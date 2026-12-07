@@ -4,6 +4,7 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Threading.Tasks;
+using Discord;
 using Discord.WebSocket;
 
 namespace RPBot.Common
@@ -35,13 +36,20 @@ namespace RPBot.Common
                 {
                     var gcBefore = GcMetrics.Take();
                     var sw = Stopwatch.StartNew();
-                    await component.DeferAsync(ephemeral: ephemeral);
+                    // 🩹 hang-fix: Discord.Net 3.20 не имеет таймаута по умолчанию — на «полумёртвом»
+                    // соединении DeferAsync может висеть бесконечно (инцидент ev_author_swap 01.02).
+                    // Таймаут 5с + ретрай (следующая попытка часто проходит, т.к. соединение переустановлено).
+                    try { await component.DeferAsync(ephemeral: ephemeral, options: new RequestOptions { Timeout = 5000 }); }
+                    catch (OperationCanceledException)
+                    {
+                        if (attempt == 2) throw;
+                    }
                     sw.Stop();
                     deferred = true;
                     if (attempt > 0)
                     {
                         BotLogger.Info(LogCategory.Cmd,
-                            $"[{commandName}:DeferAsync] succeeded на попытке {attempt + 1}/3 для interaction={component.Id} (был 10062 ранее).");
+                            $"[{commandName}:DeferAsync] succeeded на попытке {attempt + 1}/3 для interaction={component.Id} (был таймаут/10062 ранее).");
                     }
                     else if (sw.Elapsed.TotalMilliseconds > 100)
                     {

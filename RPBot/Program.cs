@@ -10603,111 +10603,160 @@ private bool EvAuthorCanManage(SocketGuildUser? user, ulong guildId)
 
 private async Task HandleEventAuthorSwapButtonAsync(SocketMessageComponent component, string[] parts)
 {
+    // 🩹 hang-fix: этот хендлер не ACK-ил interaction до сборки меню — на зависшем REST-вызове
+    // обработчик висел бесконечно (инцидент ev_author_swap 01.02: ProcessButton залогирован,
+    // дальше тишина). Теперь: ранний Defer (type 6 DeferredUpdateMessage, с таймаутом и
+    // ретраями из ComponentPreDefer), меню — FollowupAsync (RespondAsync после defer
+    // в Discord.Net 3.20 недоступен), любой сетевой сбой больше не может повесить поток.
+    var sw = Stopwatch.StartNew();
     // Формат: ev_author_swap:{guildId}:{eventId}
-    if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-    {
-        await component.RespondAsync("Некорректный идентификатор события.", ephemeral: true);
+    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_swap"))
         return;
-    }
-
-    var user = component.User as SocketGuildUser;
-    if (!EvAuthorCanManage(user, guildId))
+    try
     {
-        await component.RespondAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-        return;
-    }
-
-    var guild = _client!.GetGuild(guildId);
-    if (guild == null)
-    {
-        await component.RespondAsync("Сервер недоступен.", ephemeral: true);
-        return;
-    }
-
-    if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
-    {
-        await component.RespondAsync("Анонс этого события не найден в сторе — кнопка недоступна.", ephemeral: true);
-        return;
-    }
-
-    // Кандидаты: мастера гильдии (роль MasterRoleId) ∪ ключи MasterNameMap,
-    // присутствующие в кэше гильдии. Лимит Discord — 25 опций.
-    var candidates = new List<SocketGuildUser>();
-    var seen = new HashSet<ulong>();
-    ulong? masterRoleId = _serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg0)
-        ? cfg0.MasterRoleId
-        : null;
-
-    void AddCandidate(SocketGuildUser u)
-    {
-        if (u == null || u.IsBot || !seen.Add(u.Id)) return;
-        candidates.Add(u);
-    }
-
-    if (masterRoleId is { } mrid && mrid != 0)
-    {
-        foreach (var u in guild.Users.Where(u => u.Roles.Any(r => r.Id == mrid)))
-            AddCandidate(u);
-    }
-
-    if (_serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg1)
-        && cfg1.MasterNameMap != null)
-    {
-        foreach (var key in cfg1.MasterNameMap.Keys)
+        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
         {
-            if (ulong.TryParse(key, out var uid) && guild.GetUser(uid) is { } mu)
-                AddCandidate(mu);
+            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+            return;
         }
-    }
 
-    if (candidates.Count == 0)
+        var user = component.User as SocketGuildUser;
+        if (!EvAuthorCanManage(user, guildId))
+        {
+            await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+            return;
+        }
+
+        var guild = _client!.GetGuild(guildId);
+        if (guild == null)
+        {
+            await component.FollowupAsync("Сервер недоступен.", ephemeral: true);
+            return;
+        }
+
+        if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
+        {
+            await component.FollowupAsync("Анонс этого события не найден в сторе — кнопка недоступна.", ephemeral: true);
+            return;
+        }
+
+        // Кандидаты: мастера гильдии (роль MasterRoleId) ∪ ключи MasterNameMap,
+        // присутствующие в кэше гильдии. Лимит Discord — 25 опций.
+        var candidates = new List<SocketGuildUser>();
+        var seen = new HashSet<ulong>();
+        ulong? masterRoleId = _serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg0)
+            ? cfg0.MasterRoleId
+            : null;
+
+        void AddCandidate(SocketGuildUser u)
+        {
+            if (u == null || u.IsBot || !seen.Add(u.Id)) return;
+            candidates.Add(u);
+        }
+
+        if (masterRoleId is { } mrid && mrid != 0)
+        {
+            foreach (var u in guild.Users.Where(u => u.Roles.Any(r => r.Id == mrid)))
+                AddCandidate(u);
+        }
+
+        if (_serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg1)
+            && cfg1.MasterNameMap != null)
+        {
+            foreach (var key in cfg1.MasterNameMap.Keys)
+            {
+                if (ulong.TryParse(key, out var uid) && guild.GetUser(uid) is { } mu)
+                    AddCandidate(mu);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            try
+            {
+                await component.FollowupAsync(
+                    "Не найдено ни одного мастера для подстановки. Проверь /settings master_role.",
+                    ephemeral: true);
+            }
+            catch (Exception fex)
+            {
+                BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup no-candidates failed: {fex.Message}");
+            }
+            return;
+        }
+
+        candidates.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+
+        if (candidates.Count > 25)
+            candidates = candidates.Take(25).ToList();
+
+        var menu = new SelectMenuBuilder()
+            .WithCustomId($"ev_author_select:{guildId}:{eventId}")
+            .WithPlaceholder("Кого назначить автором события…")
+            .WithMinValues(1)
+            .WithMaxValues(1);
+        foreach (var u in candidates)
+        {
+            var label = u.DisplayName.Length > 100 ? u.DisplayName[..97] + "…" : u.DisplayName;
+            menu.AddOption(label, u.Id.ToString());
+        }
+
+        var components = new ComponentBuilder().WithSelectMenu(menu).Build();
+        await component.FollowupAsync(
+            "Выбери мастера, которого показать автором события:",
+            components: components,
+            ephemeral: true);
+    }
+    catch (Exception ex)
     {
-        await component.RespondAsync("Не найдено ни одного мастера для подстановки. Проверь /settings master_role.", ephemeral: true);
-        return;
+        var gKey = parts.Length > 1 ? parts[1] : "?";
+        var eKey = parts.Length > 2 ? parts[2] : "?";
+        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] swap handler error guild={gKey} event={eKey}: {ex.Message}");
     }
-
-    candidates.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
-
-    if (candidates.Count > 25)
-        candidates = candidates.Take(25).ToList();
-
-    var menu = new SelectMenuBuilder()
-        .WithCustomId($"ev_author_select:{guildId}:{eventId}")
-        .WithPlaceholder("Кого назначить автором события…")
-        .WithMinValues(1)
-        .WithMaxValues(1);
-    foreach (var u in candidates)
+    finally
     {
-        var label = u.DisplayName.Length > 100 ? u.DisplayName[..97] + "…" : u.DisplayName;
-        menu.AddOption(label, u.Id.ToString());
+        var gKey = parts.Length > 1 ? parts[1] : "?";
+        var eKey = parts.Length > 2 ? parts[2] : "?";
+        if (sw.Elapsed.TotalMilliseconds > 2000)
+            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] swap handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms guild={gKey} event={eKey}");
     }
-
-    var components = new ComponentBuilder().WithSelectMenu(menu).Build();
-    await component.RespondAsync(
-        "Выбери мастера, которого показать автором события:",
-        components: components,
-        ephemeral: true);
 }
 
 /// <summary>Удаляет кнопки смены автора под анонсом (подтверждение «Готово»/авто).</summary>
 private async Task HandleEventAuthorDoneButtonAsync(SocketMessageComponent component, string[] parts)
 {
-    // Формат: ev_author_done:{guildId}:{eventId}
-    if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-    {
-        await component.RespondAsync("Некорректный идентификатор события.", ephemeral: true);
+    var sw = Stopwatch.StartNew();
+    // 🩹 hang-fix: defer с таймаутом/ретраями; после defer — только Followup.
+    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_done"))
         return;
-    }
-
-    var user = component.User as SocketGuildUser;
-    if (!EvAuthorCanManage(user, guildId))
+    try
     {
-        await component.RespondAsync("Подтвердить смену автора могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-        return;
-    }
+        // Формат: ev_author_done:{guildId}:{eventId}
+        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
+        {
+            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+            return;
+        }
 
-    await EvAuthorRemoveButtonsAsync(guildId, eventId);
-    await component.RespondAsync("Готово — кнопки убраны.", ephemeral: true);
+        var user = component.User as SocketGuildUser;
+        if (!EvAuthorCanManage(user, guildId))
+        {
+            await component.FollowupAsync("Подтвердить смену автора могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+            return;
+        }
+
+        await EvAuthorRemoveButtonsAsync(guildId, eventId);
+        await component.FollowupAsync("Готово — кнопки убраны.", ephemeral: true);
+    }
+    catch (Exception ex)
+    {
+        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] done handler error: {ex.Message}");
+    }
+    finally
+    {
+        if (sw.Elapsed.TotalMilliseconds > 2000)
+            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] done handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms");
+    }
 }
 
 private async Task EvAuthorRemoveButtonsAsync(ulong guildId, ulong eventId)
@@ -10723,10 +10772,10 @@ private async Task EvAuthorRemoveButtonsAsync(ulong guildId, ulong eventId)
         var guild = _client!.GetGuild(guildId);
         var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
         if (ch == null) return;
-        var msg = await ch.GetMessageAsync(entry.AnnounceMessageId) as IUserMessage;
+        var msg = await ch.GetMessageAsync(entry.AnnounceMessageId, options: new RequestOptions { Timeout = 5000 }) as IUserMessage;
         if (msg == null) return;
 
-        await msg.ModifyAsync(m => m.Components = null);
+        await msg.ModifyAsync(m => m.Components = null, new RequestOptions { Timeout = 5000 });
         BotLogger.Info(LogCategory.Discord, $"[EvAuthor] buttons removed guild={guildId} event={eventId}");
     }
     catch (Exception ex)
@@ -10737,128 +10786,155 @@ private async Task EvAuthorRemoveButtonsAsync(ulong guildId, ulong eventId)
 
 private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component)
 {
-    // Формат: ev_author_select:{guildId}:{eventId}
-    var parts = component.Data.CustomId.Split(':');
-    if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-    {
-        await component.RespondAsync("Некорректный идентификатор события.", ephemeral: true);
+    // 🩹 hang-fix: defer первым действием (type 6, таймаут/ретраи), далее все ответы —
+    // Followup/ModifyOriginal. @original после defer = сообщение с меню, поэтому
+    // замена меню подтверждением через ModifyOriginalResponseAsync сохраняется.
+    var sw = Stopwatch.StartNew();
+    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_select"))
         return;
-    }
-
-    var user = component.User as SocketGuildUser;
-    if (!EvAuthorCanManage(user, guildId))
-    {
-        await component.RespondAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-        return;
-    }
-
-    var selectedRaw = component.Data.Values?.FirstOrDefault();
-    if (!ulong.TryParse(selectedRaw, out var newCreatorId) || newCreatorId == 0)
-    {
-        await component.RespondAsync("Не удалось определить выбранного мастера.", ephemeral: true);
-        return;
-    }
-
-    if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
-    {
-        await component.RespondAsync("Анонс события не найден — смена невозможна.", ephemeral: true);
-        return;
-    }
-
-    var guild = _client!.GetGuild(guildId);
-    var newUser = guild?.GetUser(newCreatorId);
-    var newUserName = newUser?.DisplayName ?? newUser?.Username ?? $"user {newCreatorId}";
-
-    // 1) Стор: override автора (переживает рестарт).
-    entry.EvCreatorOverrideId = newCreatorId;
-    try { _eventAnnouncementStore.UpdateEntry(entry); }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] store update error guild={guildId} event={eventId}: {ex.Message}");
-    }
-
-    // 2) Перезарисовка поля «👤 Создал» в анонсе канала.
     try
     {
-        var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
-        if (ch != null && await ch.GetMessageAsync(entry.AnnounceMessageId) as IUserMessage is { } msg
-            && msg.Embeds is { } embeds && embeds.Count > 0)
+        // Формат: ev_author_select:{guildId}:{eventId}
+        var parts = component.Data.CustomId.Split(':');
+        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
         {
-            var embed0 = msg.Embeds.First();
-            var eb = embed0.ToEmbedBuilder();
-            var idx = eb.Fields.FindIndex(f => f.Name == "👤 Создал" || f.Name == "👤 Мастер");
-            if (idx >= 0)
-            {
-                var wasInline = idx < embed0.Fields.Length && embed0.Fields[idx].Inline;
-                eb.Fields[idx] = new EmbedFieldBuilder()
-                    .WithName("👤 Мастер")
-                    .WithValue(MentionUtils.MentionUser(newCreatorId))
-                    .WithIsInline(wasInline);
-                await msg.ModifyAsync(m => m.Embed = eb.Build());
-            }
-            else
-            {
-                var f = eb.Fields.FindIndex(f2 => f2.Name == "📍 Где");
-                if (f >= 0)
-                    eb.Fields.Insert(f + 1, new EmbedFieldBuilder()
-                        .WithName("👤 Мастер")
-                        .WithValue(MentionUtils.MentionUser(newCreatorId))
-                        .WithIsInline(true));
-                await msg.ModifyAsync(m => m.Embed = eb.Build());
-            }
+            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+            return;
         }
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] announce re-render error guild={guildId} event={eventId}: {ex.Message}");
-    }
 
-    // 3) Уведомление (ephemeral) + автоподтверждение через 60 секунд.
-    var cts = new CancellationTokenSource();
-    var key = $"{guildId}:{eventId}";
-    lock (_evAuthorConfirmTimers)
-    {
-        if (_evAuthorConfirmTimers.Remove(key, out var old))
-            old.Cancel();
-        _evAuthorConfirmTimers[key] = cts;
-    }
-
-    var token = cts.Token;
-    _ = Task.Run(async () =>
-    {
-        try
+        var user = component.User as SocketGuildUser;
+        if (!EvAuthorCanManage(user, guildId))
         {
-            await Task.Delay(TimeSpan.FromSeconds(60), token);
-            if (token.IsCancellationRequested) return;
-            await EvAuthorRemoveButtonsAsync(guildId, eventId);
+            await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+            return;
         }
-        catch (OperationCanceledException) { }
+
+        var selectedRaw = component.Data.Values?.FirstOrDefault();
+        if (!ulong.TryParse(selectedRaw, out var newCreatorId) || newCreatorId == 0)
+        {
+            await component.FollowupAsync("Не удалось определить выбранного мастера.", ephemeral: true);
+            return;
+        }
+
+        if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
+        {
+            await component.FollowupAsync("Анонс события не найден — смена невозможна.", ephemeral: true);
+            return;
+        }
+
+        var guild = _client!.GetGuild(guildId);
+        var newUser = guild?.GetUser(newCreatorId);
+        var newUserName = newUser?.DisplayName ?? newUser?.Username ?? $"user {newCreatorId}";
+
+        // 1) Стор: override автора (переживает рестарт).
+        entry.EvCreatorOverrideId = newCreatorId;
+        try { _eventAnnouncementStore.UpdateEntry(entry); }
         catch (Exception ex)
         {
-            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
+            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] store update error guild={guildId} event={eventId}: {ex.Message}");
         }
-    }, token);
 
-    var cancelHint = newUser != null
-        ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
-        : $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)}.";
-    cancelHint += "\nЕсли всё верно — нажми **Готово**, либо кнопки уберутся автоматически через минуту.";
-    // Замещаем ephemeral-сообщение с выпадающим меню текстом подтверждения:
-    // меню исчезает, повторные смены с него невозможны.
-    try
-    {
-        await component.ModifyOriginalResponseAsync(msg =>
+        // 2) Перезарисовка поля «👤 Создал» в анонсе канала.
+        try
         {
-            msg.Content = cancelHint;
-            msg.Components = new ComponentBuilder().Build();
-        });
+            var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
+            if (ch != null && await ch.GetMessageAsync(entry.AnnounceMessageId) as IUserMessage is { } msg
+                && msg.Embeds is { } embeds && embeds.Count > 0)
+            {
+                var embed0 = msg.Embeds.First();
+                var eb = embed0.ToEmbedBuilder();
+                var idx = eb.Fields.FindIndex(f => f.Name == "👤 Создал" || f.Name == "👤 Мастер");
+                if (idx >= 0)
+                {
+                    var wasInline = idx < embed0.Fields.Length && embed0.Fields[idx].Inline;
+                    eb.Fields[idx] = new EmbedFieldBuilder()
+                        .WithName("👤 Мастер")
+                        .WithValue(MentionUtils.MentionUser(newCreatorId))
+                        .WithIsInline(wasInline);
+                    await msg.ModifyAsync(m => m.Embed = eb.Build());
+                }
+                else
+                {
+                    var f = eb.Fields.FindIndex(f2 => f2.Name == "📍 Где");
+                    if (f >= 0)
+                        eb.Fields.Insert(f + 1, new EmbedFieldBuilder()
+                            .WithName("👤 Мастер")
+                            .WithValue(MentionUtils.MentionUser(newCreatorId))
+                            .WithIsInline(true));
+                    await msg.ModifyAsync(m => m.Embed = eb.Build());
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] announce re-render error guild={guildId} event={eventId}: {ex.Message}");
+        }
+
+        // 3) Уведомление (ephemeral) + автоподтверждение через 60 секунд.
+        var cts = new CancellationTokenSource();
+        var key = $"{guildId}:{eventId}";
+        lock (_evAuthorConfirmTimers)
+        {
+            if (_evAuthorConfirmTimers.Remove(key, out var old))
+                old.Cancel();
+            _evAuthorConfirmTimers[key] = cts;
+        }
+
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(60), token);
+                if (token.IsCancellationRequested) return;
+                await EvAuthorRemoveButtonsAsync(guildId, eventId);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
+            }
+        }, token);
+
+        var cancelHint = newUser != null
+            ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
+            : $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)}.";
+        cancelHint += "\nЕсли всё верно — нажми **Готово**, либо кнопки уберутся автоматически через минуту.";
+        // Замещаем ephemeral-сообщение с выпадающим меню текстом подтверждения:
+        // после defer @original — это deferred-ответ (для select — то же сообщение,
+        // где меню было), меню исчезает, повторные смены с него невозможны.
+        try
+        {
+            await component.ModifyOriginalResponseAsync(msg =>
+            {
+                msg.Content = cancelHint;
+                msg.Components = new ComponentBuilder().Build();
+            }, new RequestOptions { Timeout = 5000 });
+        }
+        catch (Exception ex)
+        {
+            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] edit menu failed (fallback followup): {ex.Message}");
+            try
+            {
+                await component.FollowupAsync(cancelHint, ephemeral: true);
+            }
+            catch (Exception fex)
+            {
+                BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup confirm failed: {fex.Message}");
+            }
+        }
+        BotLogger.Info(LogCategory.Discord, $"[EvAuthor] author swapped guild={guildId} event={eventId} newCreator={newCreatorId} by={component.User.Id}");
     }
     catch (Exception ex)
     {
-        BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] edit menu failed (fallback respond): {ex.Message}");
-        await component.RespondAsync(cancelHint, ephemeral: true);
+        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] select handler error: {ex.Message}");
     }
-    BotLogger.Info(LogCategory.Discord, $"[EvAuthor] author swapped guild={guildId} event={eventId} newCreator={newCreatorId} by={component.User.Id}");
+    finally
+    {
+        sw.Stop();
+        if (sw.Elapsed.TotalMilliseconds > 2000)
+            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] select handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms user={component.User?.Id}");
+    }
 }
 
 private static void CancelEvAuthorConfirmTimer(ulong guildId, ulong eventId)
