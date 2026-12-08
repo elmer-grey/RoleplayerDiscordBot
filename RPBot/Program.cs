@@ -12209,7 +12209,11 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("/settings action:set key:swear_words value:clear");
         sb.AppendLine("/settings action:set key:tg_event_wizard_users value:add 123456789012345678:@ivan_dm");
         sb.AppendLine("/settings action:set key:welcome_message value:{mention}, добро пожаловать на {server}!");
-        await command.RespondAsync(sb.ToString(), ephemeral: true);
+        await command.RespondAsync(embed: new EmbedBuilder()
+            .WithTitle("Справка по /settings")
+            .WithColor(Color.DarkBlue)
+            .WithDescription(sb.ToString())
+            .Build(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения справки
     }
     break;
@@ -12249,7 +12253,11 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         sb.AppendLine($"tg_mirror_channel: {sconfig.TelegramMirrorChannelID}");
                         sb.AppendLine($"tg_mirror_link: {sconfig.TelegramMirrorLink ?? ""}");
                         sb.AppendLine($"tg_event_wizard_users: {FormatTgWizardConfigList(sconfig)}");
-        await command.RespondAsync(sb.ToString(), ephemeral: true);
+        await command.RespondAsync(embed: new EmbedBuilder()
+            .WithTitle($"Настройки для сервера {guildId}")
+            .WithColor(Color.DarkBlue)
+            .WithDescription(sb.ToString())
+            .Build(), ephemeral: true);
         ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения списка настроек
     }
     break;
