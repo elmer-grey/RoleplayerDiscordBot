@@ -244,7 +244,7 @@ namespace RPBot
                             // TaskCanceledException от таймаута HttpClient (75 с) сюда тоже попадает:
                             // сеть к api.telegram.org «мигает» (DPI), запрос висит в чёрной дыре и
                             // умирает по таймауту. Это НЕ отмена сервиса — логируем и продолжаем.
-                            BotLogger.Error(LogCategory.System, $"[tg_mirror] {ex.GetType().Name}: {ex.Message}");
+                            BotLogger.Error(LogCategory.Tg, $"[tg_mirror] {ex.GetType().Name}: {ex.Message}");
                             await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                         }
                     }
@@ -278,7 +278,7 @@ namespace RPBot
                     try { await _privateMessageHandler(pm).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        BotLogger.Error(LogCategory.System,
+                        BotLogger.Error(LogCategory.Tg,
                             $"[tg_mirror] private-message handler failed chat={pm.ChatId} user={pm.AuthorId}: {ex.GetType().Name}: {ex.Message}");
                     }
                 }
@@ -293,7 +293,7 @@ namespace RPBot
                     try { await _callbackHandler(cbq).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        BotLogger.Error(LogCategory.System,
+                        BotLogger.Error(LogCategory.Tg,
                             $"[tg_mirror] callback handler failed chat={cbq.ChatId} user={cbq.AuthorId}: {ex.GetType().Name}: {ex.Message}");
                     }
                 }
@@ -334,12 +334,12 @@ namespace RPBot
                 : posts.ToList();
             if (foreign.Count == 0)
             {
-                BotLogger.Debug(LogCategory.System,
+                BotLogger.Debug(LogCategory.Tg,
                     $"[tg_mirror] poll: получено постов={posts.Count}, все от бота (не дублируем) chats=[{string.Join(",", posts.Select(p => p.ChatId).Distinct())}]");
                 return;
             }
             if (botUserId == 0)
-                BotLogger.Debug(LogCategory.System,
+                BotLogger.Debug(LogCategory.Tg,
                     "[tg_mirror] poll: getMe ещё не удался — фильтр автора отключён, посты обрабатываются как есть");
 
             var linksChanged = false;
@@ -347,7 +347,7 @@ namespace RPBot
             {
                 if (!chatToTarget.TryGetValue(group.Key, out var target))
                 {
-                    BotLogger.Debug(LogCategory.System,
+                    BotLogger.Debug(LogCategory.Tg,
                         $"[tg_mirror] poll: пост из чужого chat={group.Key} (нет цели) — пропускаем");
                     continue; // другой канал — не наш
                 }
@@ -364,7 +364,7 @@ namespace RPBot
                     try { linksChanged |= await EditMirrorAsync(target, token, e).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        BotLogger.Error(LogCategory.System,
+                        BotLogger.Error(LogCategory.Tg,
                             $"[tg_mirror] ошибка правки в Discord: {ex.GetType().Name}: {ex.Message} guild={target.GuildId} channel={target.ChannelId} tg_msg={e.MessageId}");
                     }
                 }
@@ -379,7 +379,7 @@ namespace RPBot
                     try { linksChanged |= await SendMirrorAsync(target, token, new[] { s }).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        BotLogger.Error(LogCategory.System,
+                        BotLogger.Error(LogCategory.Tg,
                             $"[tg_mirror] ошибка отправки в Discord: {ex.GetType().Name}: {ex.Message} guild={target.GuildId} channel={target.ChannelId}");
                     }
                 }
@@ -388,7 +388,7 @@ namespace RPBot
                     try { linksChanged |= await SendMirrorAsync(target, token, album.OrderBy(p => p.MessageId).ToList()).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        BotLogger.Error(LogCategory.System,
+                        BotLogger.Error(LogCategory.Tg,
                             $"[tg_mirror] ошибка отправки в Discord: {ex.GetType().Name}: {ex.Message} guild={target.GuildId} channel={target.ChannelId}");
                     }
                 }
@@ -417,7 +417,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] getMe не удался: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] getMe не удался: {ex.Message}");
                     _getMeNextTryUtc[hash] = DateTime.UtcNow.AddSeconds(300);
                     return 0;
             }
@@ -436,7 +436,7 @@ namespace RPBot
                 case SocketTextChannel textChannel:
                     return (await textChannel.SendMessageAsync(text, embeds: embeds).ConfigureAwait(false)).Id;
                 default:
-                    BotLogger.Error(LogCategory.System,
+                    BotLogger.Error(LogCategory.Tg,
                         $"[tg_mirror] канал {target.ChannelId} не текстовый/не найден (guild={target.GuildId}) — пост зеркала пропущен.");
                     return null;
             }
@@ -513,7 +513,7 @@ namespace RPBot
                 }
                 catch (Exception ex)
                 {
-                    BotLogger.Error(LogCategory.System,
+                    BotLogger.Error(LogCategory.Tg,
                         $"[tg_mirror] медиа-сообщение tg_msg={posts[0].MessageId} не отправлено: {ex.GetType().Name}: {ex.Message}");
                 }
                 finally
@@ -522,7 +522,7 @@ namespace RPBot
                 }
             }
 
-            BotLogger.Info(LogCategory.System,
+            BotLogger.Info(LogCategory.Tg,
                 $"[tg_mirror] отправлено в Discord guild={target.GuildId} channel={target.ChannelId} tg_msg={posts[0].MessageId} файл={firstPhotoName ?? "-"} медиа={media != null} embeds=1 discord_msg={sentId}");
             return true;
         }
@@ -542,11 +542,11 @@ namespace RPBot
                     await textChannel.SendFileAsync(new FileAttachment(media.Stream, media.FileName), "").ConfigureAwait(false);
                     break;
                 default:
-                    BotLogger.Error(LogCategory.System,
+                    BotLogger.Error(LogCategory.Tg,
                         $"[tg_mirror] канал {target.ChannelId} не текстовый/не найден (guild={target.GuildId}) — медиа-сообщение пропущено.");
                     return;
             }
-            BotLogger.Info(LogCategory.System,
+            BotLogger.Info(LogCategory.Tg,
                 $"[tg_mirror] медиа отправлено вторым сообщением guild={target.GuildId} channel={target.ChannelId} файл={media.FileName}");
         }
 
@@ -569,7 +569,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Debug(LogCategory.System,
+                BotLogger.Debug(LogCategory.Tg,
                     $"[tg_mirror] фото tg_msg={post.MessageId} не прикреплено: {ex.GetType().Name}: {ex.Message}");
                 return null;
             }
@@ -618,7 +618,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Debug(LogCategory.System,
+                BotLogger.Debug(LogCategory.Tg,
                     $"[tg_mirror] медиа {post.MediaKind} не прикреплено (guild download fail): {ex.GetType().Name}: {ex.Message}");
                 return null;
             }
@@ -715,7 +715,7 @@ namespace RPBot
                 case SocketTextChannel textChannel:
                     return (await textChannel.SendFilesAsync(attachments, "", embeds: embeds).ConfigureAwait(false)).Id;
                 default:
-                    BotLogger.Error(LogCategory.System,
+                    BotLogger.Error(LogCategory.Tg,
                         $"[tg_mirror] канал {target.ChannelId} не текстовый/не найден (guild={target.GuildId}) — пост зеркала пропущен.");
                     return null;
             }
@@ -789,7 +789,7 @@ namespace RPBot
             {
                 // Правка пришла раньше первой успешной отправки (например, маппинг
                 // потерялся) — уходим в обычную отправку, чтобы пост не потерялся.
-                BotLogger.Info(LogCategory.System,
+                BotLogger.Info(LogCategory.Tg,
                     $"[tg_mirror] правка tg_msg={post.MessageId} без пары в Discord — отправляю как новый пост (guild={target.GuildId})");
                 return await SendMirrorAsync(target, token, new[] { post }).ConfigureAwait(false);
             }
@@ -851,12 +851,12 @@ namespace RPBot
             }
             else
             {
-                BotLogger.Error(LogCategory.System,
+                BotLogger.Error(LogCategory.Tg,
                     $"[tg_mirror] правка tg_msg={post.MessageId}: Discord-канал {dref.ChannelId} не найден (guild={target.GuildId}) — пропущено.");
                 return false;
             }
 
-            BotLogger.Info(LogCategory.System,
+            BotLogger.Info(LogCategory.Tg,
                 $"[tg_mirror] правка применена в Discord guild={target.GuildId} channel={dref.ChannelId} tg_msg={post.MessageId} discord_msg={dref.MessageId}");
             return true;
         }
@@ -1044,7 +1044,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Warn(LogCategory.System,
+                BotLogger.Warn(LogCategory.Tg,
                     $"[tg_mirror] подтверждение посторонних апдейтов: {ex.GetType().Name}: {ex.Message}");
                 return 0;
             }
@@ -1273,7 +1273,7 @@ namespace RPBot
             // 409: другой процесс уже делает getUpdates на этом токене — не спамим.
             if (json.Contains("\"error_code\":409"))
             {
-                BotLogger.Info(LogCategory.System, "[tg_mirror] getUpdates: 409 Conflict (кто-то ещё читает этот токен) — ждём.");
+                BotLogger.Info(LogCategory.Tg, "[tg_mirror] getUpdates: 409 Conflict (кто-то ещё читает этот токен) — ждём.");
                 await Task.Delay(TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
                 return null;
             }
@@ -1325,7 +1325,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] getFile не удался: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] getFile не удался: {ex.Message}");
             }
             return null;
         }
@@ -1353,7 +1353,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] скачивание фото file_id={fileId} не удалось: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] скачивание фото file_id={fileId} не удалось: {ex.Message}");
                 return null;
             }
         }
@@ -1373,8 +1373,34 @@ namespace RPBot
             };
             var json = await PostTelegramAsync(token, "sendMessage", args, ct).ConfigureAwait(false);
             if (json != null && json.Contains("\"ok\":true")) return true;
-            BotLogger.Warn(LogCategory.System, $"[tg_wizard] sendMessage в личку chat={chatId} не удался: {(json ?? "null")}");
+            BotLogger.Warn(LogCategory.Tg, $"[tg_wizard] sendMessage в личку chat={chatId} не удался: {(json ?? "null")}");
             return false;
+        }
+
+        /// <summary>
+        /// Отправить текст в личку; возвращает message_id при успехе (для отложенного удаления).
+        /// </summary>
+        public async Task<long> SendPrivateTextReturningIdAsync(string token, long chatId, string text, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0) return 0;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["text"] = text,
+                ["parse_mode"] = "HTML",
+            };
+            var json = await PostTelegramAsync(token, "sendMessage", args, ct).ConfigureAwait(false);
+            long messageId = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(json ?? "{}");
+                if (doc.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("message_id", out var midEl))
+                    messageId = midEl.GetInt64();
+            }
+            catch { }
+            if (json != null && json.Contains("\"ok\":true")) return messageId;
+            BotLogger.Warn(LogCategory.Tg, $"[tg_wizard] sendMessage+id chat={chatId} не удался: {(json ?? "null")}");
+            return 0;
         }
 
         /// <summary>
@@ -1401,7 +1427,7 @@ namespace RPBot
             }
             catch { }
             if (json != null && json.Contains("\"ok\":true")) return messageId;
-            BotLogger.Warn(LogCategory.System, $"[tg_wizard] sendMessage+keyboard chat={chatId} не удался: {(json ?? "null")}");
+            BotLogger.Warn(LogCategory.Tg, $"[tg_wizard] sendMessage+keyboard chat={chatId} не удался: {(json ?? "null")}");
             return 0;
         }
 
@@ -1420,7 +1446,7 @@ namespace RPBot
             };
             var json = await PostTelegramAsync(token, "editMessageText", args, ct).ConfigureAwait(false);
             if (json != null && json.Contains("\"ok\":true")) return true;
-            BotLogger.Warn(LogCategory.System,
+            BotLogger.Warn(LogCategory.Tg,
                 $"[tg_wizard] editMessageText chat={chatId} msg={messageId} не удался: {(json ?? "null")}");
             return false;
         }
@@ -1511,7 +1537,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] ошибка чтения offsets: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] ошибка чтения offsets: {ex.Message}");
             }
         }
 
@@ -1528,7 +1554,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] ошибка записи offsets: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] ошибка записи offsets: {ex.Message}");
             }
         }
 
@@ -1572,7 +1598,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] ошибка чтения links: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] ошибка чтения links: {ex.Message}");
             }
         }
 
@@ -1624,7 +1650,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System, $"[tg_mirror] ошибка записи links: {ex.Message}");
+                BotLogger.Error(LogCategory.Tg, $"[tg_mirror] ошибка записи links: {ex.Message}");
             }
         }
 

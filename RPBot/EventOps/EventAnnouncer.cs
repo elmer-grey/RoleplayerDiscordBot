@@ -463,6 +463,15 @@ namespace RPBot.EventOps
                         tgMessageId = await _telegramNotifier.SendMessageReturningMessageIdAsync(guild.Id, tgText);
                         }
                         Log($"[EVENT] announce sent telegram guild={guild.Id} event={guildEvent.Id} msg={(tgMessageId.HasValue ? tgMessageId.Value : 0)} hasPhoto={tgHasPhoto}");
+                        if (tgMessageId.HasValue)
+                        {
+                        var entryForTg = _store.TryGet(guild.Id, guildEvent.Id);
+                        if (entryForTg != null)
+                        {
+                        entryForTg.LastTelegramText = tgText;
+                        try { _store.Upsert(entryForTg); } catch { }
+                        }
+                        }
                         }
                         }
                         catch (Exception ex)
@@ -581,6 +590,30 @@ namespace RPBot.EventOps
             var changesDiscord = new List<string>();
             try
             {
+            // Смена мастера (кнопкой «Сменить автора» / из ТГ-визарда):
+            // одноразовая строка «Мастер: X → Y» в блок изменений.
+            if (entry.PendingCreatorChangeFromId is { } pcFrom && pcFrom != 0
+                && entry.PendingCreatorChangeToId is { } pcTo && pcTo != 0)
+            {
+                string oldName = $"user {pcFrom}";
+                string newName = $"user {pcTo}";
+                if (serverConfigs.TryGetValue(guild.Id, out var scPc))
+                {
+                    if (scPc.MasterNameMap?.TryGetValue(pcFrom.ToString(), out var mFrom) == true
+                        && !string.IsNullOrWhiteSpace(mFrom))
+                        oldName = mFrom;
+                    else
+                        oldName = guild.GetUser(pcFrom)?.Username ?? oldName;
+                    if (scPc.MasterNameMap?.TryGetValue(pcTo.ToString(), out var mTo) == true
+                        && !string.IsNullOrWhiteSpace(mTo))
+                        newName = mTo;
+                    else
+                        newName = guild.GetUser(pcTo)?.Username ?? newName;
+                }
+                var pcText = $"Мастер: {oldName} → {newName}";
+                changes.Add(pcText);
+                changesDiscord.Add(pcText);
+            }
             // diff из live-cache, если before есть
             if (before != null)
             {
@@ -593,6 +626,18 @@ namespace RPBot.EventOps
             }
             }
             catch { }
+
+            // Одноразовая запись «Мастер: X → Y» показана — сбрасываем.
+            if (entry.PendingCreatorChangeFromId != null || entry.PendingCreatorChangeToId != null)
+            {
+                try
+                {
+                    entry.PendingCreatorChangeFromId = null;
+                    entry.PendingCreatorChangeToId = null;
+                    _store.UpdateEntry(entry);
+                }
+                catch { }
+            }
 
             var updatedMark = $"Обновлено: {DateTime.Now:dd.MM.yyyy HH:mm}";
             // Discord-время выводится как локальный unix-timestamp (рендерится в часовом поясе читателя).
@@ -780,6 +825,11 @@ namespace RPBot.EventOps
                         : await _telegramNotifier.EditMessageTextWithDetailsAsync(guild.Id, entry.TelegramMessageId, tgText);
 
                         Log($"[EVENT] update telegram {(ok ? "ok" : $"fail — {err}")} guild={guild.Id} event={guildEvent.Id} msg={entry.TelegramMessageId} hasPhoto={entry.TelegramHasPhoto}");
+                        if (ok)
+                        {
+                        entry.LastTelegramText = tgText;
+                        try { _store.UpdateEntry(entry); } catch { }
+                        }
                         }
                         }
                         catch (Exception ex)
@@ -1119,6 +1169,11 @@ namespace RPBot.EventOps
                         entry.TelegramMessageId = sentId.Value;
                         entry.TelegramHasPhoto = false;
                         _store.Upsert(entry);
+                        }
+                        if (ok)
+                        {
+                        entry.LastTelegramText = tgText;
+                        try { _store.UpdateEntry(entry); } catch { }
                         }
                         string sendOutcome;
                         if (ok) sendOutcome = "sent";
@@ -1460,7 +1515,11 @@ namespace RPBot.EventOps
                                             // (особенно ObjectDisposedException, который раньше молча
                                             // проскакивал как info и не привлекал внимания).
                                             if (ok)
+                                            {
+                                                entry.LastTelegramText = tgText;
+                                                try { _store.UpdateEntry(entry); } catch { }
                                                 Log($"[EVENT] status-from-rest {status} telegram ok guild={entry.GuildId} event={entry.EventId} msg={entry.TelegramMessageId}");
+                                            }
                                             else
                                                 LogWarn($"[EVENT] status-from-rest {status} telegram fail — {error} guild={entry.GuildId} event={entry.EventId} msg={entry.TelegramMessageId}");
                                         }
@@ -1473,6 +1532,11 @@ namespace RPBot.EventOps
                                             {
                                                 entry.TelegramMessageId = sentId.Value;
                                                 entry.TelegramHasPhoto = false;
+                                            }
+                                            if (ok)
+                                            {
+                                                entry.LastTelegramText = tgText;
+                                                try { _store.UpdateEntry(entry); } catch { }
                                             }
                                             string sendOutcome;
                                             if (ok) sendOutcome = "sent";

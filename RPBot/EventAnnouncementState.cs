@@ -83,6 +83,23 @@ public ulong? LastCreatorId { get; set; }
 /// null/0 — показывать реального Discord-создателя.
 /// </summary>
 public ulong? EvCreatorOverrideId { get; set; }
+
+/// <summary>
+/// Одноразовая запись «Мастер: X → Y» для блока «Изменения» при следующем
+/// обновлении события: FromId = прежний мастер (override либо LastCreatorId),
+/// ToId = новый. После первого показа (AnnounceUpdatedInternalAsync)
+/// сбрасывается в null.
+/// </summary>
+public ulong? PendingCreatorChangeFromId { get; set; }
+public ulong? PendingCreatorChangeToId { get; set; }
+
+/// <summary>
+/// Последний отправленный Telegram-текст анонса (HTML). Нужен, чтобы при
+/// смене мастера точечно заменить строку «👤 Создал: …» / «👤 Мастер: …»
+/// через editMessageText/editMessageCaption, не трогая шапку статуса.
+/// </summary>
+public string? LastTelegramText { get; set; }
+
 public string? LastUpdatedMark { get; set; }
 public DateTime? LastUpdatedAt { get; set; }
 

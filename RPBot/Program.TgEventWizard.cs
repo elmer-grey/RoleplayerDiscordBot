@@ -126,7 +126,7 @@ namespace RPBot
             var svc = _telegramMirrorService;
             if (svc == null)
             {
-                BotLogger.Error(LogCategory.System, "[tg_wizard] mirror-сервис недоступен — сообщение пропущено");
+                BotLogger.Error(LogCategory.Tg, "[tg_wizard] mirror-сервис недоступен — сообщение пропущено");
                 return;
             }
 
@@ -516,9 +516,42 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System,
+                BotLogger.Error(LogCategory.Tg,
                     $"[tg_wizard] sendMessage error chat={chatId}: {ex.GetType().Name}: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Отправляет текст в личку и удаляет его через 30с (переходные уведомления визарда:
+        /// «Не хватает…», «Визард закрыт…» — чтобы они не копились в чате).
+        /// </summary>
+        private static async Task SendTgWizTransientTextAsync(TelegramMirrorService svc, string token, long chatId, string text)
+        {
+            long msgId;
+            try
+            {
+                msgId = await svc.SendPrivateTextReturningIdAsync(token, chatId, text);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Tg,
+                    $"[tg_wizard] sendMessage(transient) error chat={chatId}: {ex.GetType().Name}: {ex.Message}");
+                return;
+            }
+            if (msgId == 0) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30));
+                    await svc.DeletePrivateMessageAsync(token, chatId, (int)msgId);
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Debug(LogCategory.Tg,
+                        $"[tg_wizard] автоудаление уведомления chat={chatId} msg={msgId} не удалось: {ex.Message}");
+                }
+            });
         }
 
         // ======================== Whitelist-резолв ========================
@@ -896,7 +929,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Warn(LogCategory.System, $"[tg_wizard] не удалось прочитать события сервера: {ex.Message}");
+                BotLogger.Warn(LogCategory.Tg, $"[tg_wizard] не удалось прочитать события сервера: {ex.Message}");
                 events = new List<IGuildScheduledEvent>();
             }
             var upcoming = events
@@ -943,7 +976,7 @@ namespace RPBot
             if (session.ChannelId == 0) missing.Add("место (голосовая комната)");
             if (missing.Count > 0)
             {
-                await SendTgWizTextAsync(svc, token, chatId, "❌ Не хватает: " + string.Join(", ", missing) + ".");
+                await SendTgWizTransientTextAsync(svc, token, chatId, "❌ Не хватает: " + string.Join(", ", missing) + ".");
                 return;
             }
 
@@ -979,7 +1012,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Warn(LogCategory.System, $"[tg_wizard] не удалось прочитать события для конфликта: {ex.Message}");
+                BotLogger.Warn(LogCategory.Tg, $"[tg_wizard] не удалось прочитать события для конфликта: {ex.Message}");
             }
 
             if (conflicts.Count > 0)
@@ -1040,7 +1073,7 @@ namespace RPBot
                 {
                     coverStream = await svc.DownloadPhotoToStreamAsync(token, session.PhotoFileId);
                     if (coverStream == null)
-                        BotLogger.Warn(LogCategory.System, "[tg_wizard] обложка не скачалась — событие создаётся без обложки");
+                        BotLogger.Warn(LogCategory.Tg, "[tg_wizard] обложка не скачалась — событие создаётся без обложки");
                 }
                 if (coverStream != null)
                 {
@@ -1063,7 +1096,7 @@ namespace RPBot
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System,
+                BotLogger.Error(LogCategory.Tg,
                     $"[tg_wizard] создание события не удалось guild={session.GuildId}: {ex.GetType().Name}: {ex.Message}");
                 await SendTgWizTextAsync(svc, token, chatId, "❌ Discord не принял событие: " + ex.Message);
                 return;
@@ -1082,7 +1115,7 @@ namespace RPBot
                 $"📅 {local:dd.MM.yyyy HH:mm} (UTC+3)\n" +
                 $"📍 {TgHtmlEscape(channel.Name)}\n" +
                 $"👤 Мастер: {TgHtmlEscape(session.MasterName)}\n🔗 {link}");
-            BotLogger.Info(LogCategory.System,
+            BotLogger.Info(LogCategory.Tg,
                 $"[tg_wizard] событие создано guild={session.GuildId} event={ev.Id} master={session.MasterId} from chat={chatId}");
 
             lock (_tgWizLock) _tgWizSessions.Remove(chatId);
@@ -1158,7 +1191,7 @@ namespace RPBot
             var msgId = session.ScreenMessageId;
             lock (_tgWizLock) _tgWizSessions.Remove(chatId);
             if (msgId != 0) await svc.DeletePrivateMessageAsync(token, chatId, msgId);
-            await SendTgWizTextAsync(svc, token, chatId, "Визард закрыт. Черновик удалён.");
+            await SendTgWizTransientTextAsync(svc, token, chatId, "Визард закрыт. Черновик удалён.");
         }
 
         private static string TgWizPromptText(TgWizSession session, string field, int maxLen,
@@ -1209,7 +1242,7 @@ namespace RPBot
                 }
                 if (entry == null)
                 {
-                    BotLogger.Warn(LogCategory.System,
+                    BotLogger.Warn(LogCategory.Tg,
                         $"[tg_wizard] запись анонса не появилась за 12с guild={guildId} event={eventId} — override не применён");
                     return;
                 }
@@ -1218,7 +1251,7 @@ namespace RPBot
                 try { store.UpdateEntry(entry); }
                 catch (Exception ex)
                 {
-                    BotLogger.Error(LogCategory.System,
+                    BotLogger.Error(LogCategory.Tg,
                         $"[tg_wizard] store override error guild={guildId} event={eventId}: {ex.Message}");
                 }
 
@@ -1228,17 +1261,20 @@ namespace RPBot
                     if (entry == null) break;
                     if (entry.AnnounceMessageId != 0)
                     {
-                        await ReRenderTgWizardMasterFieldAsync(guildId, entry, masterId);
+                        if (_eventAuthorSwap != null)
+                            await _eventAuthorSwap.ApplyMasterSwapAsync(entry, masterId);
+                        else
+                            await ReRenderTgWizardMasterFieldAsync(guildId, entry, masterId);
                         return;
                     }
                     await Task.Delay(500);
                 }
-                BotLogger.Info(LogCategory.System,
+                BotLogger.Info(LogCategory.Tg,
                     $"[tg_wizard] анонс не отправлен за 12с guild={guildId} event={eventId} — поле «Мастер» отрисуется анонсером с override");
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System,
+                BotLogger.Error(LogCategory.Tg,
                     $"[tg_wizard] override pipeline error guild={guildId} event={eventId}: {ex.GetType().Name}: {ex.Message}");
             }
         }
@@ -1275,12 +1311,12 @@ namespace RPBot
                             .WithIsInline(true));
                 }
                 await msg.ModifyAsync(m => m.Embed = eb.Build());
-                BotLogger.Info(LogCategory.System,
+                BotLogger.Info(LogCategory.Tg,
                     $"[tg_wizard] поле «Мастер» перерисовано guild={guildId} event={entry.EventId} master={masterId}");
             }
             catch (Exception ex)
             {
-                BotLogger.Error(LogCategory.System,
+                BotLogger.Error(LogCategory.Tg,
                     $"[tg_wizard] re-render error guild={guildId} event={entry.EventId}: {ex.GetType().Name}: {ex.Message}");
             }
         }

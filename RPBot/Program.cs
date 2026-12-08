@@ -96,6 +96,7 @@ private VoicePointsService? _voicePointsService;
         private RPBot.EventOps.EventOpsRemigrationService? _eventOpsRemigrator;
         private RPBot.EventOps.EventOpsLifecycleService? _eventOpsLifecycle;
         private EventAnnouncer? _eventAnnouncer;
+        private EventAuthorSwapService? _eventAuthorSwap;
         private IWebDashboard? _webDashboard;
 private GoogleSheetsService? _googleSheetsService;
 private LavalinkService? _lavalinkService;
@@ -1376,6 +1377,11 @@ private void SaveServerConfigs()
     _telegramNotifier,
     _eventAnnouncementStore,
     _eventNotifications!);
+    _eventAuthorSwap = new EventAuthorSwapService(
+        () => _client,
+        () => _telegramNotifier,
+        _eventAnnouncementStore,
+        () => _serverConfigs!);
     _eventOpsOrchestrator.OnCreatedAsync = AnnouncerOnCreatedAsync;
         // 🩹 event-update-delegate-wipe: OnUpdatedAsync здесь НЕ назначаем. Раньше
         // `= AnnouncerOnUpdatedAsync` (с default-кэшем) стоял в ините, а
@@ -3255,6 +3261,7 @@ public static string CategoryCssClass(LogCategory category) => category switch
         LogCategory.Sheets  => "cat-sheets",
         LogCategory.Config  => "cat-config",
         LogCategory.Cmd     => "cat-cmd",
+        LogCategory.Tg      => "cat-tg",
         _                   => "cat-other",
 };
 
@@ -10834,40 +10841,16 @@ private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component
             BotLogger.Error(LogCategory.Discord, $"[EvAuthor] store update error guild={guildId} event={eventId}: {ex.Message}");
         }
 
-        // 2) Перезарисовка поля «👤 Создал» в анонсе канала.
+        // 2) Перезарисовка поля «👤 Создал» во всех поверхностях анонса:
+        //    канал + DM + Telegram-сообщение (если есть).
         try
         {
-            var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
-            if (ch != null && await ch.GetMessageAsync(entry.AnnounceMessageId) as IUserMessage is { } msg
-                && msg.Embeds is { } embeds && embeds.Count > 0)
-            {
-                var embed0 = msg.Embeds.First();
-                var eb = embed0.ToEmbedBuilder();
-                var idx = eb.Fields.FindIndex(f => f.Name == "👤 Создал" || f.Name == "👤 Мастер");
-                if (idx >= 0)
-                {
-                    var wasInline = idx < embed0.Fields.Length && embed0.Fields[idx].Inline;
-                    eb.Fields[idx] = new EmbedFieldBuilder()
-                        .WithName("👤 Мастер")
-                        .WithValue(MentionUtils.MentionUser(newCreatorId))
-                        .WithIsInline(wasInline);
-                    await msg.ModifyAsync(m => m.Embed = eb.Build());
-                }
-                else
-                {
-                    var f = eb.Fields.FindIndex(f2 => f2.Name == "📍 Где");
-                    if (f >= 0)
-                        eb.Fields.Insert(f + 1, new EmbedFieldBuilder()
-                            .WithName("👤 Мастер")
-                            .WithValue(MentionUtils.MentionUser(newCreatorId))
-                            .WithIsInline(true));
-                    await msg.ModifyAsync(m => m.Embed = eb.Build());
-                }
-            }
+            if (_eventAuthorSwap != null)
+                await _eventAuthorSwap.ApplyMasterSwapAsync(entry, newCreatorId);
         }
         catch (Exception ex)
         {
-            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] announce re-render error guild={guildId} event={eventId}: {ex.Message}");
+            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] surfaces re-render error guild={guildId} event={eventId}: {ex.Message}");
         }
 
         // 3) Уведомление (ephemeral) + автоподтверждение через 60 секунд.

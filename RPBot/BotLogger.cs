@@ -34,6 +34,7 @@ namespace RPBot
     Rolls,
         VtM,
             Beta,
+        Tg,
         }
 
     public static class LogCategoryExtensions
@@ -394,6 +395,7 @@ namespace RPBot
             LogCategory.Predict => ConsoleColor.DarkCyan,
             LogCategory.Points  => ConsoleColor.DarkMagenta,
             LogCategory.Session => ConsoleColor.DarkGreen,
+                LogCategory.Tg      => ConsoleColor.DarkCyan,
             LogCategory.System  => ConsoleColor.Gray,
             LogCategory.Boot    => ConsoleColor.White,
             LogCategory.Discord => ConsoleColor.Blue,
