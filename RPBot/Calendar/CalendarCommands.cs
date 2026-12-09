@@ -710,17 +710,38 @@ namespace RPBot.Calendar
             };
         }
 
-        /// <summary>Вьюха по scope кнопки «назад».</summary>
+        /// <summary>Вьюха по scope кнопки «назад». Scope может быть составным:
+        /// «month:yyyy-MM» (список месяца) и «cat:key» (список категории) —
+        // раньше любые кроме home/categories падали в справку (баг п.11/16.1).</summary>
         private (Embed, MessageComponent) BuildScopeView(ulong guildId, CalendarGuildData data, string scope, SocketGuildUser? user, ulong userId)
         {
             if (scope != "home" && user == null)
                 return DeniedView("Меню календаря доступно участникам сервера.");
-            return scope switch
+            switch (scope)
             {
-                "home" => CalendarMenuViews.HomeView(data, user!, IsManager(data, user!)),
-                "categories" => CalendarMenuViews.CategoriesView(guildId, data, userId),
-                _ => CalendarMenuViews.HelpView(guildId),
-            };
+                case "home":
+                    return CalendarMenuViews.HomeView(data, user!, IsManager(data, user!));
+                case "categories":
+                    return CalendarMenuViews.CategoriesView(guildId, data, userId);
+                case "upcoming":
+                    return CalendarMenuViews.UpcomingView(guildId, data, userId);
+                case "my":
+                    return CalendarMenuViews.MySubsView(guildId, data, userId);
+                case "month":
+                case "month:":
+                    // Старые сообщения без даты в scope — открываем текущий месяц.
+                    return CalendarMenuViews.MonthPickerView(guildId, data, userId);
+                case "cat":
+                    // Старые сообщения со scope без ключа категории (баг Split(':')).
+                    return CalendarMenuViews.CategoriesView(guildId, data, userId);
+            }
+            if (scope.StartsWith("month:", StringComparison.Ordinal)
+                && TryParseYearMonth(scope[6..], out var backYear, out var backMonth))
+                return CalendarMenuViews.MonthListView(guildId, data, backYear, backMonth, userId);
+            if (scope.StartsWith("cat:", StringComparison.Ordinal)
+                && CalendarMenuViews.CategoryFromKey(scope[4..]) is { } backCat)
+                return CalendarMenuViews.CategoryListView(guildId, data, backCat, userId);
+            return CalendarMenuViews.HelpView(guildId);
         }
 
         private static (Embed, MessageComponent) DeniedView(string text)
@@ -732,10 +753,11 @@ namespace RPBot.Calendar
         /// <summary>Селект «Подробнее»: карточка события с кнопкой подписки и возвратом.</summary>
         private async Task HandleEventPickAsync(SocketMessageComponent component)
         {
-            // cal_pick:<guildId>:<scope>
+            // cal_pick:<guildId>:<scope> — scope может быть составным («cat:bday»,
+            // «month:2026-01»), поэтому склеиваем хвост обратно, а не берём только parts[2].
             var parts = component.Data.CustomId.Split(':');
             var guildId = ulong.TryParse(parts.ElementAtOrDefault(1), out var g) ? g : component.GuildId ?? 0;
-            var scope = parts.ElementAtOrDefault(2) ?? "home";
+            var scope = parts.Length > 2 ? string.Join(':', parts.Skip(2)) : "home";
             var eventId = component.Data.Values.FirstOrDefault();
             var e = _store.FindEvent(guildId, eventId ?? string.Empty);
             if (e == null)
