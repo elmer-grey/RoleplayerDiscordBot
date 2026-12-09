@@ -23,6 +23,15 @@ namespace RPBot.EventOps
                 private TelegramNotifier? _telegramNotifier;
                 private readonly object _telegramNotifierLock = new();
 
+                /// <summary>
+                /// Колбэк «анонс в канале отправлен» — Program ставит по нему таймер
+                /// авто-удаления кнопок «Сменить автора»/«Готово» (через 60 сек).
+                /// Аргументы: guildId, eventId. Вызывается только при успешной отправке
+                /// (announceMsg != null); таймер корректно отменяется по «Готово»/смене автора.
+                /// </summary>
+                public Action<ulong, ulong>? OnAnnounceButtonsShown { get; set; }
+
+
                 public EventAnnouncer(
                     DiscordSocketClient client,
                     Func<IReadOnlyDictionary<ulong, ServerConfig>> serverConfigsProvider,
@@ -348,6 +357,16 @@ namespace RPBot.EventOps
                         .WithButton("Готово", $"ev_author_done:{guild.Id}:{guildEvent.Id}", ButtonStyle.Success);
                     announceMsg = await announceChannel.SendMessageAsync(embed: embed, components: evButtons.Build());
                     Log($"[EVENT] announce sent discord_channel guild={guild.Id} event={guildEvent.Id} channel={announceChannel.Id} msg={announceMsg.Id}");
+                    try
+                    {
+                        // Кнопки ушли в канал — мастер мог забыть нажать «Готово»:
+                        // Program ставит 60-сек таймер авто-удаления (отменяется по «Готово»).
+                        OnAnnounceButtonsShown?.Invoke(guild.Id, guildEvent.Id);
+                    }
+                    catch (Exception cbEx)
+                    {
+                        Log($"[EVENT] OnAnnounceButtonsShown callback failed guild={guild.Id} event={guildEvent.Id}: {cbEx.Message}");
+                    }
                     break;
                 }
                 catch (Exception sendEx) when (sendAttempts == 0)

@@ -527,7 +527,15 @@ namespace RPBot
                 {
                     var when = occ != null ? TgHtmlEscape(CalendarTime.FormatWithZone(occ.LocalAt, e.IsYearly)) : "наступлений нет";
                     sb.AppendLine($"<b>{TgHtmlEscape(e.Title)}</b>");
-                    sb.AppendLine($" └ 🕐 {when} · 🔔 {TgHtmlEscape(sub!.LeadLabel)}");
+                    if (e.IsMirror)
+                    {
+                        // Зеркало /event: напоминание за час приходит по логике события, не календаря.
+                        sb.AppendLine($" └ 🕐 {when} ·🎫 событие Discord: напоминание за час — по его логике");
+                    }
+                    else
+                    {
+                        sb.AppendLine($" └ 🕐 {when} · 🔔 {TgHtmlEscape(sub!.LeadLabel)}");
+                    }
                     sb.AppendLine();
                 }
             return (sb.ToString(), TgCalListButtons(session, mine.Select(x => (x.e, x.occ!)).ToList(), "home"));
@@ -568,6 +576,8 @@ namespace RPBot
             sb.AppendLine($"📅 <b>{TgHtmlEscape(e.Title)}</b>");
             sb.AppendLine($"🕐 {when}");
             sb.AppendLine($"🏷 {TgHtmlEscape(CalendarViews.CategoryName(e.Category))} · ID <code>{TgHtmlEscape(e.Id)}</code>");
+            if (e.IsMirror)
+                sb.AppendLine("🎫 Событие Discord/визарда: напоминание за час приходит по логике события — календарная кнопка 🔔 не действует.");
             if (!string.IsNullOrWhiteSpace(e.Description))
             {
                 var d = e.Description.Length > 700 ? e.Description[..697] + "…" : e.Description;
@@ -577,19 +587,29 @@ namespace RPBot
             return sb.ToString();
         }
 
-        /// <summary>Кнопки карточки: цикл подписки + навигация к списку/домой.</summary>
+        /// <summary>Кнопки карточки: цикл подписки + навигация к списку/домой. Для зеркал /event подписка disable.</summary>
         private IReadOnlyList<IReadOnlyList<TelegramMirrorService.TgInlineButton>> TgCalCardButtons(TgCalSession session, CalendarEvent e)
         {
-            var sub = e.FindSubscriptionTg(session.AuthorTgId);
-            var label = sub is { HasAnyLead: true } ? $"🔔 Напоминание: {sub.LeadLabel}" : "🔔 Напоминание: нет";
             var backCode = session.BackText.Length > 0 ? TgCalNormalizeBackCode(session.BackText) : "up";
-            return new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+            List<IReadOnlyList<TelegramMirrorService.TgInlineButton>> list;
+            if (e.IsMirror)
             {
-                TgCalRow(new TgInlineButton(label, $"{TgCalCbSubPrefix}{e.Id}")),
-                TgCalRow(
-                    new TgInlineButton("⬅ К списку", $"{TgCalCbBack}{backCode}"),
-                    new TgInlineButton("🏠 Меню", TgCalCbHome)),
-            };
+                // Зеркало /event: календарные напоминания не обслуживаются (EventOps шлёт свои).
+                list = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>();
+            }
+            else
+            {
+                var sub = e.FindSubscriptionTg(session.AuthorTgId);
+                var label = sub is { HasAnyLead: true } ? $"🔔 Напоминание: {sub.LeadLabel}" : "🔔 Напоминание: нет";
+                list = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
+                {
+                    TgCalRow(new TgInlineButton(label, $"{TgCalCbSubPrefix}{e.Id}")),
+                };
+            }
+            list.Add(TgCalRow(
+                new TgInlineButton("⬅ К списку", $"{TgCalCbBack}{backCode}"),
+                new TgInlineButton("🏠 Меню", TgCalCbHome)));
+            return list;
         }
 
         /// <summary>BackText-категория → корректный код кнопки «к списку».</summary>
@@ -617,6 +637,13 @@ namespace RPBot
             if (e == null)
             {
                 await svc.AnswerCallbackAsync(token, callbackId, "Событие уже не существует (удалено).");
+                return;
+            }
+            if (e.IsMirror)
+            {
+                // Зеркало /event: календарные напоминания не обслуживаются (EventOps шлёт свои).
+                await svc.AnswerCallbackAsync(token, callbackId,
+                    "🎫 Это событие Discord/визарда — напоминание за час приходит по логике события. Календарное 🔔 для него не действует.");
                 return;
             }
             var chat = session.AuthorTgId != 0 ? session.AuthorTgId : chatId;
@@ -864,6 +891,7 @@ namespace RPBot
             sb.AppendLine("📅 <b>Пост «сегодня — событие»</b> публикуется в момент начала (подписка не нужна).");
             sb.AppendLine("➕ <b>Своё событие:</b> «Предложить событие» — заявку рассмотрит доверенный, ответ придёт сюда.");
             sb.AppendLine("♻️ Даты без года — ежегодные события; с годом — одноразовые.");
+            sb.AppendLine("🎫 События с бейджем 🎫 созданы через Discord /event или ТГ-визард: напоминание за час приходит по логике события — календарное 🔔 для них не действует.");
             return (sb.ToString(), TgCalBackOnlyRow());
         }
 
@@ -892,6 +920,7 @@ namespace RPBot
             sb.Append($"<b>{date} {occ.LocalAt:HH:mm}</b> — {TgHtmlEscape(TgCalCut(e.Title, 60))}");
             var badge = TgCalCatBadge(e.Category);
             if (badge.Length > 0) sb.Append(' ').Append(badge);
+            if (e.IsMirror) sb.Append(" 🎫");
             sb.Append(" · <code>").Append(TgHtmlEscape(e.Id)).Append("</code>\n");
             var sub = tgChatId != 0 ? e.FindSubscriptionTg(tgChatId) : null;
             sb.Append(" └ 🔔 напоминание: ").Append(sub is { HasAnyLead: true } ? TgHtmlEscape(sub.LeadLabel) : "нет")

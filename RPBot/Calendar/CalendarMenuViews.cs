@@ -275,9 +275,19 @@ namespace RPBot.Calendar
                 {
                     var when = occ != null ? CalendarTime.FormatWithZone(occ.LocalAt, e.IsYearly) : "наступлений нет";
                     var role = e.CreatedBy == viewerId ? "автор" : "подписчик";
-                    var lead = sub is { HasAnyLead: true } ? sub.LeadLabel : "нет";
-                    lines.Add($"**{Trim(e.Title, 60)}** `ID {e.Id}`\n" +
-                              $"🕐 {when} · роль: {role} · 🔔 напоминание: {lead}");
+                    if (e.IsMirror)
+                    {
+                        // Зеркало /event: календарные напоминания не действуют — работает логика событий.
+                        lines.Add($"**{Trim(e.Title, 60)}** {SourceBadgeMirror} `ID {e.Id}`\n" +
+                                  $"🕐 {when} · роль: {role}\n" +
+                                  $"└ 🎫 Это событие Discord (/event): напоминание за час приходит по его логике, кнопка 🔔 календаря не нужна.");
+                    }
+                    else
+                    {
+                        var lead = sub is { HasAnyLead: true } ? sub.LeadLabel : "нет";
+                        lines.Add($"**{Trim(e.Title, 60)}** `ID {e.Id}`\n" +
+                                  $"🕐 {when} · роль: {role} · 🔔 напоминание: {lead}");
+                    }
                 }
                 eb.WithDescription(string.Join("\n", lines));
             }
@@ -364,7 +374,7 @@ namespace RPBot.Calendar
                     "**Напоминание** придёт в личные сообщения Discord в выбранное время (за 24 ч и/или за 1 ч до начала).\n" +
                     "**Пост «сегодня — событие»** публикуется в канал анонсов в момент начала (подписка не нужна).\n" +
                     "**Своё событие:** предложите через `/calendar propose` — его рассмотрит доверенный, ответ придёт в личку.\n" +
-                    "**События /event Discord и ТГ-визарда** автоматически появляются в календаре и синхронизируются.");
+                    "**События 🎫 /event Discord и ТГ-визарда** попадают сюда автоматически (бейдж 🎫): напоминание за час у них — по логике события (`/event_notify`), календарная кнопка 🔔 для них не действует.");
 
             var comp = new ComponentBuilder()
                 .WithButton("🏠 В меню", BackId(guildId, "home"), ButtonStyle.Secondary)
@@ -374,17 +384,24 @@ namespace RPBot.Calendar
 
         // ---------- КАРТОЧКА СОБЫТИЯ (из меню) ----------
 
-        /// <summary>Компоненты карточки из меню: кнопка цикла подписки + «Назад к списку».</summary>
+        /// <summary>Компоненты карточки из меню: кнопка цикла подписки + «Назад к списку». Для зеркал /event — пояснение вместо кнопки.</summary>
         public static MessageComponent CardComponents(ulong guildId, CalendarEvent e, ulong viewerId, string scope)
         {
-            var sub = e.FindSubscription(viewerId);
-            var label = sub is { HasAnyLead: true } ? $"🔔 Напоминание: {sub.LeadLabel}" : "🔔 Напоминание: нет";
-            return new ComponentBuilder()
-                .WithButton(label, customId: CalendarViews.SubId(guildId, e.Id),
-                    style: sub is { HasAnyLead: true } ? ButtonStyle.Secondary : ButtonStyle.Primary)
-                .WithButton("⬅️ К списку", BackId(guildId, scope), ButtonStyle.Secondary, row: 1)
-                .WithButton("🏠 В меню", BackId(guildId, "home"), ButtonStyle.Secondary, row: 1)
-                .Build();
+            var rows = new ComponentBuilder();
+            if (e.IsMirror)
+            {
+                rows.WithButton("🎫 Напоминания — по логике события", "cal_sub_mirror", ButtonStyle.Secondary, disabled: true);
+            }
+            else
+            {
+                var sub = e.FindSubscription(viewerId);
+                var label = sub is { HasAnyLead: true } ? $"🔔 Напоминание: {sub.LeadLabel}" : "🔔 Напоминание: нет";
+                rows.WithButton(label, CalendarViews.SubId(guildId, e.Id),
+                    style: sub is { HasAnyLead: true } ? ButtonStyle.Secondary : ButtonStyle.Primary);
+            }
+            rows.WithButton("⬅️ К списку", BackId(guildId, scope), ButtonStyle.Secondary, row: 1);
+            rows.WithButton("🏠 В меню", BackId(guildId, "home"), ButtonStyle.Secondary, row: 1);
+            return rows.Build();
         }
 
         // ---------- СЕЛЕКТЫ ----------
@@ -414,11 +431,15 @@ namespace RPBot.Calendar
             var sb = new StringBuilder();
             sb.Append(FormatWhen(e, occ)).Append(" — **").Append(Trim(e.Title, 60)).Append("**");
             if (e.Category != CalendarCategory.Other) sb.Append(' ').Append(CalendarViews.CategoryBadge(e.Category));
+            if (e.IsMirror) sb.Append(' ').Append(SourceBadgeMirror);
             sb.Append(" · `ID ").Append(e.Id).Append('`');
             var sub = viewerId != 0 ? e.FindSubscription(viewerId) : null;
             sb.Append('\n').Append(" └ 🔔 напоминание: ").Append(sub is { HasAnyLead: true } ? sub.LeadLabel : "нет");
             return sb.ToString();
         }
+
+        /// <summary>Бейдж зеркальной записи: событие создано через /event или ТГ-визард; напоминания — по логике событий.</summary>
+        public const string SourceBadgeMirror = "🎫";
 
         private static string FormatWhen(CalendarEvent e, CalendarOccurrence occ)
         {

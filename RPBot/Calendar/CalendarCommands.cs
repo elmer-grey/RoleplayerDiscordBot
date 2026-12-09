@@ -1268,6 +1268,14 @@ namespace RPBot.Calendar
                 await RespondEphemeral(component, "Событие уже не существует (удалено).").ConfigureAwait(false);
                 return;
             }
+            if (e.IsMirror)
+            {
+                // Зеркало /event: календарные напоминания не обслуживаются (EventOps шлёт свои
+                // reminder1h + посты). Кнопка в карточке disable, но id мог остаться со старых
+                // сообщений — отвечаем пояснением, а не молча.
+                await RespondEphemeral(component, "🎫 Это событие Discord (/event) — напоминание за час приходит по логике события и подписки /event_notify. Календарная кнопка 🔔 для него не действует.").ConfigureAwait(false);
+                return;
+            }
             var userId = component.User.Id;
             // Цикл подписки кнопкой: нет → день → час → день+час → нет.
             var sub = e.FindSubscription(userId);

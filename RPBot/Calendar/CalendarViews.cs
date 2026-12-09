@@ -121,6 +121,9 @@ namespace RPBot.Calendar
                 .ToString();
             eb.AddField("Когда", fields);
 
+            if (e.IsMirror)
+                eb.AddField("Источник", "🎫 Событие Discord или ТГ-визарда.\nКалендарные напоминания не действуют — напоминание за час приходит по логике события; пост «сегодня — событие» календарь также не публикует. Подробности и подписка — `/event_notify`.", inline: false);
+
             if (!string.IsNullOrWhiteSpace(e.Description))
                 eb.AddField("Описание", Truncate(e.Description, 900));
 
@@ -138,9 +141,15 @@ namespace RPBot.Calendar
             return eb.Build();
         }
 
-        /// <summary>Кнопка цикла подписки под карточкой события: нет → день → час → день+час → нет.</summary>
+        /// <summary>Кнопка цикла подписки под карточкой события: нет → день → час → день+час → нет. Для зеркал /event disable.</summary>
         public static MessageComponent EventCardComponents(ulong guildId, CalendarEvent e, ulong viewerId)
         {
+            if (e.IsMirror)
+            {
+                return new ComponentBuilder()
+                    .WithButton("🎫 Напоминания — по логике события", customId: "cal_sub_mirror", ButtonStyle.Secondary, disabled: true)
+                    .Build();
+            }
             var sub = e.FindSubscription(viewerId);
             var label = sub is { HasAnyLead: true } ? $"🔔 Напоминание: {sub.LeadLabel}" : "🔔 Напоминание: нет";
             return new ComponentBuilder()

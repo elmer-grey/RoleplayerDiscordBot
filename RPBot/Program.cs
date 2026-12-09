@@ -1341,6 +1341,11 @@ private void SaveServerConfigs()
     _telegramNotifier,
     _eventAnnouncementStore,
     _eventNotifications!);
+    // Кнопки «Сменить автора»/«Готово» после создания анонса убираются автоматически
+    // через 60 сек (мастер мог забыть нажать «Готово»); отмена — по кнопке «Готово»
+    // и при планировании смены автора.
+    if (_eventAnnouncer != null)
+        _eventAnnouncer.OnAnnounceButtonsShown = (gid, eid) => ScheduleEvAuthorAutoRemoveTimer(gid, eid);
     _eventAuthorSwap = new EventAuthorSwapService(
         () => _client,
         () => _telegramNotifier,
@@ -10672,6 +10677,40 @@ private bool EvAuthorCanManage(SocketGuildUser? user, ulong guildId)
     return CanUseSuperUserActions(user, guildId) || CanUseMasterActions(user, guildId);
 }
 
+/// <summary>
+/// Планирует авто-удаление кнопок «Сменить автора»/«Готово» через минуту.
+/// Ставится и после создания анонса (мастер мог забыть нажать «Готово»),
+/// и после смены автора (для подсказки о повторной смене). Повторный вызов
+/// перезапускает таймер; отмена — в EvAuthorRemoveButtonsAsync/CancelEvAuthorConfirmTimer.
+/// </summary>
+private void ScheduleEvAuthorAutoRemoveTimer(ulong guildId, ulong eventId)
+{
+    var cts = new CancellationTokenSource();
+    var key = $"{guildId}:{eventId}";
+    lock (_evAuthorConfirmTimers)
+    {
+        if (_evAuthorConfirmTimers.Remove(key, out var old))
+            old.Cancel();
+        _evAuthorConfirmTimers[key] = cts;
+    }
+
+    var token = cts.Token;
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(60), token);
+            if (token.IsCancellationRequested) return;
+            await EvAuthorRemoveButtonsAsync(guildId, eventId);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
+        }
+    }, token);
+}
+
 private async Task HandleEventAuthorSwapButtonAsync(SocketMessageComponent component, string[] parts)
 {
     // 🩹 hang-fix: этот хендлер не ACK-ил interaction до сборки меню — на зависшем REST-вызове
@@ -10917,31 +10956,8 @@ private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component
             BotLogger.Error(LogCategory.Discord, $"[EvAuthor] surfaces re-render error guild={guildId} event={eventId}: {ex.Message}");
         }
 
-        // 3) Уведомление (ephemeral) + автоподтверждение через 60 секунд.
-        var cts = new CancellationTokenSource();
-        var key = $"{guildId}:{eventId}";
-        lock (_evAuthorConfirmTimers)
-        {
-            if (_evAuthorConfirmTimers.Remove(key, out var old))
-                old.Cancel();
-            _evAuthorConfirmTimers[key] = cts;
-        }
-
-        var token = cts.Token;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(60), token);
-                if (token.IsCancellationRequested) return;
-                await EvAuthorRemoveButtonsAsync(guildId, eventId);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
-            }
-        }, token);
+        // 3) Уведомление (ephemeral) + автоудаление кнопок через 60 секунд.
+        ScheduleEvAuthorAutoRemoveTimer(guildId, eventId);
 
         var cancelHint = newUser != null
             ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
@@ -12262,6 +12278,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("- Для swear_words укажите слова через запятую в value (например: слово1,слово2). value:clear — очистить список.");
         sb.AppendLine("- Для tg_event_wizard_users используйте value:add <discordId>:@<tg_handle> (или только <discordId>), value:remove <id|handle>, value:clear. Пара \"<discordId>:@<tg_handle>\" разрешает автору создавать события из ТГ; одиночный id — только цель для поля «Мастер».");
         sb.AppendLine("- Для calendar_application_admin укажите числовой Discord ID доверенного — ему будут приходить заявки на добавление событий в календарь. value:clear — сброс.");
+        sb.AppendLine("  Доверенным может быть любой участник сервера (обычно назначают админа: он и так вправе принять/отклонить заявку). Заявки доставляются ему в личные сообщения с кнопками «Принять»/«Отклонить»; после решения заявитель получает ответ в личку.");
         sb.AppendLine();
         sb.AppendLine("Примеры:");
         sb.AppendLine("/settings action:set key:moderation_channel channel:#модерация");
