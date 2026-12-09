@@ -83,7 +83,18 @@ public sealed class VampireDescriptionCommands
     private static async Task BeginAvatarChangeAsync(
         SocketMessageComponent component, VampireCharacter character)
     {
-        var guildId = component.GuildId!.Value;
+        // ЛС-нажатие: GuildId может быть пуст — резолвим по владельцу/чарнику,
+        // как в BeginFieldEditAsync (иначе NRE «Nullable object must have a value»).
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(
+            component, character.CharacterId);
+        if (resolvedGuildId == 0)
+        {
+            await component.RespondAsync(
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.",
+                ephemeral: !component.IsDmInteraction());
+            return;
+        }
+        var guildId = resolvedGuildId;
         var userId = component.User.Id;
         var user = component.User;
 
@@ -137,17 +148,20 @@ public sealed class VampireDescriptionCommands
     private static async Task BeginFieldEditAsync(
         SocketMessageComponent component, VampireCharacter character, BioEditTarget target)
     {
-        // Карточка может быть нажата в ЛС (например, скопированное сообщение) —
-        // там GuildId пуст; раньше это приводило к NRE «Nullable object must have
-        // a value» (замечание владельца 2025-12-10, п.11.1).
-        if (!component.GuildId.HasValue)
+        // Кнопку могут нажать прямо в ЛС (расчёт владельца: редактирование
+        // приватных блоков — вообще только в ЛС). GuildId при этом пустой —
+        // берём из резолвера (реестр/перебор хранилищ); раньше это был NRE
+        // «Nullable object must have a value» (замечание 2025-12-10, п.11.1).
+        var resolvedGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(
+            component, character.CharacterId);
+        if (resolvedGuildId == 0)
         {
             await component.RespondAsync(
-                "⚠️ Редактирование доступно только на сервере.",
-                ephemeral: true);
+                "⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.",
+                ephemeral: !component.IsDmInteraction());
             return;
         }
-        var guildId = component.GuildId.Value;
+        var guildId = resolvedGuildId;
         var userId = component.User.Id;
         var user = component.User;
 
