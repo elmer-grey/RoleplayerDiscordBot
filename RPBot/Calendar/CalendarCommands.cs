@@ -91,6 +91,21 @@ namespace RPBot.Calendar
                 .WithType(ApplicationCommandOptionType.SubCommand)
                 .WithDescription("Мои события и подписки"))
             .AddOption(new SlashCommandOptionBuilder()
+                .WithName("propose")
+                .WithType(ApplicationCommandOptionType.SubCommand)
+                .WithDescription("Предложить событие в календарь (пойдёт доверенному)")
+                .AddOption("title", ApplicationCommandOptionType.String, "Название события", isRequired: true)
+                .AddOption("day", ApplicationCommandOptionType.Integer, "День (1-31)", isRequired: true, minValue: 1, maxValue: 31)
+                .AddOption("time", ApplicationCommandOptionType.String, "Время ЧЧ:ММ (UTC+3), например 18:30", isRequired: true)
+                .AddOption("month", ApplicationCommandOptionType.Integer, "Месяц (1-12), по умолчанию текущий", isRequired: false, minValue: 1, maxValue: 12)
+                .AddOption("year", ApplicationCommandOptionType.Integer, "Год — не указывать, чтобы предложить ежегодное", isRequired: false, minValue: CalendarConst.MinYear, maxValue: CalendarConst.MaxYear)
+                .AddOption("description", ApplicationCommandOptionType.String, "Описание события", isRequired: false)
+                .AddOption("category", ApplicationCommandOptionType.String, "Категория", isRequired: false)
+                .AddChoice("Другое", "other")
+                .AddChoice("День рождения", "birthday")
+                .AddChoice("Праздник", "holiday")
+                .AddChoice("Игровая сессия", "session"))
+            .AddOption(new SlashCommandOptionBuilder()
                 .WithName("managers")
                 .WithType(ApplicationCommandOptionType.SubCommand)
                 .WithDescription("Кто может управлять событиями (админ/суперюзер)")
@@ -109,6 +124,10 @@ namespace RPBot.Calendar
                 .WithType(ApplicationCommandOptionType.SubCommand)
                 .WithDescription("Канал анонсов календаря (напоминания и посты; админ/суперюзер)")
                 .AddOption("channel", ApplicationCommandOptionType.Channel, "Канал анонсов", isRequired: true))
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName("menu")
+                .WithType(ApplicationCommandOptionType.SubCommand)
+                .WithDescription("Кнопочное меню календаря — просмотр, подписки, заявки"))
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName("help")
                 .WithType(ApplicationCommandOptionType.SubCommand)
@@ -159,11 +178,17 @@ namespace RPBot.Calendar
                     case "my":
                         await HandleMyAsync(command, guildId, data, user).ConfigureAwait(false);
                         return;
+                    case "propose":
+                        await HandleProposeAsync(command, guildId, data, user).ConfigureAwait(false);
+                        return;
                     case "managers":
                         await HandleManagersAsync(command, guildId, data, user).ConfigureAwait(false);
                         return;
                     case "channel":
                         await HandleChannelAsync(command, guildId, data, user).ConfigureAwait(false);
+                        return;
+                    case "menu":
+                        await HandleMenuAsync(command, guildId, data, user).ConfigureAwait(false);
                         return;
                     default:
                         await HandleHelpAsync(command).ConfigureAwait(false);
@@ -222,7 +247,7 @@ namespace RPBot.Calendar
                     var line = new System.Text.StringBuilder();
                     line.Append(CalendarTime.FormatWithZone(local, e.IsYearly));
                     if (e.IsPrivate) line.Append(" 🔒 личное");
-                    line.Append('\n').Append($"**{e.Title}** | `ID {e.Id}` {(e.Subscribers.Contains(user.Id) ? "🔔 подписка есть" : "🔔 /calendar notify " + e.Id)}");
+                    line.Append('\n').Append($"**{e.Title}** | `ID {e.Id}` {(e.IsSubscribed(user.Id) ? "🔔 подписка есть" : "🔔 подписка через карточку")}");
                     if (!string.IsNullOrWhiteSpace(e.Description))
                         line.Append('\n').Append(Trunc(e.Description, 400));
                     eb.AddField($"**{local.Day:00}.{local.Month:00}** {(e.IsYearly ? "♻️" : "")}{(e.IsPrivate ? "🔒" : "")}", line.ToString());
@@ -296,7 +321,6 @@ namespace RPBot.Calendar
                 ImageUrl = imageUrl ?? string.Empty,
                 CreatedBy = user.Id,
                 CreatedAtUtc = DateTime.UtcNow,
-                Subscribers = new List<ulong>(),
             };
             data.Events.Add(e);
             _store.Update();
@@ -375,8 +399,9 @@ namespace RPBot.Calendar
                     e.Hour = h;
                     e.Minute = m;
                 }
-                // Меняется время — старый маркер напоминания сбрасываем.
-                e.LastReminderKey = string.Empty;
+                // Меняется время — маркеры напоминаний per-наступление сбрасываем.
+                foreach (var s in e.Subscriptions) { s.SentKeyDay = string.Empty; s.SentKeyHour = string.Empty; }
+                e.SentPublicKey = string.Empty;
             }
 
             if (!string.IsNullOrWhiteSpace(title))
@@ -452,34 +477,43 @@ namespace RPBot.Calendar
                 return;
             }
 
-            if (e.Subscribers.Contains(user.Id))
+            // Цикл подписки: нет → день → час → день+час → нет.
+            var cur = e.FindSubscription(user.Id);
+            var nextSub = (cur is { HasAnyLead: true }) switch
             {
-                e.Subscribers.Remove(user.Id);
-                _store.Update();
-                await command.RespondAsync($"🔕 Подписка на «{e.Title}» (`ID {e.Id}`) отключена.", ephemeral: true).ConfigureAwait(false);
-            }
-            else
+                false => new CalendarSubscription { DiscordId = user.Id, LeadDay = true },
+                _ when cur!.LeadDay && !cur.LeadHour => new CalendarSubscription { DiscordId = user.Id, LeadHour = true },
+                _ when cur.LeadHour && !cur.LeadDay => new CalendarSubscription { DiscordId = user.Id, LeadDay = true, LeadHour = true },
+                _ => null, // день+час → отписка
+            };
+
+            e.Subscriptions.RemoveAll(s => s.Matches(user.Id, 0));
+            if (nextSub != null)
             {
-                var occ = e.NextOccurrence(CalendarTime.NowLocal());
-                if (occ == null)
+                if (e.NextOccurrence(CalendarTime.NowLocal()) == null)
                 {
+                    e.Subscriptions.Add(cur ?? new CalendarSubscription { DiscordId = user.Id });
                     await command.RespondAsync("❌ У этого события нет будущих наступлений — подписываться не на что.", ephemeral: true).ConfigureAwait(false);
                     return;
                 }
-                e.Subscribers.Add(user.Id);
-                _store.Update();
-                await command.RespondAsync(
-                    $"🔔 Подписка оформлена: напомню в личку за день до «{e.Title}» — {CalendarTime.FormatWithZone(occ.LocalAt, e.IsYearly)}.",
-                    ephemeral: true).ConfigureAwait(false);
+                e.Subscriptions.Add(nextSub);
             }
-            BotLogger.Info(LogCategory.Cmd, $"[Calendar:notify] guild={guildId} id={e.Id} user={user.Id} subs={e.Subscribers.Count}");
+            _store.Update();
+
+            var occ2 = e.NextOccurrence(CalendarTime.NowLocal());
+            var when2 = occ2 != null ? CalendarTime.FormatWithZone(occ2.LocalAt, e.IsYearly) : "";
+            var label2 = nextSub?.LeadLabel ?? "нет";
+            await command.RespondAsync(
+                $"🔔 Подписка на «{e.Title}» (`ID {e.Id}`): {label2}" + (nextSub != null && occ2 != null ? $" — напомню в личку, событие {when2}." : " — напоминания отключены."),
+                ephemeral: true).ConfigureAwait(false);
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:notify] guild={guildId} id={e.Id} user={user.Id} lead={label2}");
         }
 
         private async Task HandleMyAsync(SocketSlashCommand command, ulong guildId, CalendarGuildData data, SocketGuildUser user)
         {
             var nowLocal = CalendarTime.NowLocal();
             var mine = data.Events
-                .Where(e => (e.CreatedBy == user.Id || e.Subscribers.Contains(user.Id)))
+                .Where(e => e.CreatedBy == user.Id || e.IsSubscribed(user.Id))
                 .Select(e => (e, occ: e.NextOccurrence(nowLocal)))
                 .OrderBy(x => x.occ != null)
                 .ThenBy(x => x.occ?.LocalAt ?? DateTime.MaxValue)
@@ -510,6 +544,536 @@ namespace RPBot.Calendar
             }
 
             await command.RespondAsync(embed: eb.Build(), ephemeral: true).ConfigureAwait(false);
+        }
+
+        // ---------- КНОПОЧНОЕ МЕНЮ ----------
+
+        /// <summary>/calendar menu — главное меню (ephemeral). Дальше всё на кнопках.</summary>
+        private async Task HandleMenuAsync(SocketSlashCommand command, ulong guildId, CalendarGuildData data, SocketGuildUser user)
+        {
+            var isManager = IsManager(data, user);
+            var (embed, components) = CalendarMenuViews.HomeView(data, user, isManager);
+            await command.RespondAsync(embed: embed, components: components, ephemeral: true).ConfigureAwait(false);
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:menu] guild={guildId} user={user.Id}");
+        }
+
+        /// <summary>Есть ли назначенный доверенный для заявок (ServerConfig приоритет).</summary>
+        public bool HasApprover(ulong guildId, CalendarGuildData data)
+        {
+            var cfgAdmin = _serverConfigResolver(guildId)?.CalendarApplicationAdminId ?? 0;
+            return cfgAdmin != 0 || data.ApprovalUserId != 0;
+        }
+
+        /// <summary>
+        /// Роутер кнопок/селектов меню. Возвращает true, если customId обработан.
+        /// Подключается в Program.cs до case'ов cal_prev/cal_next/cal_sub.
+        /// </summary>
+        public async Task<bool> HandleMenuInteractionAsync(SocketMessageComponent component)
+        {
+            var cid = component.Data.CustomId;
+            if (!cid.StartsWith("cal_menu", StringComparison.Ordinal) &&
+                !cid.StartsWith("cal_pick:", StringComparison.Ordinal) &&
+                !cid.StartsWith("cal_monthpick:", StringComparison.Ordinal))
+                return false;
+
+            try
+            {
+                if (cid.StartsWith("cal_pick:", StringComparison.Ordinal))
+                {
+                    await HandleEventPickAsync(component).ConfigureAwait(false);
+                    return true;
+                }
+                if (cid.StartsWith("cal_monthpick:", StringComparison.Ordinal))
+                {
+                    await HandleMonthPickAsync(component).ConfigureAwait(false);
+                    return true;
+                }
+
+                var parts = cid.Split(':');
+                var head = parts[0];
+                ulong guildId = component.GuildId ?? 0;
+                if (guildId == 0 && parts.Length > 1) ulong.TryParse(parts[1], out guildId);
+
+                switch (head)
+                {
+                    case "cal_menu_cat":
+                    {
+                        // cal_menu_cat:<guildId>:<key>
+                        if (ulong.TryParse(parts.ElementAtOrDefault(1), out var catGuild) &&
+                            CalendarMenuViews.CategoryFromKey(parts.ElementAtOrDefault(2)) is { } category)
+                        {
+                            var dataCat = _store.GetOrAdd(catGuild);
+                            var (emb2, cmp2) = CalendarMenuViews.CategoryListView(catGuild, dataCat, category, component.User.Id);
+                            await UpdateOrRespondAsync(component, emb2, cmp2).ConfigureAwait(false);
+                        }
+                        else
+                            await RespondEphemeral(component, "Не удалось определить категорию.").ConfigureAwait(false);
+                        break;
+                    }
+
+                    case "cal_menu_ml":
+                    {
+                        // cal_menu_ml:<guildId>:<yyyy-mm>
+                        var g2 = ulong.TryParse(parts.ElementAtOrDefault(1), out var g) ? g : component.GuildId ?? 0;
+                        if (TryParseYearMonth(parts.ElementAtOrDefault(2), out var y2, out var m2))
+                        {
+                            var dataMl = _store.GetOrAdd(g2);
+                            var (emb3, cmp3) = CalendarMenuViews.MonthListView(g2, dataMl, y2, m2, component.User.Id);
+                            await UpdateOrRespondAsync(component, emb3, cmp3).ConfigureAwait(false);
+                        }
+                        else
+                            await RespondEphemeral(component, "Не удалось определить месяц.").ConfigureAwait(false);
+                        break;
+                    }
+
+                    case "cal_menu_back":
+                    {
+                        // cal_menu_back:<guildId>:<scope>
+                        var g3 = ulong.TryParse(parts.ElementAtOrDefault(1), out var g) ? g : component.GuildId ?? 0;
+                        var scope = parts.ElementAtOrDefault(2) ?? "home";
+                        var dataB = _store.GetOrAdd(g3);
+                        var (embB, cmpB) = BuildScopeView(g3, dataB, scope, component.User as SocketGuildUser, component.User.Id);
+                        await UpdateOrRespondAsync(component, embB, cmpB).ConfigureAwait(false);
+                        break;
+                    }
+
+                    default:
+                    {
+                        // cal_menu_home/upcoming/categories/month/my/propose/manage/help — без параметров.
+                        if (component.User is not SocketGuildUser user)
+                        {
+                            await RespondEphemeral(component, "Меню календаря доступно участникам сервера.").ConfigureAwait(false);
+                            break;
+                        }
+                        var gid = component.GuildId ?? 0;
+                        if (gid == 0)
+                        {
+                            await RespondEphemeral(component, "Не удалось определить сервер.").ConfigureAwait(false);
+                            break;
+                        }
+                        var data2 = _store.GetOrAdd(gid);
+                        var (emb, cmp) = BuildHeadView(head, data2, user);
+                        await UpdateOrRespondAsync(component, emb, cmp).ConfigureAwait(false);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Cmd, $"[Calendar:menu] {cid}: {ex.GetType().Name}: {ex.Message}");
+                await RespondEphemeral(component, "⚠️ Ошибка меню календаря. Подробности в логах.").ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        /// <summary>Вьюха по head кнопки главного меню.</summary>
+        private (Embed, MessageComponent) BuildHeadView(string head, CalendarGuildData data, SocketGuildUser user)
+        {
+            var isManager = IsManager(data, user);
+            return head switch
+            {
+                "cal_menu_home" => CalendarMenuViews.HomeView(data, user, isManager),
+                "cal_menu_upcoming" => CalendarMenuViews.UpcomingView(user.Guild.Id, data, user.Id),
+                "cal_menu_categories" => CalendarMenuViews.CategoriesView(user.Guild.Id, data, user.Id),
+                "cal_menu_month" => CalendarMenuViews.MonthPickerView(user.Guild.Id, data, user.Id),
+                "cal_menu_my" => CalendarMenuViews.MySubsView(user.Guild.Id, data, user.Id),
+                "cal_menu_propose" => CalendarMenuViews.ProposeInfoView(
+                    user.Guild.Id, data, user.Id, isManager, HasApprover(user.Guild.Id, data)),
+                "cal_menu_manage" => isManager
+                    ? CalendarMenuViews.ManageView(user.Guild.Id, data)
+                    : DeniedView("Управление календаря доступно менеджерам: администраторам, суперюзеру и списку из `/calendar managers add`."),
+                _ => CalendarMenuViews.HelpView(user.Guild.Id),
+            };
+        }
+
+        /// <summary>Вьюха по scope кнопки «назад».</summary>
+        private (Embed, MessageComponent) BuildScopeView(ulong guildId, CalendarGuildData data, string scope, SocketGuildUser? user, ulong userId)
+        {
+            if (scope != "home" && user == null)
+                return DeniedView("Меню календаря доступно участникам сервера.");
+            return scope switch
+            {
+                "home" => CalendarMenuViews.HomeView(data, user!, IsManager(data, user!)),
+                "categories" => CalendarMenuViews.CategoriesView(guildId, data, userId),
+                _ => CalendarMenuViews.HelpView(guildId),
+            };
+        }
+
+        private static (Embed, MessageComponent) DeniedView(string text)
+        {
+            var eb = new EmbedBuilder().WithTitle("🚫 Недоступно").WithDescription(text).WithColor(new Color(0xB0, 0x30, 0x60));
+            return (eb.Build(), new ComponentBuilder().Build());
+        }
+
+        /// <summary>Селект «Подробнее»: карточка события с кнопкой подписки и возвратом.</summary>
+        private async Task HandleEventPickAsync(SocketMessageComponent component)
+        {
+            // cal_pick:<guildId>:<scope>
+            var parts = component.Data.CustomId.Split(':');
+            var guildId = ulong.TryParse(parts.ElementAtOrDefault(1), out var g) ? g : component.GuildId ?? 0;
+            var scope = parts.ElementAtOrDefault(2) ?? "home";
+            var eventId = component.Data.Values.FirstOrDefault();
+            var e = _store.FindEvent(guildId, eventId ?? string.Empty);
+            if (e == null)
+            {
+                await RespondEphemeral(component, "Событие не найдено — список мог устареть.").ConfigureAwait(false);
+                return;
+            }
+            if (e.IsPrivate && e.CreatedBy != component.User.Id)
+            {
+                await RespondEphemeral(component, "Это личное событие — видно только его автору.").ConfigureAwait(false);
+                return;
+            }
+            var occ = e.NextOccurrence(CalendarTime.NowLocal());
+            if (occ == null)
+            {
+                await RespondEphemeral(component, "У события нет будущих наступлений.").ConfigureAwait(false);
+                return;
+            }
+            var embed = CalendarViews.EventCard(_store.GetOrAdd(guildId), e, occ, component.User.Id);
+            await UpdateOrRespondAsync(component, embed, CalendarMenuViews.CardComponents(guildId, e, component.User.Id, scope)).ConfigureAwait(false);
+        }
+
+        /// <summary>Селект месяца: список событий месяца.</summary>
+        private async Task HandleMonthPickAsync(SocketMessageComponent component)
+        {
+            // cal_monthpick:<guildId>
+            var parts = component.Data.CustomId.Split(':');
+            var guildId = ulong.TryParse(parts.ElementAtOrDefault(1), out var g) ? g : component.GuildId ?? 0;
+            var value = component.Data.Values.FirstOrDefault();
+            if (!TryParseYearMonth(value, out var year, out var month))
+            {
+                await RespondEphemeral(component, "Не удалось определить месяц.").ConfigureAwait(false);
+                return;
+            }
+            var data = _store.GetOrAdd(guildId);
+            var (embed, components) = CalendarMenuViews.MonthListView(guildId, data, year, month, component.User.Id);
+            await UpdateOrRespondAsync(component, embed, components).ConfigureAwait(false);
+        }
+
+        private static bool TryParseYearMonth(string? value, out int year, out int month)
+        {
+            year = 0; month = 0;
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var seg = value.Split('-');
+            if (seg.Length != 2 || !int.TryParse(seg[0], out year) || !int.TryParse(seg[1], out month)) return false;
+            return month >= 1 && month <= 12 && year >= CalendarConst.MinYear && year <= CalendarConst.MaxYear;
+        }
+
+        /// <summary>Обновление ephemeral-сообщения меню; фолбэк — новый ephemeral-ответ.</summary>
+        private static async Task UpdateOrRespondAsync(SocketMessageComponent component, Embed embed, MessageComponent components)
+        {
+            try
+            {
+                await component.UpdateAsync(x =>
+                {
+                    x.Embed = embed;
+                    x.Components = components;
+                    x.Content = null;
+                }).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { await component.RespondAsync(embed: embed, components: components, ephemeral: true).ConfigureAwait(false); } catch { }
+            }
+        }
+
+        // ---------- ЗАЯВКИ НА СОБЫТИЯ ----------
+
+        /// <summary>customId кнопки решения по заявке: cal_app_accept/reject:&lt;guildId&gt;:&lt;appGuid&gt;.</summary>
+        // ---------- ЗАЯВКИ НА СОБЫТИЯ ----------
+
+        /// <summary>customId кнопки решения по заявке: cal_app_accept/reject:&lt;guildId&gt;:&lt;appGuid&gt;.</summary>
+        public static string AppDecisionId(string action, ulong guildId, string appId)
+            => $"{CalendarConst.CustomIdPrefix}_app_{action}:{guildId}:{appId}";
+
+        private async Task HandleProposeAsync(SocketSlashCommand command, ulong guildId, CalendarGuildData data, SocketGuildUser user)
+        {
+            // Доверенный: приоритет у ключа ServerConfig, fallback — локальный ApprovalUserId.
+            var cfgAdmin = _serverConfigResolver(guildId)?.CalendarApplicationAdminId ?? 0;
+            var approver = cfgAdmin != 0 ? cfgAdmin : data.ApprovalUserId;
+            if (approver == 0)
+            {
+                await command.RespondAsync(
+                    "❌ Заявки пока не принимаются: не назначен доверенный. Попросите администратора настроить `/settings calendar_application_admin`.",
+                    ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+
+            var sub = command.Data.Options.First();
+            var title = GetString(sub, "title");
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                await command.RespondAsync("❌ Укажите название события.", ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+            title = title.Trim();
+            if (title.Length > 250) title = title[..250];
+
+            var day = GetInt(sub, "day") ?? -1;
+            var month = GetInt(sub, "month") ?? CalendarTime.NowLocal().Month;
+            var yearOpt = GetInt(sub, "year");
+            var yearly = yearOpt is null;
+            var year = yearOpt ?? CalendarTime.NowLocal().Year;
+            var time = CalendarTime.ParseTime(GetString(sub, "time"));
+            if (time == null)
+            {
+                await command.RespondAsync("❌ Время укажите в формате ЧЧ:ММ, например `18:30` (часы 0-23, минуты 0-59).", ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+            if (!CalendarTime.IsValidDate(yearly ? CalendarTime.NowLocal().Year : year, month, day))
+            {
+                await command.RespondAsync($"❌ Неверная дата {day:00}.{month:00}{(yearly ? "" : $".{year}")}: такой день не существует.", ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+
+            var catRaw = GetString(sub, "category") ?? "other";
+            var category = catRaw switch
+            {
+                "birthday" => CalendarCategory.Birthday,
+                "holiday" => CalendarCategory.Holiday,
+                "session" => CalendarCategory.Session,
+                _ => CalendarCategory.Other,
+            };
+
+            var app = new CalendarApplication
+            {
+                Id = Guid.NewGuid().ToString("N")[..8],
+                Title = title,
+                Description = (GetString(sub, "description")?.Trim() ?? string.Empty) is { Length: > 0 } d ? (d.Length > 2000 ? d[..2000] : d) : string.Empty,
+                Day = day,
+                Month = month,
+                Year = yearly ? 0 : year,
+                Hour = time.Value.hour,
+                Minute = time.Value.minute,
+                Category = category,
+                RequestorDiscordId = user.Id,
+                CreatedAtUtc = DateTime.UtcNow,
+            };
+            data.Applications.Add(app);
+            _store.Update();
+
+            // Карточка заявки доверенному в ЛС: кнопки принять/отклонить.
+            var eb = AppCardEmbed(app, user, guildId);
+            var components = new ComponentBuilder()
+                .WithButton("✅ Принять", customId: AppDecisionId("accept", guildId, app.Id), style: ButtonStyle.Success)
+                .WithButton("❌ Отклонить", customId: AppDecisionId("reject", guildId, app.Id), style: ButtonStyle.Danger)
+                .Build();
+
+            var client = _clientProvider();
+            var approverUser = client?.GetUser(approver)
+                ?? client?.Guilds.Select(g => g.GetUser(approver)).FirstOrDefault(u => u != null);
+            if (approverUser == null)
+            {
+                // Доверенный недоступен (не в кэше) — заявку оставляем, но честно сообщаем.
+                await command.RespondAsync(
+                    "⚠️ Заявка сохранена, но доверенный сейчас недоступен для личных сообщений — решение будет позже.",
+                    ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+            try
+            {
+                var dm = await approverUser.CreateDMChannelAsync().ConfigureAwait(false);
+                await dm.SendMessageAsync(embed: eb, components: components, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Cmd, $"[Calendar:propose] DM доверенному {approver} не доставлен: {ex.GetType().Name}: {ex.Message}");
+                await command.RespondAsync(
+                    "⚠️ Заявка сохранена, но доверенному не удалось доставить личное сообщение — он увидит заявку позже.",
+                    ephemeral: true).ConfigureAwait(false);
+                return;
+            }
+
+            await command.RespondAsync(
+                $"📨 Предложение «{app.Title}» отправлено доверенному. После решения вам придёт ответ в личные сообщения.",
+                ephemeral: true).ConfigureAwait(false);
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:propose] guild={guildId} app={app.Id} «{app.Title}» by {user.Id} → approver={approver}");
+        }
+
+        /// <summary>
+        /// Подача заявки на событие из ТГ-лички (без Discord-ID): сохраняет заявку
+        /// и ставит карточку доверенному в личку Discord. Возвращает true, если заявка
+        /// принята в очередь (доверенный настроен); false — доверенный не назначен.
+        /// Ответ о недоступности доверенного — false с reason; ответ заявителю шлёт вызвавшая ТГ-сторона.
+        /// </summary>
+        public async Task<(bool Ok, string Reason)> SubmitTgApplicationAsync(
+            ulong guildId, CalendarApplication app)
+        {
+            var data = _store.GetOrAdd(guildId);
+            var cfgAdmin = _serverConfigResolver(guildId)?.CalendarApplicationAdminId ?? 0;
+            var approver = cfgAdmin != 0 ? cfgAdmin : data.ApprovalUserId;
+            if (approver == 0)
+                return (false, "❌ Заявки пока не принимаются: не назначен доверенный.");
+
+            // Анти-дубль: у того же заявителя есть нерешённая заявка с тем же названием.
+            if (data.Applications.Any(a => a.RequestorTgChatId == app.RequestorTgChatId &&
+                    string.Equals(a.Title.Trim(), app.Title.Trim(), StringComparison.OrdinalIgnoreCase)))
+                return (false, "⚠️ Ваша заявка с таким названием уже на рассмотрении.");
+
+            data.Applications.Add(app);
+            _store.Update();
+
+            var eb = AppCardEmbed(app, null, guildId);
+            var components = new ComponentBuilder()
+                .WithButton("✅ Принять", customId: AppDecisionId("accept", guildId, app.Id), style: ButtonStyle.Success)
+                .WithButton("❌ Отклонить", customId: AppDecisionId("reject", guildId, app.Id), style: ButtonStyle.Danger)
+                .Build();
+
+            var client = _clientProvider();
+            var approverUser = client?.GetUser(approver)
+                ?? client?.Guilds.Select(g => g.GetUser(approver)).FirstOrDefault(u => u != null);
+            if (approverUser == null)
+            {
+                BotLogger.Warn(LogCategory.Cmd, $"[Calendar:tg_propose] доверенный {approver} недоступен (guild={guildId} app={app.Id})");
+                return (true, "⚠️ Заявка сохранена, но доверенный сейчас недоступен — решение будет позже.");
+            }
+            try
+            {
+                var dm = await approverUser.CreateDMChannelAsync().ConfigureAwait(false);
+                await dm.SendMessageAsync(embed: eb, components: components, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Cmd, $"[Calendar:tg_propose] DM доверенному {approver} не доставлен: {ex.GetType().Name}: {ex.Message}");
+                return (true, "⚠️ Заявка сохранена, но доверенному не удалось доставить личное сообщение — он увидит заявку позже.");
+            }
+
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:tg_propose] guild={guildId} app={app.Id} «{app.Title}» by tg:{app.RequestorTgChatId} → approver={approver}");
+            return (true, $"📨 Предложение «{app.Title}» отправлено доверенному. После решения ответ придёт сюда.");
+        }
+
+        /// <summary>Карточка заявки для доверенного (и для ответа заявителю).</summary>
+        private static Embed AppCardEmbed(CalendarApplication app, SocketUser? requestor, ulong guildId)
+        {
+            var eb = new EmbedBuilder()
+                .WithTitle($"📨 Заявка на событие: {app.Title}")
+                .WithColor(new Color(0x6A, 0x5A, 0xCD))
+                .WithFooter($"Заявка {app.Id} · сервер {guildId} · подана {app.CreatedAtUtc:dd.MM HH:mm} UTC");
+
+            var whenText = app.IsYearly
+                ? $"ежегодно {app.Day:00}.{app.Month:00} в {app.Hour:00}:{app.Minute:00} ({CalendarTime.ZoneLabel})"
+                : $"{app.Year:0000}-{app.Month:00}-{app.Day:00} в {app.Hour:00}:{app.Minute:00} ({CalendarTime.ZoneLabel})";
+            eb.AddField("Когда", whenText);
+            eb.AddField("Категория", CalendarViews.CategoryName(app.Category), inline: true);
+            // Заявитель из ТГ (RequestorDiscordId == 0) — упоминания <@0> не существует.
+            var who = requestor?.Mention
+                ?? (app.RequestorDiscordId != 0
+                    ? $"<@{app.RequestorDiscordId}>"
+                    : $"Telegram: {(string.IsNullOrWhiteSpace(app.RequestorTgHandle) ? app.RequestorTgChatId.ToString() : "@" + app.RequestorTgHandle.TrimStart('@'))}");
+            eb.AddField("Заявитель", who, inline: true);
+            if (!string.IsNullOrWhiteSpace(app.Description))
+                eb.AddField("Описание", app.Description.Length > 900 ? app.Description[..897] + "…" : app.Description);
+            return eb.Build();
+        }
+
+        /// <summary>Кнопка решения по заявке (accept/reject) от доверенного.</summary>
+        public async Task HandleAppDecisionButtonAsync(SocketMessageComponent component, string[] parts)
+        {
+            // cal_app_accept/reject:<guildId>:<appGuid>
+            var action = parts[0].Substring("cal_app_".Length); // accept | reject
+            if (!ulong.TryParse(parts.ElementAtOrDefault(1), out var guildId))
+            {
+                await RespondEphemeral(component, "Не удалось определить сервер.").ConfigureAwait(false);
+                return;
+            }
+            var appId = parts.ElementAtOrDefault(2) ?? string.Empty;
+            var data = _store.GetOrAdd(guildId);
+            var app = data.Applications.FirstOrDefault(a => string.Equals(a.Id, appId, StringComparison.OrdinalIgnoreCase));
+            if (app == null)
+            {
+                await RespondEphemeral(component, "Заявка уже решена или удалена.").ConfigureAwait(false);
+                return;
+            }
+
+            // Решать может только доверенный (приоритет ServerConfig, fallback локальный) и админ.
+            var cfgAdmin = _serverConfigResolver(guildId)?.CalendarApplicationAdminId ?? 0;
+            var approver = cfgAdmin != 0 ? cfgAdmin : data.ApprovalUserId;
+            var user = component.User as SocketGuildUser;
+            var isApprover = component.User.Id == approver;
+            var isAdmin = user != null && (user.GuildPermissions.Administrator
+                || (cfgAdmin == 0 && IsAdminOrSuper(user, _serverConfigResolver(guildId))));
+            if (!isApprover && !isAdmin)
+            {
+                await RespondEphemeral(component, "Решение по заявке принимает только доверенный.").ConfigureAwait(false);
+                return;
+            }
+
+            data.Applications.Remove(app);
+
+            var replyToDiscord = app.RequestorDiscordId != 0;
+            var replyText = action == "accept"
+                ? $"✅ Событие «{app.Title}» было добавлено в календарь."
+                : $"❌ Предложение добавить событие «{app.Title}» отклонено.";
+
+            // Принято → создаём событие календаря.
+            var created = (CalendarEvent?)null;
+            if (action == "accept")
+            {
+                created = new CalendarEvent
+                {
+                    Id = GenerateId(data),
+                    Title = app.Title,
+                    Description = app.Description,
+                    Day = app.Day,
+                    Month = app.Month,
+                    Year = app.Year,
+                    Hour = app.Hour,
+                    Minute = app.Minute,
+                    Category = app.Category,
+                    CreatedBy = app.RequestorDiscordId,
+                    CreatedAtUtc = DateTime.UtcNow,
+                };
+                data.Events.Add(created);
+            }
+            _store.Update();
+
+            // Ответ заявителю: Discord DM или ТГ-чат.
+            if (replyToDiscord)
+                await DmTextAsync(_clientProvider(), app.RequestorDiscordId, replyText).ConfigureAwait(false);
+            if (app.RequestorTgChatId != 0)
+            {
+                var token = _serverConfigResolver(guildId)?.TelegramBotToken;
+                var notifier = _telegramNotifierProvider();
+                if (notifier != null && !string.IsNullOrWhiteSpace(token))
+                    await notifier.SendChatTextAsync(token, app.RequestorTgChatId, replyText).ConfigureAwait(false);
+            }
+
+            // Обновляем сообщение доверенного: убираем кнопки, фиксируем решение.
+            var decided = $"Решение: {(action == "accept" ? "✅ принято" : "❌ отклонено")} ({component.User.Username})";
+            try
+            {
+                await component.UpdateAsync(x =>
+                {
+                    x.Embed = AppCardEmbed(app, null, guildId);
+                    x.Content = decided;
+                    x.Components = null;
+                }).ConfigureAwait(false);
+            }
+            catch
+            {
+                await RespondEphemeral(component, decided).ConfigureAwait(false);
+            }
+
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:app:{action}] guild={guildId} app={app.Id} «{app.Title}» by {component.User.Id} event={created?.Id ?? "—"}");
+        }
+
+        /// <summary>Короткий текст в личку Discord (без embed), ошибки не роняют поток.</summary>
+        private static async Task DmTextAsync(Discord.WebSocket.DiscordSocketClient? client, ulong userId, string text)
+        {
+            if (client == null) return;
+            try
+            {
+                var user = client.GetUser(userId)
+                    ?? client.Guilds.Select(g => g.GetUser(userId)).FirstOrDefault(u => u != null);
+                if (user == null) return;
+                var dm = await user.CreateDMChannelAsync().ConfigureAwait(false);
+                await dm.SendMessageAsync(text, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(LogCategory.Cmd, $"[Calendar:app] DM to {userId} failed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         private async Task HandleManagersAsync(SocketSlashCommand command, ulong guildId, CalendarGuildData data, SocketGuildUser user)
@@ -641,7 +1205,7 @@ namespace RPBot.Calendar
                 var seg = dateStr.Split('-');
                 if (seg.Length != 2 || !int.TryParse(seg[0], out var y) || !int.TryParse(seg[1], out var m) || m < 1 || m > 12)
                 {
-                    await RespondEphemeral(component, "Слыш... Не удалось разобрать месяц. Нажмите «Сегодня».").ConfigureAwait(false);
+                    await RespondEphemeral(component, "Не удалось разобрать месяц. Нажмите «Сегодня».").ConfigureAwait(false);
                     return;
                 }
                 anchor = new DateTime(y, m, 1);
@@ -705,19 +1269,22 @@ namespace RPBot.Calendar
                 return;
             }
             var userId = component.User.Id;
-            if (e.Subscribers.Contains(userId))
+            // Цикл подписки кнопкой: нет → день → час → день+час → нет.
+            var sub = e.FindSubscription(userId);
+            var next = (sub is { HasAnyLead: true }) switch
             {
-                e.Subscribers.Remove(userId);
-                _store.Update();
-                await RespondEphemeral(component, $"🔕 Напоминание отключено: «{e.Title}».").ConfigureAwait(false);
-            }
-            else
-            {
-                e.Subscribers.Add(userId);
-                _store.Update();
-                await RespondEphemeral(component, $"🔔 Напомню за день: «{e.Title}».").ConfigureAwait(false);
-            }
-            BotLogger.Info(LogCategory.Cmd, $"[Calendar:sub] guild={guildId} id={e.Id} user={userId} subs={e.Subscribers.Count}");
+                false => new CalendarSubscription { DiscordId = userId, LeadDay = true },
+                _ when sub!.LeadDay && !sub.LeadHour => new CalendarSubscription { DiscordId = userId, LeadHour = true },
+                _ when sub.LeadHour && !sub.LeadDay => new CalendarSubscription { DiscordId = userId, LeadDay = true, LeadHour = true },
+                _ => null, // день+час → отписка
+            };
+            e.Subscriptions.RemoveAll(s => s.Matches(userId, 0));
+            if (next != null) e.Subscriptions.Add(next);
+            _store.Update();
+            await RespondEphemeral(component, next != null
+                ? $"🔔 «{e.Title}»: напоминание {next.LeadLabel}."
+                : $"🔕 «{e.Title}»: напоминания отключены.").ConfigureAwait(false);
+            BotLogger.Info(LogCategory.Cmd, $"[Calendar:sub] guild={guildId} id={e.Id} user={userId} lead={next?.LeadLabel ?? "нет"}");
         }
 
         private static async Task RespondEphemeral(SocketMessageComponent component, string text)
@@ -865,6 +1432,9 @@ namespace RPBot.Calendar
             var text = parts.Count > 0 ? string.Join(", ", parts) : "— список пуст (только админы и суперюзер)";
             return text;
         }
+
+        /// <summary>Публичная сводка менеджеров (для кнопочного меню «Управление»).</summary>
+        public static string FormatManagersPublic(CalendarGuildData data) => FormatManagers(data);
 
         private static string Trunc(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
     }

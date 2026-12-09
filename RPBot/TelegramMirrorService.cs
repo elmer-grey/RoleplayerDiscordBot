@@ -46,7 +46,8 @@ namespace RPBot
         /// <summary>Цель зеркалирования: сервер + токен + ТГ-канал + Discord-канал.
         /// WizardEnabled — гильдия с whitelist'ом визарда, но без включённого зеркала:
         /// ChannelId == 0, опрашиваются только личные сообщения боту.</summary>
-        public sealed record MirrorTarget(ulong GuildId, string Token, long ChatId, ulong ChannelId, string? LinkBase, bool WizardEnabled = false);
+        /// <summary>Цель опроса одного сервера: канал зеркала и/или визард событий. Токен — ТГ-бот сервера.</summary>
+        public sealed record MirrorTarget(ulong GuildId, string Token, long ChatId, ulong ChannelId, string? LinkBase, bool WizardEnabled = false, bool CalendarEnabled = true);
 
         /// <summary>Пара «пост Telegram → уже отправленное Discord-сообщение» для правок.</summary>
         public sealed record DiscordPostRef(ulong ChannelId, ulong MessageId, string? FileName = null);
@@ -222,7 +223,7 @@ namespace RPBot
                 {
                     var targets = _targetsProvider()
                         .Where(t => !string.IsNullOrWhiteSpace(t.Token) && t.ChatId != 0
-                                    && (t.ChannelId != 0 || t.WizardEnabled))
+                                    && (t.ChannelId != 0 || t.WizardEnabled || t.CalendarEnabled))
                         .ToList();
 
                     if (targets.Count == 0)
@@ -1472,6 +1473,39 @@ namespace RPBot
             };
             var json = await PostTelegramAsync(token, "deleteMessage", args, ct).ConfigureAwait(false);
             return json != null && json.Contains("\"ok\":true");
+        }
+
+        /// <summary>
+        /// Отправить фото в личку с подписью и inline-клавиатурой (карточка события календаря).
+        /// <paramref name="photo"/> — публичный URL картинки или file_id уже загруженного в ТГ фото:
+        /// оба передаются параметром photo через form-urlencoded, multipart не требуется.
+        /// Возвращает message_id при успехе (0 — не удалось).
+        /// </summary>
+        public async Task<long> SendPrivatePhotoAsync(string token, long chatId, string photo, string caption,
+            IReadOnlyList<IReadOnlyList<TgInlineButton>>? rows = null, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0 || string.IsNullOrWhiteSpace(photo)) return 0;
+            var args = new Dictionary<string, string>
+            {
+                ["chat_id"] = chatId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["photo"] = photo,
+                ["caption"] = caption,
+                ["parse_mode"] = "HTML",
+            };
+            if (rows is { Count: > 0 })
+                args["reply_markup"] = BuildTgInlineKeyboardJson(rows);
+            var json = await PostTelegramAsync(token, "sendPhoto", args, ct).ConfigureAwait(false);
+            long messageId = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(json ?? "{}");
+                if (doc.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("message_id", out var midEl))
+                    messageId = midEl.GetInt64();
+            }
+            catch { }
+            if (json != null && json.Contains("\"ok\":true")) return messageId;
+            BotLogger.Warn(LogCategory.Tg, $"[tg_calendar] sendPhoto chat={chatId} не удался: {(json ?? "null")}");
+            return 0;
         }
 
         /// <summary>Сборка reply_markup (inline_keyboard) для sendMessage/editMessageText.</summary>

@@ -72,6 +72,13 @@ public bool PredictionsEnabled { get; set; } = true;
         /// </summary>
         public List<string>? TelegramEventWizardUserIds { get; set; } = null;
 
+        // === КАЛЕНДАРЬ (заявки на события) ===
+        /// <summary>
+        /// Discord ID доверенного — получателя заявок на добавление событий в календарь
+        /// (0 — не задан; /settings calendar_application_admin).
+        /// </summary>
+        public ulong CalendarApplicationAdminId { get; set; } = 0;
+
         /// <summary>
         /// Маппинг Discord userId (строка) → имя мастера для Google Sheets.
         /// Если задано — используется вместо DisplayName при записи статистики.

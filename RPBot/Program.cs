@@ -1387,8 +1387,15 @@ private void SaveServerConfigs()
         _calendarReminderService = new RPBot.Calendar.CalendarReminderService(
             () => _client,
             _calendarStore,
-            () => _telegramNotifier);
+            () => _telegramNotifier,
+            guildId => GetServerConfigInternal(guildId));
     BotLogger.Info(LogCategory.Boot, "[Calendar] Модуль календаря инициализирован.");
+
+    // Зеркалирование Discord-событий в календарь: строго += (не стирать Announcer/Lifecycle).
+    // OnUpdatedAsync назначается только здесь (+=) — см. event-update-delegate-wipe.
+    _eventOpsOrchestrator.OnCreatedAsync += CalendarMirrorOnCreatedAsync;
+    _eventOpsOrchestrator.OnUpdatedAsync += CalendarMirrorOnUpdatedAsync;
+    _eventOpsOrchestrator.OnCancelledAsync += CalendarMirrorOnCancelledAsync;
 
         // 🩹 safeinvoke-lambda-name: раньше OnCreatedAsync/OnUpdatedAsync/...
         // назначались лямбдами `e => _eventAnnouncer!.AnnounceCreatedAsync(e)`.
@@ -2474,8 +2481,8 @@ private void StartTelegramMirrorService()
     // Сервис сам собирает цели каждый цикл через делегат: включение зеркала
     // в /settings на новом сервере подхватывается без рестарта бота.
     var service = new TelegramMirrorService(_client!, CollectMirrorTargets, GetBotToken(),
-        privateMessageHandler: HandleTgEventWizardPrivateMessageAsync,
-        callbackHandler: HandleTgEventWizardCallbackAsync);
+            privateMessageHandler: HandleTgMuxPrivateMessageAsync,
+            callbackHandler: HandleTgMuxCallbackAsync);
     _telegramMirrorService = service;
     _telegramMirrorTask = Task.Run(() => service.RunAsync(_telegramMirrorCts.Token));
 }
@@ -2490,6 +2497,30 @@ private void StopTelegramMirrorService()
     // По образцу StopPersistenceFlushLoop: чистим ссылку, т.к. сразу после Cancel
     // IsCompleted ещё false и guard в Start-методе счесть луп живым.
     _telegramMirrorTask = null;
+}
+
+// === ТГ-личка: mux календарь/визард. Календарь проверяется ПЕРВЫМ:
+// текст-команда «/календарь», колбэк calk:* или активная сессия календаря с вводом;
+// всё прочее уходит визарду (он сам молчит для не-whitelist'а). ===
+
+private async Task HandleTgMuxPrivateMessageAsync(TelegramMirrorService.TgPrivateMessage pm)
+{
+    if (IsTgCalendarPrivateMessage(pm))
+    {
+        await HandleTgCalendarPrivateMessageAsync(pm);
+        return;
+    }
+    await HandleTgEventWizardPrivateMessageAsync(pm);
+}
+
+private async Task HandleTgMuxCallbackAsync(TelegramMirrorService.TgCallbackQuery cbq)
+{
+    if (IsTgCalendarCallback(cbq))
+    {
+        await HandleTgCalendarCallbackAsync(cbq);
+        return;
+    }
+    await HandleTgEventWizardCallbackAsync(cbq);
 }
 
 // === Календарь: фоновые напоминания (за день до события) ===
@@ -2515,7 +2546,8 @@ private void StopCalendarReminderService()
 }
 
 /// <summary>Цели зеркала по всем серверам: включённое зеркало + ТГ-данные + Discord-канал приёма,
-/// либо whitelist визарда событий из ТГ (тогда личные сообщения опрашиваются без зеркала).</summary>
+/// либо whitelist визарда событий из ТГ (тогда личные сообщения опрашиваются без зеркала),
+/// либо просто ТГ-бот сервера (ТГ-личка меню календаря доступна всегда).</summary>
 private IReadOnlyList<TelegramMirrorService.MirrorTarget> CollectMirrorTargets()
 {
     var targets = new List<TelegramMirrorService.MirrorTarget>();
@@ -2524,7 +2556,9 @@ private IReadOnlyList<TelegramMirrorService.MirrorTarget> CollectMirrorTargets()
         var cfg = kvp.Value;
         var mirrorEnabled = cfg.TelegramMirrorEnabled && cfg.TelegramMirrorChannelID != 0;
         var wizardEnabled = cfg.TelegramEventWizardUserIds is { Count: > 0 };
-        if (!mirrorEnabled && !wizardEnabled) continue;
+        // Календарь в ТГ-личке доступен всем серверам с ботом: не отбрасываем цели
+        // без зеркала и визарда (MirrorTarget.CalendarEnabled по умолчанию true).
+        if (!mirrorEnabled && !wizardEnabled && string.IsNullOrWhiteSpace(cfg.TelegramBotToken)) continue;
         if (string.IsNullOrWhiteSpace(cfg.TelegramBotToken) || cfg.TelegramChatId == 0) continue;
         targets.Add(new TelegramMirrorService.MirrorTarget(
             kvp.Key,
@@ -2892,6 +2926,26 @@ public Task ReloadServerConfigsAsync()
                                     }
                 #pragma warning restore CS0618
                                     break;
+                case "calendar_application_admin":
+                    {
+                        // Доверенный календаря — получатель заявок на добавление событий
+                        // (Discord ID пользователя). "clear" — сброс.
+                        var trimmed = (value ?? "").Trim();
+                        if (trimmed.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sconfig.CalendarApplicationAdminId = 0;
+                        }
+                        else if (ulong.TryParse(trimmed.TrimStart('@'), out var calAdmin) && calAdmin != 0)
+                        {
+                            sconfig.CalendarApplicationAdminId = calAdmin;
+                        }
+                        else
+                        {
+                            // Некорректное значение: не молчим — лог + ответ валидации выше не трогаем.
+                            BotLogger.Warn(LogCategory.Cmd, $"[settings] calendar_application_admin: не удалось разобрать '{trimmed}' (guild={guildId}) — ожидается Discord ID или clear.");
+                        }
+                    }
+                    break;
     default:
     break;
     }
@@ -3889,6 +3943,26 @@ private static BotUI? _ui;
                         {
                             if (_eventAnnouncer == null) return Task.CompletedTask;
                             return _eventAnnouncer.AnnounceStatusChangedAsync(e, "completed");
+                        }
+
+                        // Зеркалирование Discord-событий (/event, ТГ-визард) в календарь.
+                        // Подключается через += ПОСЛЕ блока инициализации календаря — см. ctor.
+                        private Task CalendarMirrorOnCreatedAsync(SocketGuildEvent e)
+                        {
+                            if (_calendarStore == null) return Task.CompletedTask;
+                            return ProgramCalendarMirror.MirrorCreatedAsync(_calendarStore, e);
+                        }
+
+                        private Task CalendarMirrorOnUpdatedAsync(SocketGuildEvent e, SocketGuildEvent? previous)
+                        {
+                            if (_calendarStore == null) return Task.CompletedTask;
+                            return ProgramCalendarMirror.MirrorUpdatedAsync(_calendarStore, e, previous);
+                        }
+
+                        private Task CalendarMirrorOnCancelledAsync(SocketGuildEvent e)
+                        {
+                            if (_calendarStore == null) return Task.CompletedTask;
+                            return ProgramCalendarMirror.MirrorCancelledAsync(_calendarStore, e);
                         }
 
         private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
@@ -8993,6 +9067,35 @@ await Task.CompletedTask;
                     await new VoiceChannelCommands().HandleLimitButtonAsync(component);
                     break;
 
+                case "cal_app_accept":
+                case "cal_app_reject":
+                    if (_calendarCommands is not null)
+                        await _calendarCommands.HandleAppDecisionButtonAsync(component, parts);
+                    else
+                        await component.RespondAsync("Модуль календаря недоступен.", ephemeral: true);
+                    break;
+
+                // Кнопочное меню календаря (cal_menu*/cal_pick/cal_monthpick) —
+                // раньше cal_prev и др.; роутер сам фильтрует префиксы и возвращает false.
+                case "cal_menu_home":
+                case "cal_menu_upcoming":
+                case "cal_menu_categories":
+                case "cal_menu_month":
+                case "cal_menu_my":
+                case "cal_menu_propose":
+                case "cal_menu_manage":
+                case "cal_menu_help":
+                case "cal_menu_cat":
+                case "cal_menu_ml":
+                case "cal_menu_back":
+                case "cal_pick":
+                case "cal_monthpick":
+                    if (_calendarCommands is not null)
+                        await _calendarCommands.HandleMenuInteractionAsync(component);
+                    else
+                        await component.RespondAsync("Модуль календаря недоступен.", ephemeral: true);
+                    break;
+
                 case "cal_prev":
                 case "cal_next":
                 case "cal_today":
@@ -12158,6 +12261,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("- В welcome_message поддерживаются плейсхолдеры: {mention} — упоминание новичка, {server} — имя сервера, {user} — ник. Пустое значение — зашитый текст по умолчанию.");
         sb.AppendLine("- Для swear_words укажите слова через запятую в value (например: слово1,слово2). value:clear — очистить список.");
         sb.AppendLine("- Для tg_event_wizard_users используйте value:add <discordId>:@<tg_handle> (или только <discordId>), value:remove <id|handle>, value:clear. Пара \"<discordId>:@<tg_handle>\" разрешает автору создавать события из ТГ; одиночный id — только цель для поля «Мастер».");
+        sb.AppendLine("- Для calendar_application_admin укажите числовой Discord ID доверенного — ему будут приходить заявки на добавление событий в календарь. value:clear — сброс.");
         sb.AppendLine();
         sb.AppendLine("Примеры:");
         sb.AppendLine("/settings action:set key:moderation_channel channel:#модерация");
@@ -12214,6 +12318,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         sb.AppendLine($"tg_mirror_channel: {sconfig.TelegramMirrorChannelID}");
                         sb.AppendLine($"tg_mirror_link: {sconfig.TelegramMirrorLink ?? ""}");
                         sb.AppendLine($"tg_event_wizard_users: {FormatTgWizardConfigList(sconfig)}");
+                        sb.AppendLine($"calendar_application_admin: {(sconfig.CalendarApplicationAdminId != 0 ? sconfig.CalendarApplicationAdminId.ToString() : "(не задан)")}");
         await command.RespondAsync(embed: new EmbedBuilder()
             .WithTitle($"Настройки для сервера {guildId}")
             .WithColor(Color.DarkBlue)
@@ -12254,6 +12359,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         "tg_mirror_channel" => sconfig.TelegramMirrorChannelID.ToString(),
         "tg_mirror_link" => sconfig.TelegramMirrorLink ?? "",
         "tg_event_wizard_users" => FormatTgWizardConfigList(sconfig),
+        "calendar_application_admin" => sconfig.CalendarApplicationAdminId != 0 ? sconfig.CalendarApplicationAdminId.ToString() : "(не задан)",
         #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, но /config get продолжает работать
                                     "event_voice_channel" => sconfig.EventVoiceChannelID.ToString() + " (deprecated)",
         #pragma warning restore CS0618
@@ -12380,6 +12486,19 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                     {
                                         await command.RespondAsync(
                                             $"tg_event_wizard_users: {FormatTgWizardConfigList(wizCfg)}", ephemeral: true);
+                                    }
+                                }
+                                break;
+                            case "calendar_application_admin":
+                                {
+                                    await SetServerConfigValueAsync(guildId, "calendar_application_admin", valueOpt);
+                                    if (_serverConfigs.TryGetValue(guildId, out var calCfg))
+                                    {
+                                        await command.RespondAsync(
+                                            calCfg.CalendarApplicationAdminId != 0
+                                                ? $"calendar_application_admin установлен: {calCfg.CalendarApplicationAdminId}"
+                                                : "calendar_application_admin очищен.",
+                                            ephemeral: true);
                                     }
                                 }
                                 break;

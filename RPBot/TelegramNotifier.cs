@@ -506,6 +506,26 @@ private static int? TryParseTelegramMessageId(string json)
     return send.messageId.HasValue;
 }
 
+/// <summary>
+/// Прямая отправка в произвольный ТГ-чат по токену (личные напоминания календаря
+/// ТГ-подписчикам, минуя канал конфига). Возвращает false при сетевом/API-сбое.
+/// </summary>
+public async Task<bool> SendChatTextAsync(string botToken, long chatId, string text, CancellationToken ct = default)
+{
+    if (string.IsNullOrWhiteSpace(botToken) || chatId == 0 || string.IsNullOrWhiteSpace(text))
+        return false;
+    var url = $"https://api.telegram.org/bot{botToken}/sendMessage";
+    var payload = new Dictionary<string, object>
+    {
+        ["chat_id"] = chatId,
+        ["text"] = EscapeHtmlPreservingTags(text),
+        ["parse_mode"] = "HTML",
+        ["disable_web_page_preview"] = true
+    };
+    var send = await PostJsonAsync(url, payload, ct).ConfigureAwait(false);
+    return send.ok;
+}
+
 
 /// <summary>
 /// Экранирует &, <, > в HTML-фрагменте, но НЕ трогает сами теги Telegram:
