@@ -225,8 +225,8 @@ private Task? _dailyRestartTask;
                                                                 //    пишется в лог каждую итерацию, чтобы видеть реальную картину.
                                                                 private static CancellationTokenSource? _gcLoopCts;
                                                                 private static Task? _gcLoopTask;
-                                                                private const int GcLoopPeriodSeconds = 1800; // 30 мин — период замера и компактизации (было 5 мин)
-                                                                                                                                private const int GcCompactIntervalSeconds = 1800; // 30 мин — между полными compaction-прогонами
+                                                                                                                                private const int GcLoopPeriodSeconds = 7200; // 2 ч — период замера и компактизации (история: 5 мин → 30 мин → 2 ч)
+                                                                                                                                private const int GcCompactIntervalSeconds = 7200; // 2 ч — между полными compaction-прогонами
                                                                 // Состояние для замеров.
                                                                 private static long _lastAllocatedBytes;
                                                                 private static int _lastGen0, _lastGen1, _lastGen2;
@@ -294,7 +294,7 @@ private Task? _dailyRestartTask;
                                                                                 var pauseDelta = afterPause - _lastTotalPause;
                                                                                 var allocDeltaMb = (allocatedNow - _lastAllocatedBytes) / 1024d / 1024d;
                                                                                 var heapMb = heap0 / 1024d / 1024d;
-                                                                                BotLogger.Info(LogCategory.System,
+                                                                                BotLogger.Debug(LogCategory.System,
                                                                                     $"[GC] iter compact={doCompact} allocDelta={allocDeltaMb:F1}MB " +
                                                                                     $"gen0={afterGen0 - _lastGen0} gen1={afterGen1 - _lastGen1} gen2={afterGen2 - _lastGen2} " +
                                                                                     $"heap={heapMb:F1}MB " +
@@ -355,6 +355,9 @@ private Task? _dailyRestartTask;
                 StopPersistenceFlushLoop();
                 StopTelegramMirrorService();
                 StopCalendarReminderService();
+
+                // VtM: финальный флаш реестра активных чарников + остановка флаш-лупа.
+                try { VampireActiveRegistry.Instance.StopFlushLoopAsync().GetAwaiter().GetResult(); } catch { }
 
                 if (_reconnectionService != null)
                 {
@@ -781,45 +784,6 @@ private Task? _dailyRestartTask;
                 {
                     await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
                     try { await interaction.DeleteOriginalResponseAsync(); } catch { }
-                }
-                catch { }
-            });
-        }
-
-        private void ScheduleDeleteMessage(IUserMessage? message, int seconds = 30)
-        {
-            if (message == null) return;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(seconds));
-                    try { await message.DeleteAsync().ConfigureAwait(false); } catch { }
-                }
-                catch { }
-            });
-        }
-
-        private void ScheduleDeleteFollowup(SocketInteraction interaction, IMessage? message, int seconds = 30)
-        {
-            if (interaction == null || message == null) return;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(seconds));
-                try
-                    {
-                        // Followups are real messages; delete them via channel REST fetch.
-                        var ch = _client?.GetChannel(message.Channel.Id) as IMessageChannel;
-                        if (ch != null)
-                        {
-                            var msg = await ch.GetMessageAsync(message.Id).ConfigureAwait(false) as IUserMessage;
-                            if (msg != null)
-                                await msg.DeleteAsync().ConfigureAwait(false);
-                        }
-                    }
-                    catch { }
                 }
                 catch { }
             });
@@ -2060,8 +2024,7 @@ private void SaveServerConfigs()
                 return null;
 
             var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-            var displayIndex = new VampireDisplayIndex(guildId);
-            await displayIndex.LoadAsync().ConfigureAwait(false);
+            var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
             return VampireSyncCache.Get(guildId, _ =>
                 new VampireSyncService(storage, displayIndex, _vampireMessageAccessor));
         }
@@ -3646,6 +3609,9 @@ private static BotUI? _ui;
                 // с задержкой не более минуты.
                 StartPersistenceFlushLoop();
 
+                // ✅ VtM: фоновый флаш реестра активных чарников (раз в 1с при изменениях).
+                VampireActiveRegistry.Instance.StartFlushLoop();
+
                 // ✅ TG-mirror: фоновый long polling постов Telegram-канала.
                 StartTelegramMirrorService();
 
@@ -4355,20 +4321,20 @@ private static BotUI? _ui;
 
         private async Task BackgroundMonitoringLoop(CancellationToken ct = default)
         {
-                    // 🩹 perf: heartbeat-лог каждые 30 мин. Показывает, что бот жив и
+                    // 🩹 perf: heartbeat-лог каждые 2 часа. Показывает, что бот жив и
                     // обрабатывает цикл мониторинга. Если TimeoutException приходят,
                     // а heartbeat-строки идут — значит, проблема НЕ в зависании бота,
                     // а в IO/Discord-сокете. Без этого в логе непонятно, был бот жив
-                                        // или нет в момент падения. Интервал увеличен с 5 мин до 30 мин —
-                                        // на проде запись логов каждые 5 минут засоряла Logs/yyyyMMdd,
-                                        // а полезной информации в этих строках мало (tick=N, ws=NNMB).
+                                        // или нет в момент падения. История интервалов: 5 мин → 30 мин →
+                                        // 2 ч — постоянное наблюдение за состоянием бота больше не нужно,
+                                        // оставляем редкую контрольную метку.
                                         int heartbeatTick = 0;
                                         DateTime loopStart = DateTime.UtcNow;
                                         while (!_shouldExit && !ct.IsCancellationRequested)
                                         {
                                             try
                                             {
-                                                                    await Task.Delay(TimeSpan.FromMinutes(30), ct);
+                                                                    await Task.Delay(TimeSpan.FromHours(2), ct);
                         }
                         catch (OperationCanceledException)
                         {
@@ -4386,7 +4352,7 @@ private static BotUI? _ui;
                         {
                             var p = System.Diagnostics.Process.GetCurrentProcess();
                             var elapsed = (DateTime.UtcNow - loopStart).TotalSeconds;
-                            BotLogger.Info(LogCategory.System,
+                            BotLogger.Debug(LogCategory.System,
                                 $"[Heartbeat] tick={heartbeatTick} elapsed={elapsed:F0}s threads={p.Threads.Count} " +
                                 $"ws={p.WorkingSet64 / 1024d / 1024d:F1}MB " +
                                 $"cpu={(p.TotalProcessorTime.TotalMilliseconds / Math.Max(elapsed * 10, 1)):F1}% " +
@@ -4398,8 +4364,9 @@ private static BotUI? _ui;
                                                 // не пингует REST API — соединение в пуле протухает после 60-100 сек
                                                 // idle, и следующий запрос (наш DeferAsync!) делает TCP+SSL handshake
                                                 // заново. 100-600 мс задержки. Пинг REST каждые 60 сек держит
-                                                                                                // соединение прогретым. Heartbeat-цикл 30 мин — keep-alive
-                                                                                                // работает по собственному счётчику времени.
+                                                                                                // соединение прогретым. Heartbeat-цикл 2 ч — keep-alive
+                                                                                                // работает по собственному счётчику времени. Успешный пинг — Debug
+                                                                                                // (чтобы не шуметь), неудачный — Warn.
                                                                                                 if (_client?.Rest != null && _client.ConnectionState == ConnectionState.Connected && DateTime.UtcNow - _lastKeepAliveUtc >= TimeSpan.FromSeconds(60))
                                                                                                 {
                                                                                                     try
@@ -9640,8 +9607,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
                     catch { }
                     return;
                 }
-                var displayIndex = new VampireDisplayIndex(guildId);
-                await displayIndex.LoadAsync();
+                var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
 
                 // 1. Удалить все ранее зарегистрированные сообщения этого персонажа.
                 await _DeleteAllCharacterMessagesAsync(guildId, characterId);
@@ -9750,14 +9716,7 @@ private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent componen
 private async Task _DeleteAllCharacterMessagesAsync(ulong guildId, Guid characterId)
 {
     if (characterId == Guid.Empty) return;
-    var displayIndex = new VampireDisplayIndex(guildId);
-    try { await displayIndex.LoadAsync(); }
-    catch (Exception ex)
-    {
-        BotLogger.Warn(LogCategory.Discord,
-            $"[vtm-create-choice] display index load failed: {ex.Message}");
-        return;
-    }
+    var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
 
     var msgs = displayIndex.GetMessages(characterId.ToString("N"));
     if (msgs == null || msgs.Count == 0) return;
@@ -10753,7 +10712,7 @@ private async Task HandleEventAuthorDoneButtonAsync(SocketMessageComponent compo
         }
 
         await EvAuthorRemoveButtonsAsync(guildId, eventId);
-        await component.FollowupAsync("Готово — кнопки убраны.", ephemeral: true);
+        // Без ephemeral-тоста: подтверждение видно по исчезновению кнопок и обновлённому мастеру в анонсе.
     }
     catch (Exception ex)
     {
@@ -12214,7 +12173,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             .WithColor(Color.DarkBlue)
             .WithDescription(sb.ToString())
             .Build(), ephemeral: true);
-        ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения справки
+        // Без автоудаления: справка для модератора — пусть закрывает сам.
     }
     break;
 
@@ -12258,7 +12217,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             .WithColor(Color.DarkBlue)
             .WithDescription(sb.ToString())
             .Build(), ephemeral: true);
-        ScheduleDeleteOriginalResponse(command, delaySeconds: 60); // Увеличено время для чтения списка настроек
+        // Без автоудаления: список настроек для модератора — пусть закрывает сам.
     }
     break;
 
