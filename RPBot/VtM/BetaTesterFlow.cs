@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
 using IUserDm = Discord.IUser;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -378,7 +379,7 @@ public static class BetaTesterFlow
             var template = CreatePlaceholderTemplate();
             try
             {
-                File.WriteAllText(path, JsonSerializer.Serialize(template, JsonOpts), new UTF8Encoding(false));
+                SafeJsonIO.WriteAtomic(path, JsonSerializer.Serialize(template, JsonOpts));
             }
             catch (Exception ex)
             {
@@ -475,7 +476,7 @@ public static class BetaTesterFlow
                 Tasks = tasks,
             });
 
-            File.WriteAllText(path, JsonSerializer.Serialize(list, JsonOpts), new UTF8Encoding(false));
+            SafeJsonIO.WriteAtomic(path, JsonSerializer.Serialize(list, JsonOpts));
             BotLogger.Info(LogCategory.Beta,
                 $"[BetaTester] Распределение записано в {path} (всего записей: {list.Count}).");
         }

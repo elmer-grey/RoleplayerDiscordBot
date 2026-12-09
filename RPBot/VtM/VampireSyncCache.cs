@@ -13,8 +13,8 @@ namespace RPBot.VtM;
 /// </summary>
 public static class VampireSyncCache
 {
-    private static readonly ConcurrentDictionary<int, Lazy<VampireChangeDebouncer>> _byGuild =
-        new ConcurrentDictionary<int, Lazy<VampireChangeDebouncer>>();
+    private static readonly ConcurrentDictionary<ulong, Lazy<VampireChangeDebouncer>> _byGuild =
+        new ConcurrentDictionary<ulong, Lazy<VampireChangeDebouncer>>();
 
     /// <summary>
     /// Получить debouncer для гильдии. <paramref name="factory"/> создаёт
@@ -30,7 +30,7 @@ public static class VampireSyncCache
         if (factory == null) throw new ArgumentNullException(nameof(factory));
 
         var lazy = _byGuild.GetOrAdd(
-            unchecked((int)guildId),
+            guildId,
             _ => new Lazy<VampireChangeDebouncer>(
                 () => new VampireChangeDebouncer(factory(guildId), debounceDelay)));
         return lazy.Value;

@@ -49,8 +49,7 @@ public static class VampireSyncHelper
         try
         {
             var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-            var displayIndex = new VampireDisplayIndex(guildId);
-            await displayIndex.LoadAsync().ConfigureAwait(false);
+            var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
             var debouncer = VampireSyncCache.Get(guildId,
                 _ => new VampireSyncService(storage, displayIndex, _accessor));
             debouncer.Request(characterId, userId);
@@ -137,8 +136,7 @@ public static class VampireSyncHelper
         ulong guildId, Guid characterId, ulong userId)
     {
         var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-        var displayIndex = new VampireDisplayIndex(guildId);
-        await displayIndex.LoadAsync().ConfigureAwait(false);
+        var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
         var service = new VampireSyncService(storage, displayIndex, _accessor!);
         await service.SyncAllAsync(characterId, userId, CancellationToken.None)
             .ConfigureAwait(false);

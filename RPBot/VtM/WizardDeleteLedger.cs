@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Discord;
 using Discord.WebSocket;
 using RPBot;
+using RPBot.Util;
 
 namespace RPBot.VtM;
 
@@ -91,10 +92,7 @@ public static class WizardDeleteLedger
         {
             var path = FilePath();
             var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = false });
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, json);
-            if (File.Exists(path)) File.Replace(tmp, path, null);
-            else File.Move(tmp, path);
+            SafeJsonIO.WriteAtomic(path, json);
         }
         catch (Exception ex)
         {

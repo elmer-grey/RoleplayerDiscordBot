@@ -52,12 +52,6 @@ public sealed class VampireHelpSection
         Lead = lead ?? "";
         Items = items ?? new List<VampireHelpItem>();
     }
-
-    /// <summary>Пустая секция-заглушка для разделов, которые ещё не заполнены.</summary>
-    public static VampireHelpSection Stub(string key, string title, string topic)
-        => new VampireHelpSection(key, title, topic,
-            "*Раздел в разработке — текст появится позже.*",
-            new List<VampireHelpItem>());
 }
 
 /// <summary>

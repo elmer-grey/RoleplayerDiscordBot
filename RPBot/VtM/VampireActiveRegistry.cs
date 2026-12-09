@@ -54,6 +54,57 @@ public sealed class VampireActiveRegistry
     private bool _loaded;
     private VampireActiveRegistry() { }
 
+    // Персистентность записи: setter'ы помечают «грязно», флаш-луп сбрасывает на диск
+    // раз в секунду. Убирает потерю привязок при падении процесса (раньше SaveAsync
+    // был fire-and-forget: упал процесс между Set и записью — привязка потеряна).
+    private int _dirty;
+    private Task? _flushLoop;
+    private CancellationTokenSource? _flushCts;
+
+    private const int FlushPeriodMs = 1000;
+
+    /// <summary>
+    /// Запустить фоновый флаш реестра (раз в <see cref="FlushPeriodMs"/> при наличии изменений).
+    /// Вызывается при старте бота; идемпотентно — повторный вызов ничего не делает.
+    /// </summary>
+    public void StartFlushLoop()
+    {
+        if (_flushLoop != null) return;
+        _flushCts = new CancellationTokenSource();
+        _flushLoop = Task.Run(() => FlushLoopAsync(_flushCts.Token));
+    }
+
+    /// <summary>
+    /// Остановить флаш-луп и ДОЖДАТЬСЯ финального флаша. Вызывается на shutdown.
+    /// </summary>
+    public async Task StopFlushLoopAsync()
+    {
+        var cts = _flushCts;
+        var loop = _flushLoop;
+        if (cts == null || loop == null) return;
+        _flushCts = null;
+        _flushLoop = null;
+        cts.Cancel();
+        try { await loop.ConfigureAwait(false); } catch { /* луп гасится штатно */ }
+        cts.Dispose();
+        // Финальный флач всех накопившихся изменений — синхронно под await.
+        if (Interlocked.Exchange(ref _dirty, 0) > 0)
+            await SaveAsync().ConfigureAwait(false);
+    }
+
+    private async Task FlushLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Task.Delay(FlushPeriodMs, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            if (Interlocked.Exchange(ref _dirty, 0) > 0)
+                await SaveAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private void MarkDirty() => Interlocked.Exchange(ref _dirty, 1);
+
     /// <summary>Снимок всех записей (для сериализации и тестов).</summary>
     public IReadOnlyDictionary<string, Guid> Snapshot() => new Dictionary<string, Guid>(_flat);
 
@@ -142,7 +193,7 @@ public sealed class VampireActiveRegistry
         var byPlayer = _byGuild.GetOrAdd(guildId, _ => new ConcurrentDictionary<ulong, Guid>());
         byPlayer[playerId] = characterId;
         _flat[key] = characterId;
-        _ = SaveAsync(); // fire-and-forget; ошибки логируются внутри
+        MarkDirty();
     }
 
     /// <summary>
@@ -155,7 +206,7 @@ public sealed class VampireActiveRegistry
         if (_byGuild.TryGetValue(guildId, out var byPlayer))
             byPlayer.TryRemove(playerId, out _);
         _flat.TryRemove(Key(guildId, playerId), out _);
-        _ = SaveAsync();
+        MarkDirty();
     }
 
     /// <summary>
@@ -169,11 +220,11 @@ public sealed class VampireActiveRegistry
         {
             if (kv.Value == characterId)
             {
-                byPlayer.TryRemove(kv.Key, out _);
+                    byPlayer.TryRemove(kv.Key, out _);
                 _flat.TryRemove(Key(guildId, kv.Key), out _);
             }
         }
-        _ = SaveAsync();
+        MarkDirty();
     }
 
     /// <summary>
@@ -212,7 +263,9 @@ public sealed class VampireActiveRegistry
 
     /// <summary>
     /// Сохранить реестр на диск атомарно. Best-effort: при ошибке логирует,
-    /// но не бросает (мы в fire-and-forget из setter'ов).
+    /// но не бросает. Вызывается флаш-лупом (раз в секунду при изменениях),
+    /// на shutdown через <see cref="StopFlushLoopAsync"/>, либо напрямую
+    /// (тесты, критичные точки).
     /// </summary>
     public async Task SaveAsync(CancellationToken ct = default)
     {

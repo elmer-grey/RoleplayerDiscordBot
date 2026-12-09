@@ -4188,8 +4188,7 @@ public static class VampireWizardCommands
 
                 // Регистрируем лист в displayIndex — чтобы при будущих нажатиях
                 // кнопок handler мог найти сообщение и обновить его.
-                var displayIndex = new VampireDisplayIndex(session.GuildId);
-                await displayIndex.LoadAsync();
+                var displayIndex = VampireDisplayIndex.GetForGuild(session.GuildId);
                 await displayIndex.RegisterAsync(
                     session.Draft.CharacterId.ToString("N"),
                     msg.Channel.Id,

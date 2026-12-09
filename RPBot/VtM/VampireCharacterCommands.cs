@@ -137,18 +137,7 @@ internal sealed class VampireCharacterCommands
     private static async Task TryDeleteCharacterMessagesAsync(ulong guildId, Guid characterId)
     {
         if (characterId == Guid.Empty) return;
-        var displayIndex = new VampireDisplayIndex(guildId);
-        try
-        {
-            await displayIndex.LoadAsync();
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Warn(LogCategory.Discord,
-                $"[vtm-unbind] LoadAsync display index failed for {characterId}: " +
-                $"{ex.GetType().Name}: {ex.Message}");
-            return;
-        }
+        var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
 
         var messages = displayIndex.GetMessages(characterId.ToString("N"));
         if (messages == null || messages.Count == 0)
@@ -266,8 +255,7 @@ internal sealed class VampireCharacterCommands
         }
 
         var character = decision.Character!;
-        var displayIndex = new VampireDisplayIndex(guildId.Value);
-        await displayIndex.LoadAsync();
+        var displayIndex = VampireDisplayIndex.GetForGuild(guildId.Value);
 
         if (mode == VampireShowResolver.Mode.Dm)
         {
@@ -307,8 +295,7 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
-        var displayIndex = new VampireDisplayIndex(guildId.Value);
-        await displayIndex.LoadAsync();
+        var displayIndex = VampireDisplayIndex.GetForGuild(guildId.Value);
         await SendSheetToDmAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 
@@ -424,8 +411,7 @@ internal sealed class VampireCharacterCommands
             return;
         }
 
-        var displayIndex = new VampireDisplayIndex(guildId.Value);
-        await displayIndex.LoadAsync();
+        var displayIndex = VampireDisplayIndex.GetForGuild(guildId.Value);
         await SendSheetPublicAsync(command, decision.Character!, displayIndex, guildId.Value);
     }
 

@@ -52,9 +52,40 @@ namespace RPBot.VtM
     /// бот пересобирает embed и обновляет все зарегистрированные сообщения.
     /// Если сообщение удалено (NotFound) — запись убирается из индекса.</para>
     /// <para>Запись атомарна через <see cref="SafeJsonIO.WriteAtomicAsync"/>.</para>
+    /// <para>Перфоманс: вместо «new + LoadAsync» на каждый клик используем
+    /// per-guild реестр экземпляров <see cref="GetForGuild"/> — бот в процессе
+    /// один писатель/читатель, диск читается один раз на гильдию (аналог
+    /// <see cref="VampireSyncCache"/>). Прямой <c>new</c> остаётся для тестов.</para>
     /// </remarks>
     public sealed class VampireDisplayIndex
     {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, Lazy<VampireDisplayIndex>> _instances = new();
+
+        /// <summary>
+        /// Общий экземпляр индекса гильдии, однократно подгруженный с диска.
+        /// Для прод-кода (кнопки/команды/синхронизация) используй его; new — только в тестах.
+        /// </summary>
+        public static VampireDisplayIndex GetForGuild(ulong guildId)
+        {
+            var lazy = _instances.GetOrAdd(
+                guildId,
+                _ => new Lazy<VampireDisplayIndex>(() =>
+                {
+                    var idx = new VampireDisplayIndex(guildId);
+                    idx.LoadAsync().GetAwaiter().GetResult();
+                    return idx;
+                }));
+            return lazy.Value;
+        }
+
+        /// <summary>Сбросить реестр общих экземпляров (shutdown/тесты): следующее обращение перечитает диск.</summary>
+        public static void ResetInstances()
+        {
+            foreach (var kv in _instances)
+                kv.Value.Value._gate.Dispose();
+            _instances.Clear();
+        }
+
         private readonly string _filePath;
         private readonly SemaphoreSlim _gate = new(1, 1);
 
