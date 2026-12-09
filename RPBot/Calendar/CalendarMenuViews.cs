@@ -185,6 +185,7 @@ namespace RPBot.Calendar
             var events = data.Events
                 .Where(e => e.Month == month)
                 .Where(e => e.IsYearly || e.Year == year)
+                .Where(e => e.VisibleInYear(year))
                 .Where(e => !e.IsPrivate || e.CreatedBy == viewerId)
                 .Select(e => (e, occ: new CalendarOccurrence(
                     e.IsYearly
@@ -206,6 +207,19 @@ namespace RPBot.Calendar
             var comp = new ComponentBuilder();
             if (events.Count > 0)
                 comp.WithSelectMenu(EventSelectMenu(guildId, "month", events));
+            var menu = new SelectMenuBuilder()
+                .WithCustomId(MonthPickId(guildId))
+                .WithPlaceholder("Перейти на другой месяц…")
+                .WithMinValues(1)
+                .WithMaxValues(1);
+            var nowLocal2 = CalendarTime.NowLocal();
+            for (var yy = nowLocal2.Year; yy <= nowLocal2.Year + 1; yy++)
+            for (var mm = 1; mm <= 12; mm++)
+            {
+                if (yy == year && mm == month) continue;
+                menu.AddOption($"{CalendarTime.MonthName(mm)} {yy}", $"{yy:D4}-{mm:D2}");
+            }
+            comp.WithSelectMenu(menu);
             comp.WithButton("◀️", CalendarViews.NavId(guildId, "prev", year, month), ButtonStyle.Secondary, row: 1);
             comp.WithButton("Сегодня", CalendarViews.NavId(guildId, "today", 0, 0), ButtonStyle.Secondary, row: 1);
             comp.WithButton("▶️", CalendarViews.NavId(guildId, "next", year, month), ButtonStyle.Secondary, row: 1);
@@ -213,39 +227,10 @@ namespace RPBot.Calendar
             return (eb.Build(), comp.Build());
         }
 
-        public static (Embed embed, MessageComponent component) MonthPickerView(ulong guildId, CalendarGuildData data, ulong viewerId)
-        {
-            var nowLocal = CalendarTime.NowLocal();
-            var visible = data.Events
-                .Where(e => !e.IsPrivate || e.CreatedBy == viewerId)
-                .ToList();
-
-            var menu = new SelectMenuBuilder()
-                .WithCustomId(MonthPickId(guildId))
-                .WithPlaceholder("Выберите месяц…")
-                .WithMinValues(1)
-                .WithMaxValues(1);
-
-            for (var year = nowLocal.Year; year <= nowLocal.Year + 1; year++)
-            for (var month = 1; month <= 12; month++)
-            {
-                var cnt = visible.Count(e => e.Month == month && (e.IsYearly || e.Year == year));
-                menu.AddOption($"{CalendarTime.MonthName(month)} {year}", $"{year:D4}-{month:D2}",
-                    cnt > 0 ? $"Событий: {cnt}" : "Событий нет");
-            }
-
-            var eb = new EmbedBuilder()
-                .WithTitle("🗓 Календарь по месяцам")
-                .WithColor(AccentColor)
-                .WithDescription("Выберите месяц из списка — покажу его события.");
-
-            var comp = new ComponentBuilder()
-                .WithSelectMenu(menu)
-                .WithButton("📅 Текущий месяц", MonthListViewId(guildId, nowLocal.Year, nowLocal.Month), ButtonStyle.Primary, row: 1)
-                .WithButton("🏠 В меню", BackId(guildId, "home"), ButtonStyle.Secondary, row: 1)
-                .Build();
-            return (eb.Build(), comp);
-        }
+            // П.16 (замечание владельца 2025-12-10): сразу показываем текущий месяц
+            // с кнопками ◀️/Сегодня/▶️; селект выбора месяца — внутри списка.
+            public static (Embed embed, MessageComponent component) MonthPickerView(ulong guildId, CalendarGuildData data, ulong viewerId)
+            => MonthListView(guildId, data, CalendarTime.NowLocal().Year, CalendarTime.NowLocal().Month, viewerId);
 
         // ---------- МОИ ПОДПИСКИ ----------
 

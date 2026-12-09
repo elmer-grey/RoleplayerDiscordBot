@@ -49,6 +49,8 @@ namespace RPBot
             public int AppHour { get; set; } = -1;
             public int AppMinute { get; set; } = -1;
             public int AppCategory { get; set; }
+            /// <summary>Последнее сообщение-ошибка (неверная дата/время) — удаляется при переходе к следующему шагу.</summary>
+            public int LastErrorMsgId { get; set; }
             /// <summary>Название события из карточки (текстовый «⬅ К списку» находит экран назад).</summary>
             public string BackText { get; set; } = "home";
             public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
@@ -130,7 +132,7 @@ namespace RPBot
             if (session.Await == TgCalAwait.None)
             {
                 await SendTgCalTextAsync(svc, token, chatId,
-                    "Меню календаря уже открыто — нажимайте кнопки под сообщением.\nЗаново: /календаря");
+                    "Меню календаря уже открыто — нажимайте кнопки под сообщением.\nЗаново: /календарь");
                 return;
             }
             await TgCalAcceptTextAsync(svc, token, chatId, session, text);
@@ -182,7 +184,7 @@ namespace RPBot
             var session = TryGetTgCalSession(chatId);
             if (session == null || session.ScreenMessageId != cbq.MessageId)
             {
-                await svc.AnswerCallbackAsync(token, cbq.CallbackId, "Меню устарело. Отправьте /календаря");
+                await svc.AnswerCallbackAsync(token, cbq.CallbackId, "Меню устарело. Отправьте /календарь");
                 return;
             }
             if (session.AuthorTgId != cbq.AuthorId)
@@ -223,7 +225,7 @@ namespace RPBot
                 var msgId = session.ScreenMessageId;
                 lock (_tgCalLock) _tgCalSessions.Remove(chatId);
                 if (msgId != 0) await svc.DeletePrivateMessageAsync(token, chatId, msgId);
-                await SendTgCalTextAsync(svc, token, chatId, "Меню календаря закрыто. /календаря — открыть заново.");
+                await SendTgCalTextAsync(svc, token, chatId, "Меню календаря закрыто. /календарь — открыть заново.");
             }
             else
                 await svc.AnswerCallbackAsync(token, cbq.CallbackId);
@@ -338,6 +340,8 @@ namespace RPBot
             sb.AppendLine();
             sb.AppendLine("Просмотр и подписки на события. Время всех событий — <b>UTC+3</b> (московское).");
             sb.AppendLine("События Discord и ТГ-визарда попадают сюда автоматически.");
+            sb.AppendLine();
+            sb.AppendLine("Открыть заново: <code>/календарь</code> или <code>/calendar</code>.");
             sb.AppendLine();
             sb.AppendLine("Выберите раздел: <i>(под сообщением)</i>");
             return sb.ToString();
@@ -466,6 +470,7 @@ namespace RPBot
 
             var events = data.Events
                 .Where(e => e.Month == m && (e.IsYearly || e.Year == y))
+                .Where(e => e.VisibleInYear(y))
                 .Where(e => !e.IsPrivate)
                 .Select(e => (e, occ: MakeOcc(e, y)))
                 .OrderBy(x => x.occ.LocalAt)
@@ -704,12 +709,13 @@ namespace RPBot
                 case TgCalAwait.Title:
                     if (text.Length == 0)
                     {
-                        await SendTgCalTextAsync(svc, token, chatId, "Название не может быть пустым. Напишите его следующим сообщением.");
+                        await SendTgCalErrorAsync(svc, token, chatId, session, "Название не может быть пустым. Напишите его следующим сообщением.");
                         return;
                     }
                     session.AppTitle = TgCalCut(text, TgCalTitleMax);
                     session.Await = TgCalAwait.Desc;
                     session.Screen = TgCalScreen.ProposeDesc;
+                    await TgCalDeleteLastErrorAsync(svc, token, chatId, session);
                     await TgCalSwapScreenAsync(svc, token, chatId, session,
                         TgCalProposePrompt(session, "описание (можно многострочное; «-» — без описания)"), TgCalBackOnlyRow());
                     return;
@@ -718,14 +724,15 @@ namespace RPBot
                     session.AppDesc = text.Trim() is "-" or "—" ? "" : TgCalCut(text, TgCalDescMax);
                     session.Await = TgCalAwait.Date;
                     session.Screen = TgCalScreen.ProposeDate;
+                    await TgCalDeleteLastErrorAsync(svc, token, chatId, session);
                     await TgCalSwapScreenAsync(svc, token, chatId, session,
-                        TgCalProposePrompt(session, "дату в формате ДД.ММ или ДД.ММ.ГГГГ (без года — событие ежегодное ♻️)"), TgCalBackOnlyRow());
+                        TgCalProposePrompt(session, "дату в формате ДД.ММ или ДД.ММ.ГГГГ (тип повтора выберем кнопкой)"), TgCalBackOnlyRow());
                     return;
 
                 case TgCalAwait.Date:
                     if (!TgCalTryParseDate(text, out var day, out var month, out var year))
                     {
-                        await SendTgCalTextAsync(svc, token, chatId,
+                        await SendTgCalErrorAsync(svc, token, chatId, session,
                             "Не понял дату. Пришлите в формате ДД.ММ (или ДД.ММ.ГГГГ), например <code>25.10</code>.");
                         return;
                     }
@@ -733,6 +740,7 @@ namespace RPBot
                     session.AppMonth = month;
                     session.AppYear = year;
                     session.Await = TgCalAwait.Time;
+                    await TgCalDeleteLastErrorAsync(svc, token, chatId, session);
                     await TgCalSwapScreenAsync(svc, token, chatId, session,
                         TgCalProposePrompt(session, "время в формате ЧЧ:ММ (UTC+3), например <code>18:30</code>"), TgCalBackOnlyRow());
                     return;
@@ -741,7 +749,7 @@ namespace RPBot
                     var tm = CalendarTime.ParseTime(text);
                     if (tm == null)
                     {
-                        await SendTgCalTextAsync(svc, token, chatId,
+                        await SendTgCalErrorAsync(svc, token, chatId, session,
                             "Не понял время. Пришлите в формате ЧЧ:ММ (часы 0-23, минуты 0-59).");
                         return;
                     }
@@ -749,6 +757,7 @@ namespace RPBot
                     session.AppMinute = tm.Value.minute;
                     session.Await = TgCalAwait.None;
                     session.Screen = TgCalScreen.ProposeCategory;
+                    await TgCalDeleteLastErrorAsync(svc, token, chatId, session);
                     await TgCalAskCategoryAsync(svc, token, chatId, session);
                     return;
             }
@@ -795,12 +804,11 @@ namespace RPBot
             await svc.AnswerCallbackAsync(token, callbackId);
         }
 
-        /// <summary>Экран подтверждения заявки: дата/время/категория + выбор ежегодности.</summary>
+        /// <summary>Экран подтверждения заявки: дата/время/категория + выбор ежегодности (кнопкой, независимо от года — п.13).</summary>
         private async Task TgCalAppConfirmAsync(TelegramMirrorService svc, string token, long chatId,
             TgCalSession session, string callbackId)
         {
             session.Await = TgCalAwait.None;
-            var yearly = session.AppYear == 0;
             var rows = new List<IReadOnlyList<TelegramMirrorService.TgInlineButton>>
             {
                 TgCalRow(
@@ -808,11 +816,15 @@ namespace RPBot
                     new("📅 Одноразовое", TgCalCbAppOnce)),
                 new[] { new TelegramMirrorService.TgInlineButton("✖ Отменить", TgCalCbCancel) },
             };
+            // Одноразовое без указанного года: подставляем текущий/следующий год (выбор остаётся у пользователя).
+            var dateShown = session.AppYear == 0
+                ? $"{session.AppDay:00}.{session.AppMonth:00} (год выберется ниже)"
+                : $"{session.AppDay:00}.{session.AppMonth:00}.{session.AppYear:0000}";
             var text =
                 "📋 <b>Проверьте заявку</b>\n\n" +
                 $"Название: <b>{TgHtmlEscape(session.AppTitle)}</b>\n" +
                 (session.AppDesc.Length > 0 ? $"Описание: {TgHtmlEscape(TgCalCut(session.AppDesc, 300))}\n" : "") +
-                $"Дата: <b>{session.AppDay:00}.{session.AppMonth:00}.{session.AppYear:0000}</b>\n" +
+                $"Дата: <b>{dateShown}</b>\n" +
                 $"Время: <b>{session.AppHour:00}:{session.AppMinute:00} UTC+3</b>\n" +
                 $"Категория: <b>{TgHtmlEscape(CalendarViews.CategoryName((CalendarCategory)session.AppCategory))}</b>\n\n" +
                 "Это событие будет <b>ежегодным</b> или одноразовым?";
@@ -839,6 +851,21 @@ namespace RPBot
             {
                 await svc.AnswerCallbackAsync(token, callbackId, "Календарь недоступен.");
                 return;
+            }
+            var nowLocal = CalendarTime.NowLocal();
+            if (session.AppYear != 0)
+            {
+                // Одноразовое: дата в прошлом этого года — переносим на следующий год;
+                // дата в прошлом прошлом году — тоже.
+                if (new DateTime(session.AppYear, session.AppMonth, session.AppDay) < nowLocal.Date)
+                    session.AppYear = session.AppYear == nowLocal.Year ? nowLocal.Year + 1 : session.AppYear;
+                if (!CalendarTime.IsValidDate(session.AppYear, session.AppMonth, session.AppDay))
+                {
+                    await SendTgCalErrorAsync(svc, token, chatId, session,
+                        $"Дата {session.AppDay:00}.{session.AppMonth:00}.{session.AppYear:0000} не существует (например 29.02 в невисокосный год). Нажмите ✖ и создайте заявку заново.");
+                    await svc.AnswerCallbackAsync(token, callbackId);
+                    return;
+                }
             }
             var app = new CalendarApplication
             {
@@ -980,6 +1007,27 @@ namespace RPBot
             session.ScreenMessageId = newMsgId;
             if (oldMsgId != 0 && oldMsgId != newMsgId)
                 await svc.DeletePrivateMessageAsync(token, chatId, oldMsgId);
+        }
+
+        /// <summary>Отправить временный текст-ошибку: он записывается в сессию и удаляется при следующем шаге (п.12).</summary>
+        private async Task SendTgCalErrorAsync(TelegramMirrorService svc, string token, long chatId,
+            TgCalSession session, string text)
+        {
+            await TgCalDeleteLastErrorAsync(svc, token, chatId, session);
+            var sent = await svc.SendPrivateTextReturningIdAsync(token, chatId, text);
+            session.LastErrorMsgId = (int)sent;
+        }
+
+        /// <summary>Удалить предыдущее сообщение-ошибку, если было.</summary>
+        private async Task TgCalDeleteLastErrorAsync(TelegramMirrorService svc, string token, long chatId,
+            TgCalSession session)
+        {
+            if (session.LastErrorMsgId != 0)
+            {
+                try { await svc.DeletePrivateMessageAsync(token, chatId, session.LastErrorMsgId); }
+                catch { }
+                session.LastErrorMsgId = 0;
+            }
         }
 
         private static async Task SendTgCalTextAsync(TelegramMirrorService svc, string token, long chatId, string text)

@@ -34,6 +34,7 @@ namespace RPBot.Calendar
             var monthEvents = data.Events
                 .Where(e => e.Month == month)
                 .Where(e => e.IsYearly || e.Year == year)
+                .Where(e => e.VisibleInYear(year))
                 .Where(e => !e.IsPrivate || e.CreatedBy == viewerId)
                 .Select(e => (e, LocalDate: e.IsYearly ? new DateTime(year, e.Month, e.Day) : new DateTime(e.Year, e.Month, e.Day, e.Hour, e.Minute, 0)))
                 .OrderBy(x => x.LocalDate)

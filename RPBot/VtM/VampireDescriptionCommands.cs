@@ -137,7 +137,17 @@ public sealed class VampireDescriptionCommands
     private static async Task BeginFieldEditAsync(
         SocketMessageComponent component, VampireCharacter character, BioEditTarget target)
     {
-        var guildId = component.GuildId!.Value;
+        // Карточка может быть нажата в ЛС (например, скопированное сообщение) —
+        // там GuildId пуст; раньше это приводило к NRE «Nullable object must have
+        // a value» (замечание владельца 2025-12-10, п.11.1).
+        if (!component.GuildId.HasValue)
+        {
+            await component.RespondAsync(
+                "⚠️ Редактирование доступно только на сервере.",
+                ephemeral: true);
+            return;
+        }
+        var guildId = component.GuildId.Value;
         var userId = component.User.Id;
         var user = component.User;
 

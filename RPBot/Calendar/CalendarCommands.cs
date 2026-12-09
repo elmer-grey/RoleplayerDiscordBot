@@ -59,8 +59,24 @@ namespace RPBot.Calendar
                 .AddOption("day", ApplicationCommandOptionType.Integer, "День (1-31)", isRequired: true, minValue: 1, maxValue: 31)
                 .AddOption("time", ApplicationCommandOptionType.String, "Время ЧЧ:ММ (UTC+3), например 18:30", isRequired: true)
                 .AddOption("month", ApplicationCommandOptionType.Integer, "Месяц (1-12), по умолчанию текущий", isRequired: false, minValue: 1, maxValue: 12)
-                .AddOption("year", ApplicationCommandOptionType.Integer, "Год — не указывать, чтобы сделать событие ежегодным", isRequired: false, minValue: CalendarConst.MinYear, maxValue: CalendarConst.MaxYear)
+                .AddOption("year", ApplicationCommandOptionType.Integer, "Год (для одноразового события)", isRequired: false, minValue: CalendarConst.MinYear, maxValue: CalendarConst.MaxYear)
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("repeat")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithDescription("Тип повтора")
+                    .WithRequired(false)
+                    .AddChoice("ежегодное", "yearly")
+                    .AddChoice("одноразовое", "once"))
                 .AddOption("description", ApplicationCommandOptionType.String, "Описание события", isRequired: false)
+                .AddOption(new SlashCommandOptionBuilder()
+                    .WithName("category")
+                    .WithType(ApplicationCommandOptionType.String)
+                    .WithDescription("Категория события")
+                    .WithRequired(false)
+                    .AddChoice("Другое", "other")
+                    .AddChoice("День рождения", "birthday")
+                    .AddChoice("Праздник", "holiday")
+                    .AddChoice("Игровая сессия", "session"))
                 .AddOption("private", ApplicationCommandOptionType.Boolean, "Личное событие — будет видно только вам", isRequired: false)
                 .AddOption("image_url", ApplicationCommandOptionType.String, "Ссылка на картинку события", isRequired: false))
             .AddOption(new SlashCommandOptionBuilder()
@@ -247,7 +263,7 @@ namespace RPBot.Calendar
                     var line = new System.Text.StringBuilder();
                     line.Append(CalendarTime.FormatWithZone(local, e.IsYearly));
                     if (e.IsPrivate) line.Append(" 🔒 личное");
-                    line.Append('\n').Append($"**{e.Title}** | `ID {e.Id}` {(e.IsSubscribed(user.Id) ? "🔔 подписка есть" : "🔔 подписка через карточку")}");
+                    line.Append('\n').Append($"**{e.Title}** | `ID {e.Id}` {(e.IsSubscribed(user.Id) ? "🔔 подписка есть" : "🔔 подписка — откройте карточку (`/calendar menu` → «Подробнее»)")}");
                     if (!string.IsNullOrWhiteSpace(e.Description))
                         line.Append('\n').Append(Trunc(e.Description, 400));
                     eb.AddField($"**{local.Day:00}.{local.Month:00}** {(e.IsYearly ? "♻️" : "")}{(e.IsPrivate ? "🔒" : "")}", line.ToString());
@@ -276,8 +292,20 @@ namespace RPBot.Calendar
             var day = GetInt(sub, "day") ?? -1;
             var month = GetInt(sub, "month") ?? CalendarTime.NowLocal().Month;
             var yearOpt = GetInt(sub, "year");
-            var yearly = yearOpt is null;
+            var repeatRaw = GetString(sub, "repeat");
+            var categoryRaw = GetString(sub, "category");
+            var category = categoryRaw switch
+            {
+                "birthday" => CalendarCategory.Birthday,
+                "holiday" => CalendarCategory.Holiday,
+                "session" => CalendarCategory.Session,
+                _ => CalendarCategory.Other,
+            };
+            // Тип повтора — явный выбор (п.7/13): yearly из опции repeat,
+            // а не косвенно из наличия года.
+            var yearly = repeatRaw != "once";
             var year = yearOpt ?? CalendarTime.NowLocal().Year;
+            if (yearly) yearOpt = null; // ежегодное хранится с Year=0
             var time = CalendarTime.ParseTime(GetString(sub, "time"));
             if (time == null)
             {
@@ -317,6 +345,7 @@ namespace RPBot.Calendar
                 Year = yearly ? 0 : year,
                 Hour = time.Value.hour,
                 Minute = time.Value.minute,
+                Category = category,
                 IsPrivate = isPrivate,
                 ImageUrl = imageUrl ?? string.Empty,
                 CreatedBy = user.Id,
@@ -326,16 +355,15 @@ namespace RPBot.Calendar
             _store.Update();
 
             var occ = e.NextOccurrence(nowLocal);
-            var eb = occ != null
-                ? CalendarViews.EventCard(data, e, occ, user.Id, prependText: "✅ Событие создано. Напоминание придёт за день до начала (личные события — только вам; публичные — также в ТГ-канал, если настроен).")
-                : (Embed?)null;
+            var eb = occ != null ? CalendarViews.EventCard(data, e, occ, user.Id) : (Embed?)null;
 
             if (eb != null)
             {
                 await command.RespondAsync(
                     embed: eb,
                     components: CalendarViews.EventCardComponents(guildId, e, user.Id),
-                    allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+                    allowedMentions: AllowedMentions.None,
+                    ephemeral: true).ConfigureAwait(false);
             }
             else
             {
@@ -428,14 +456,10 @@ namespace RPBot.Calendar
 
             var nowLocal = CalendarTime.NowLocal();
             var occ = e.NextOccurrence(nowLocal);
-            var eb = occ != null
-                ? CalendarViews.EventCard(data, e, occ, user.Id, prependText: "✏️ Событие обновлено.")
-                : (Embed?)null;
+            var eb = occ != null ? CalendarViews.EventCard(data, e, occ, user.Id) : (Embed?)null;
             await command.RespondAsync(
-                text: "✅ Изменения сохранены.",
                 embed: eb,
-                components: CalendarViews.EventCardComponents(guildId, e, user.Id),
-                allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+                ephemeral: true).ConfigureAwait(false);
 
             BotLogger.Info(LogCategory.Cmd, $"[Calendar:edit] guild={guildId} id={e.Id} by {user.Id}");
         }
@@ -1289,9 +1313,36 @@ namespace RPBot.Calendar
             e.Subscriptions.RemoveAll(s => s.Matches(userId, 0));
             if (next != null) e.Subscriptions.Add(next);
             _store.Update();
-            await RespondEphemeral(component, next != null
+
+            // Перерисовываем кнопку 🔔 под карточкой, чтобы «Напоминание: нет» сразу
+            // менялось на выбранный лид (замечание владельца 2025-12-10, п.6).
+            // Не выходит (карточка удалена/старый токен) — остаётся ephemeral-тост.
+            try
+            {
+                var occ2 = e.NextOccurrence(CalendarTime.NowLocal());
+                var eb2 = occ2 != null
+                    ? CalendarViews.EventCard(_store.TryGet(guildId)!, e, occ2, userId)
+                    : null;
+                await component.UpdateAsync(m =>
+                {
+                    m.Embed = eb2;
+                    m.Components = CalendarViews.EventCardComponents(guildId, e, userId);
+                }).ConfigureAwait(false);
+            }
+            catch
+            {
+                await RespondEphemeral(component, next != null
+                    ? $"🔔 «{e.Title}»: напоминание {next.LeadLabel}."
+                    : $"🔕 «{e.Title}»: напоминания отключены.").ConfigureAwait(false);
+            }
+            var toast = next != null
                 ? $"🔔 «{e.Title}»: напоминание {next.LeadLabel}."
-                : $"🔕 «{e.Title}»: напоминания отключены.").ConfigureAwait(false);
+                : $"🔕 «{e.Title}»: напоминания отключены.";
+            if (!component.HasResponded)
+            {
+                try { await component.RespondAsync(toast, ephemeral: true).ConfigureAwait(false); }
+                catch { }
+            }
             BotLogger.Info(LogCategory.Cmd, $"[Calendar:sub] guild={guildId} id={e.Id} user={userId} lead={next?.LeadLabel ?? "нет"}");
         }
 

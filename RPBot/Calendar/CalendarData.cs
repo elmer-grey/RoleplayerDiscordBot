@@ -87,6 +87,18 @@ namespace RPBot.Calendar
 
         public bool IsYearly => Year == 0;
 
+        /// <summary>
+        /// Год создания события в локальном UTC+3 — нижняя граница для ежегодных
+        /// событий (созданное в 2026 не показывается в декабре 2025 и т.п.).
+        /// </summary>
+        public int CreatedYearLocal => CreatedAtUtc == default
+            ? CalendarTime.NowLocal().Year
+            : (CreatedAtUtc + CalendarConst.ZoneOffset).Year;
+
+        /// <summary>Видно ли ежегодное событие в году year (не раньше года создания).</summary>
+        public bool VisibleInYear(int year)
+            => !IsYearly || year >= CreatedYearLocal;
+
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsMirror => Source == CalendarEventSource.Mirror;
 

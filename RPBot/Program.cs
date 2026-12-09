@@ -6620,6 +6620,14 @@ await Task.CompletedTask;
                                                                                      // Покупка за опыт меняет прокачку — debounce-sync листа.
                                                                                      await QueueVampireDebounceForGuildAsync(component);
                                                                                  }
+                                                                                 else if (cid.StartsWith("cal_pick:") || cid.StartsWith("cal_monthpick:")
+                                                                                          || cid.StartsWith("cal_menu"))
+                                                                                 {
+                                                                                     // Меню календаря: выбор события/месяца приходит как SelectMenuExecuted,
+                                                                                     // а роутся только кнопочным ProcessButtonAsync — отсюда «Неизвестное меню»
+                                                                                     // (замечание владельца 2025-12-10, п.11/16.1). Тот же хэндлер, что и у кнопок.
+                                                                                     await _calendarCommands.HandleMenuInteractionAsync(component);
+                                                                                 }
                                                                                 else
                                                                                 {
                                                                                     BotLogger.Warn(LogCategory.Discord,

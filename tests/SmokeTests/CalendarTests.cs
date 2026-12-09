@@ -24,6 +24,28 @@ public class CalendarTests
             Hour = hour, Minute = minute, Source = source,
         };
 
+    // ======================== VisibleInYear (ежегодные и прошлые годы) ========================
+
+    [Fact]
+    public void VisibleInYear_YearlyBeforeCreatedYear_IsHidden()
+    {
+        var e = Event(year: 0, month: 12, day: 20); // ежегодное
+        e.CreatedAtUtc = new DateTime(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
+        var createdYearLocal = (e.CreatedAtUtc + CalendarConst.ZoneOffset).Year;
+        Assert.Equal(2026, createdYearLocal);
+        Assert.False(e.VisibleInYear(createdYearLocal - 1)); // 2025 не показывает
+        Assert.True(e.VisibleInYear(createdYearLocal));      // год создания показывает
+        Assert.True(e.VisibleInYear(createdYearLocal + 1));  // будущие показывают
+    }
+
+    [Fact]
+    public void VisibleInYear_OneShot_IgnoresCreatedYear()
+    {
+        var e = Event(year: 2027, month: 6, day: 1);
+        e.CreatedAtUtc = new DateTime(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
+        Assert.True(e.VisibleInYear(2027));
+    }
+
     // ======================== NextOccurrence ========================
 
     [Fact]
