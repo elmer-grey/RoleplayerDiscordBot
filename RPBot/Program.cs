@@ -3224,6 +3224,8 @@ public static string CategoryCssClass(LogCategory category) => category switch
         LogCategory.Sheets  => "cat-sheets",
         LogCategory.Config  => "cat-config",
         LogCategory.Cmd     => "cat-cmd",
+        LogCategory.VtM     => "cat-vtm",
+        LogCategory.Beta    => "cat-beta",
         LogCategory.Tg      => "cat-tg",
         _                   => "cat-other",
 };
