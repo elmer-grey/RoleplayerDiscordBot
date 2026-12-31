@@ -335,8 +335,11 @@ namespace RPBot
                 : posts.ToList();
             if (foreign.Count == 0)
             {
-                BotLogger.Debug(LogCategory.Tg,
-                    $"[tg_mirror] poll: получено постов={posts.Count}, все от бота (не дублируем) chats=[{string.Join(",", posts.Select(p => p.ChatId).Distinct())}]");
+                // INFO, а не DEBUG: молчаливый дроп человеческого поста («от бота») здесь
+                // выглядит как потеря зеркала; на Info-уровне запись попадает в Tg.log.
+                BotLogger.Info(LogCategory.Tg,
+                    $"[tg_mirror] poll: получено постов={posts.Count}, все от бота (не дублируем) " +
+                    $"details=[{string.Join("; ", posts.Select(p => $"msg={p.MessageId} author={p.AuthorId} isBot={p.AuthorIsBot} edit={p.IsEdit} chat={p.ChatId}"))}]");
                 return;
             }
             if (botUserId == 0)
