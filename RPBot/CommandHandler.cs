@@ -168,7 +168,7 @@ namespace RPBot
                 }
 
                 // 👇 Синхронизация: удаляем команды, которых больше нет в списке
-                //    (переименования типа /vampire_* → /v_*, или удалённые),
+                //    (переименования ключей или удалённые),
                 //    иначе Discord оставит их на сервере как дубликаты.
                 var desiredNames = allCommands.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (existing != null)
@@ -301,8 +301,6 @@ new SlashCommandBuilder()
         .AddChoice("Канал модерации", "moderation_channel")
         .AddChoice("Канал приветствий", "welcome_channel")
         .AddChoice("Канал бросков кубиков", "roll_channel")
-        .AddChoice("Канал VtM-бросков", "vtm_roll_channel")
-        .AddChoice("Канал VtM-листов", "vtm_sheet_channel")
         .AddChoice("Канал статистики", "stats_channel")
         .AddChoice("Канал записи времени", "record_channel")
         .AddChoice("Сообщение приветствия", "welcome_message")

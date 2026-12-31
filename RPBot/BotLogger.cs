@@ -32,8 +32,6 @@ namespace RPBot
         Config,
         System,
     Rolls,
-        VtM,
-            Beta,
         Tg,
         }
 
@@ -389,8 +387,6 @@ namespace RPBot
         private static ConsoleColor CategoryColor(LogCategory category) => category switch
         {
             LogCategory.Rolls   => ConsoleColor.Magenta,
-                        LogCategory.VtM     => ConsoleColor.DarkRed,
-                        LogCategory.Beta    => ConsoleColor.DarkYellow,
                         LogCategory.Music   => ConsoleColor.Green,
             LogCategory.Predict => ConsoleColor.DarkCyan,
             LogCategory.Points  => ConsoleColor.DarkMagenta,

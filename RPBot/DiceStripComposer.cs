@@ -19,10 +19,6 @@ namespace RPBot;
 /// Используется в <see cref="RollDiceCommands"/>.
 /// </summary>
 /// <remarks>
-/// <para>Аналогичный strip собирается в VtM-модуле
-/// (<c>VampireDiceImageProvider</c>), но там тип фиксирован (d10) и есть
-/// разные наборы regular/hunger/bonus. Здесь нужен один универсальный
-/// набор на тип куба (d6/d20 и т.д.).</para>
 /// <para>Все кубики берутся из подпапки <c>{numbersDir}/{diceType}/N.png</c>.
 /// Если хотя бы один файл не найден, склейка возвращает <c>null</c> —
 /// вызывающий решает, что делать (fallback на текст/несколько эмбедов).</para>

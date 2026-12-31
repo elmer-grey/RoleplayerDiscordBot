@@ -8,7 +8,6 @@ using RPBot.EventOps;
 using RPBot.SlashModules;
 using RPBot.Startup;
 using RPBot.Util;
-using RPBot.VtM;
 using RPBot.Web;
 using RPBot.Common;
 using System;
@@ -111,13 +110,6 @@ private Task? _calendarReminderTask;
 private MusicPlaylistStore? _playlistStore;
 private MusicQueueStore? _musicQueueStore;
 private MusicStats? _musicStats;
-private VampireCommands? _vampireCommands;
-private VampireSoakCommands? _vampireSoakCommands;
-private VampireHuntCommands? _vampireHuntCommands;
-private VampireRollButtonHandler? _vampireRollButtonHandler;
-private VampireRollRegistry? _vampireRollRegistry;
-private DiscordSocketMessageAccessor? _vampireMessageAccessor;
-private CancellationTokenSource? _vampireWizardFlushCts;
 
         private readonly ConcurrentDictionary<string, SocketMessageComponent?> _pendingBetUi = new();
 
@@ -356,9 +348,6 @@ private Task? _dailyRestartTask;
                 StopTelegramMirrorService();
                 StopCalendarReminderService();
 
-                // VtM: финальный флаш реестра активных чарников + остановка флаш-лупа.
-                try { VampireActiveRegistry.Instance.StopFlushLoopAsync().GetAwaiter().GetResult(); } catch { }
-
                 if (_reconnectionService != null)
                 {
                     try
@@ -431,8 +420,6 @@ private Task? _dailyRestartTask;
                 client.Ready -= OnReady;
                 client.Disconnected -= OnDisconnected;
                 client.UserJoined -= UserJoined;
-                                client.UserJoined -= BetaOnUserJoined;
-                                client.GuildMemberUpdated -= BetaOnGuildMemberUpdated;
                                 client.MessageReceived -= HandleCommandAsync;
                 client.SlashCommandExecuted -= OnSlashCommandExecuted;
                 client.SlashCommandExecuted -= BwonkCommand;
@@ -471,7 +458,6 @@ private Task? _dailyRestartTask;
                 _client.GuildScheduledEventCancelled -= OnGuildScheduledEventCancelled;
                 _client.GuildScheduledEventCompleted -= OnGuildScheduledEventCompleted;
                 _client.GuildMemberUpdated -= OnGuildMemberUpdated;
-                _client.GuildMemberUpdated -= BetaOnGuildMemberUpdated;
 
                 _client.Ready += OnReady;
                 _client.Disconnected += OnDisconnected;
@@ -480,29 +466,18 @@ private Task? _dailyRestartTask;
                                 // «Unobserved: ...» из-за нестабильного WebSocket — см. баг с 503/101).
                                 _client.Log += OnDiscordClientLog;
                                 _client.UserJoined += UserJoined;
-                                                _client.UserJoined += BetaOnUserJoined;
-                                                _client.GuildMemberUpdated += BetaOnGuildMemberUpdated;
                                                 _client.MessageReceived += HandleCommandAsync;
                 _client.SlashCommandExecuted += OnSlashCommandExecuted;
                 _client.SlashCommandExecuted += BwonkCommand;
                 _client.ModalSubmitted += HandleModalSubmitted;
                 _client.ButtonExecuted += HandleButtonExecuted;
                 _client.SelectMenuExecuted += HandleSelectMenuExecuted;
-                _client.AutocompleteExecuted += VampireRollAutocompleteHandler.HandleAsync;
-                _client.AutocompleteExecuted += VampireNameAutocompleteHandler.HandleAsync;
                 _client.GuildScheduledEventCreated += OnGuildScheduledEventCreated;
                 _client.GuildScheduledEventUpdated += OnGuildScheduledEventUpdated;
                 _client.GuildScheduledEventStarted += OnGuildScheduledEventStarted;
                 _client.GuildScheduledEventCancelled += OnGuildScheduledEventCancelled;
                 _client.GuildScheduledEventCompleted += OnGuildScheduledEventCompleted;
                 _client.GuildMemberUpdated += OnGuildMemberUpdated;
-
-                // Фоновый воркер для автоудаления ephemeral-сообщений визарда.
-                // Идемпотентно — повторный Start() не создаёт второй поток.
-                RPBot.VtM.WizardMessageCleaner.Start();
-                // Дочистка не-ephemeral ack'ов ЛС, потерянных при прошлом
-                // перезапуске (журнал vtm_wizard/delete_ledger.json).
-                _ = RPBot.VtM.WizardDeleteLedger.SweepPendingOnBootAsync(_client);
             }
 
             return LogStartup("События Discord настроены");
@@ -1050,14 +1025,6 @@ private string _eventNotificationsPath = BotConfig.ResolvePath(Path.Combine(BotC
                     ? overrides.RollChannelID
                     : defaults.RollChannelID,
 
-                VtMRollChannelID = overrides.VtMRollChannelID != 0
-                    ? overrides.VtMRollChannelID
-                    : defaults.VtMRollChannelID,
-
-                VtMSheetChannelID = overrides.VtMSheetChannelID != 0
-                    ? overrides.VtMSheetChannelID
-                    : defaults.VtMSheetChannelID,
-
                 StatsChannelID = overrides.StatsChannelID != 0
                     ? overrides.StatsChannelID
                     : defaults.StatsChannelID,
@@ -1300,15 +1267,6 @@ private void SaveServerConfigs()
 
             _client = CreateDiscordClient();
             VoiceChannelCommands.SetClient(_client);
-            VampireRollChannelPublisher.Configure(_client);
-            VampireSheetChannelPublisher.Configure(_client);
-            _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
-            VampireSyncHelper.Bind(_vampireMessageAccessor);
-            // Подвязываем кеш автокомплита имён VtM-персонажей к событиям
-            // изменения хранилища (Bind/Unbind/Upsert). Сам hook зовётся
-            // из VampireStorage после записи на диск.
-            VampireStorage.InvalidatedHook = guildId =>
-                RPBot.SlashModules.VampireNameAutocompleteHandler.InvalidateGuildCache(guildId);
             _commandService = new CommandService();
 
     // Load persisted DM event-notification subscriptions BEFORE EventAnnouncer,
@@ -1908,31 +1866,6 @@ private void SaveServerConfigs()
         _musicStats = MusicStats.LoadAsync(AppContext.BaseDirectory).GetAwaiter().GetResult();
         _musicCommands = new MusicCommands(_lavalinkService, _client, _playlistStore, _musicQueueStore, _musicStats);
     }
-
-        // === VtM-модуль ===
-        // VtM — самостоятельный модуль (не зависит от внешних сервисов типа Lavalink),
-        // поэтому регистрируем всегда. Если в будущем появятся настройки VtM.Enabled —
-        // обернём по аналогии с Music.Enabled.
-        {
-            _vampireCommands ??= new VampireCommands();
-            _vampireRollButtonHandler ??= new VampireRollButtonHandler();
-                    _vampireRollRegistry ??= new VampireRollRegistry();
-                    SlashModuleRegistry.Register(new VampireTopLevelSlashModule(_vampireCommands));
-                    SlashModuleRegistry.Register(new VampireCombatSlashModule());
-                    SlashModuleRegistry.Register(new VampireRollSlashModule());
-                    SlashModuleRegistry.Register(new VampireStEditSlashModule());
-                    SlashModuleRegistry.Register(new VampireDerangementsSlashModule());
-                    SlashModuleRegistry.Register(new VampireTableSlashModule());
-                    SlashModuleRegistry.Register(new VampireStListSlashModule());
-                    SlashModuleRegistry.Register(new VampireNpcWizardSlashModule());
-                    SlashModuleRegistry.Register(new VampireStartSlashModule());
-                    SlashModuleRegistry.Register(new VampireHelpSlashModule());
-                    // DI-точка для handler'а бросков и slash-команды /v_roll.
-                    RollContext.Configure(
-                        _vampireRollRegistry,
-                        activeCharacterLookup: ActiveCharacterLookupAsync);
-                }
-
         // ПОДПИСКА НА СОБЫТИЯ СЕРВИСОВ
             _reconnectionService.OnDisconnectDetected += OnDisconnectDetected;
             _reconnectionService.OnReconnectStarted += OnReconnectStarted;
@@ -1970,76 +1903,7 @@ private void SaveServerConfigs()
     catch { _bwonkCounts = new Dictionary<ulong, int>(); }
         }
 
-        /// <summary>
-        /// Планирует debounced-пересинхронизацию всех VtM-блоков игрока, нажавшего
-        /// кнопку. Внутри пытается достать активного персонажа через
-        /// <see cref="VampireActiveRegistry"/> — если активного нет, то debouncer
-        /// не сработает, чтобы не разносить нерелевантные сообщения.
-        /// Это «лучшее усилие»: сим-блоки остаются источником правды, а
-        /// пересинхронизация делается мягко через 1.5 с после последнего действия.
-        /// </summary>
-        private async Task QueueVampireDebounceForGuildAsync(SocketMessageComponent component)
-        {
-            try
-            {
-                var guildId = component.GuildId;
-                if (!guildId.HasValue) return;
 
-                var debouncer = await GetVampireChangeDebouncerAsync(guildId.Value).ConfigureAwait(false);
-                if (debouncer == null) return;
-
-                var activeId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId.Value, component.User.Id);
-                if (activeId == null || activeId == Guid.Empty) return;
-
-                debouncer.Request(activeId.Value, component.User.Id);
-            }
-            catch (Exception ex)
-            {
-                // Никогда не поднимаем debouncer-ошибку наверх — кнопка уже отработала,
-                // сим-блок обновлён, а пропуск пересинхронизации не критичен.
-                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-debounce] {ex.GetType().Name}: {ex.Message}"); } catch { }
-            }
-        }
-
-        /// <summary>
-        /// Планирует debounced-пересинхронизацию для конкретного чарника
-        /// (используется после модалок, в которых известен <c>characterId</c> —
-        /// например, модалка опыта).
-        /// </summary>
-        private async Task QueueVampireDebounceForCharacterAsync(
-            ulong guildId, Guid characterId, ulong userId)
-        {
-            try
-            {
-                var debouncer = await GetVampireChangeDebouncerAsync(guildId).ConfigureAwait(false);
-                debouncer?.Request(characterId, userId);
-            }
-            catch (Exception ex)
-            {
-                try { BotLogger.Warn(LogCategory.Discord, $"[vtm-debounce-modal] {ex.GetType().Name}: {ex.Message}"); } catch { }
-            }
-        }
-
-        /// <summary>
-        /// Возвращает (или лениво создаёт через <see cref="VampireSyncCache"/>) debouncer
-        /// синхронизации VtM-сообщений для конкретного сервера. Фабрика собирает
-        /// <see cref="VampireSyncService"/> с реальным <see cref="DiscordSocketMessageAccessor"/>,
-        /// <see cref="RPBot.VtM.VampireStorage"/> из <see cref="VampireStorageCache"/> и
-        /// свежим <see cref="VampireDisplayIndex"/>. Если клиент ещё не создан —
-        /// возвращает <c>null</c>, чтобы вызовы из кнопок тихо отвалились без sync
-        /// (сим-блоки всё равно останутся источником правды, а пересинхронизация
-        /// произойдёт позже по следующему действию).
-        /// </summary>
-        private async Task<VampireChangeDebouncer?> GetVampireChangeDebouncerAsync(ulong guildId)
-        {
-            if (_client == null || _vampireMessageAccessor == null)
-                return null;
-
-            var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-            var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
-            return VampireSyncCache.Get(guildId, _ =>
-                new VampireSyncService(storage, displayIndex, _vampireMessageAccessor));
-        }
 
         private DiscordSocketClient CreateDiscordClient()
         {
@@ -2753,18 +2617,6 @@ public Task ReloadServerConfigsAsync()
                         if (resolved.HasValue) sconfig.RollChannelID = resolved.Value;
                     }
                     break;
-                case "vtm_roll_channel":
-                    {
-                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
-                        if (resolved.HasValue) sconfig.VtMRollChannelID = resolved.Value;
-                    }
-                    break;
-                case "vtm_sheet_channel":
-                    {
-                        var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
-                        if (resolved.HasValue) sconfig.VtMSheetChannelID = resolved.Value;
-                    }
-                    break;
                 case "stats_channel":
                     {
                         var resolved = await ResolveChannelIdAsync(guildId, channelId, value);
@@ -3283,8 +3135,6 @@ public static string CategoryCssClass(LogCategory category) => category switch
         LogCategory.Sheets  => "cat-sheets",
         LogCategory.Config  => "cat-config",
         LogCategory.Cmd     => "cat-cmd",
-        LogCategory.VtM     => "cat-vtm",
-        LogCategory.Beta    => "cat-beta",
         LogCategory.Tg      => "cat-tg",
         _                   => "cat-other",
 };
@@ -3515,10 +3365,6 @@ private static BotUI? _ui;
                         DisposeClientSafely(_client);
                         _client = CreateDiscordClient();
                         VoiceChannelCommands.SetClient(_client);
-                        VampireRollChannelPublisher.Configure(_client);
-                        VampireSheetChannelPublisher.Configure(_client);
-                        _vampireMessageAccessor = new DiscordSocketMessageAccessor(_client);
-                        VampireSyncHelper.Bind(_vampireMessageAccessor);
 
                         CleanupServices();
 
@@ -3670,8 +3516,6 @@ private static BotUI? _ui;
                 // с задержкой не более минуты.
                 StartPersistenceFlushLoop();
 
-                // ✅ VtM: фоновый флаш реестра активных чарников (раз в 1с при изменениях).
-                VampireActiveRegistry.Instance.StartFlushLoop();
 
                 // ✅ TG-mirror: фоновый long polling постов Telegram-канала.
                 StartTelegramMirrorService();
@@ -4862,83 +4706,9 @@ private async Task SendPredictionMessage(ConnectionPredictor.PredictionResult pr
             // Вне этапа 3 этот вызов был фоновым Task.Run, из-за чего cleanup
             // пропадал из визуализации.
 
-            // bB4: восстанавливаем активные сессии визарда VtM с диска и запускаем
-            // периодический flush (раз в 30 с). Без этого рестарт бота теряет
-            // прогресс игроков посреди визарда.
-            try
-            {
-                var restored = await VampireWizardRegistry.Instance.LoadFromDiskAsync().ConfigureAwait(false);
-                if (restored > 0)
-                {
-                    BotLogger.Info(LogCategory.VtM,
-                        $"Восстановлено {restored} сессий визарда из sessions.json");
-                }
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Warn(LogCategory.VtM,
-                    $"Не удалось восстановить сессии визарда: {ex.Message}");
-            }
-
-            // L5: подгрузить реестр активных чарников (без этого игрок теряет
-            // свой «активный чарник» при рестарте и ему пришлось бы заново
-            // переключать кнопкой).
-            try
-            {
-                await VampireActiveRegistry.Instance.LoadAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Warn(LogCategory.VtM,
-                    $"Не удалось загрузить реестр активных чарников: {ex.Message}");
-            }
-
-            // Разослать игрокам prompt'ы «Найдена резервная копия листа» и
-            // удалить черновики, пролежавшие дольше DeclinedTtl (7 дней).
-            // Делается фоном — Discord-клиент уже поднят выше по OnReady.
-            _ = Task.Run(() => VampireWizardCrashRecoveryService.RunStartupAsync());
-
-            _vampireWizardFlushCts = new CancellationTokenSource();
-            _ = Task.Run(() => VampireWizardFlushLoopAsync(_vampireWizardFlushCts.Token));
-
 await Task.CompletedTask;
         }
 
-        /// <summary>
-        /// Периодически (раз в 3 с) сохраняет на диск все активные сессии
-        /// визарда VtM, чтобы рестарт бота или дисконнект Discord не теряли
-        /// прогресс игроков. Идемпотентно — если изменений нет, запись
-        /// пропускается внутри <see cref="VampireWizardRegistry.FlushAsync"/>.
-        /// </summary>
-        /// <remarks>
-        /// Интервал 3 с выбран так, чтобы между двумя нажатиями кнопок (типичный
-        /// темп игрока) данные уже гарантированно попали в sessions.json. Файл
-        /// маленький (десятки сессий максимум), запись атомарная, диск не страдает.
-        /// </remarks>
-        private async Task VampireWizardFlushLoopAsync(CancellationToken ct)
-        {
-            try
-            {
-                while (!ct.IsCancellationRequested)
-                {
-                    try
-                    {
-                        await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
-                        await VampireWizardRegistry.Instance.FlushAsync(ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
-                    catch (Exception ex)
-                    {
-                        BotLogger.Warn(LogCategory.VtM,
-                            $"Ошибка в flush-цикле сессий визарда: {ex.Message}");
-                    }
-                }
-            }
-            catch (OperationCanceledException) { /* штатная остановка */ }
-        }
 
         private void EnsureServerConfigsForConnectedGuilds()
         {
@@ -5346,31 +5116,6 @@ await Task.CompletedTask;
                     // Подтягиваем сессии из файла и прогоняем cleanup + recreate.
                     // LoadSessionsAsync сам пишет в визуализацию через WriteStageLine.
                     await GameSessionCommands.LoadSessionsAsync(_client!);
-                    // bB4 (плюс фикс от 2026-09-19): восстанавливаем сессии визарда VtM.
-                    // Раньше это делалось ТОЛЬКО в OnReady, но Ready может прийти быстрее,
-                    // чем подписка (219мс в логах) — тогда событие проходит мимо и
-                    // сессии на диске никто не загружает. Поэтому дублируем загрузку
-                    // сюда, в Этап 2: если OnReady уже сработал, второй вызов
-                    // идемпотентен (LoadFromDiskAsync перезаписывает ключи).
-                    try
-                    {
-                        var restored = await VampireWizardRegistry.Instance.LoadFromDiskAsync().ConfigureAwait(false);
-                        if (restored > 0)
-                        {
-                            BotLogger.Info(LogCategory.VtM,
-                                $"Восстановлено {restored} сессий визарда из sessions.json");
-                        }
-                        if (_vampireWizardFlushCts == null)
-                        {
-                            _vampireWizardFlushCts = new CancellationTokenSource();
-                            _ = Task.Run(() => VampireWizardFlushLoopAsync(_vampireWizardFlushCts.Token));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        BotLogger.Warn(LogCategory.VtM,
-                            $"Не удалось восстановить сессии визарда в Этапе 2: {ex.Message}");
-                    }
                     StartupRenderer.Instance.WriteFooter("ЭТАП 2/4: СИНХРОНИЗАЦИЯ — ЗАВЕРШЕНА");
 
                     // ЭТАП 3: Снимок активных прогнозов (выводится по гильдиям).
@@ -5715,18 +5460,6 @@ await Task.CompletedTask;
                     // «Продолжить» теряют смысл — клиент их не видит. Чистим.
                     try { ClearAllPendingBetUi(); } catch { }
 
-                    // bB4: экстренно сохраняем сессии визарда на диск, чтобы
-                    // даже при внезапном отключении прогресс игроков пережил рестарт.
-                    try
-                    {
-                        _vampireWizardFlushCts?.Cancel();
-                        await VampireWizardRegistry.Instance.FlushAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        BotLogger.Warn(LogCategory.VtM,
-                            $"Не удалось сохранить сессии визарда при OnDisconnected: {ex.Message}");
-                    }
 
                     // ✅ Расширенный лог: пишем ПОЛНУЮ причину отключения (короткая + детали),
                     // а не только короткую. Раньше в логе было "WebSocket ошибка" без подробностей;
@@ -5857,7 +5590,6 @@ await Task.CompletedTask;
                         try { _client.GuildScheduledEventStarted -= OnGuildScheduledEventStarted; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildScheduledEventStarted: {ex}"); }
                         try { _client.GuildScheduledEventCompleted -= OnGuildScheduledEventCompleted; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildScheduledEventCompleted: {ex}"); }
                         try { _client.GuildMemberUpdated -= OnGuildMemberUpdated; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing GuildMemberUpdated: {ex}"); }
-                        try { _client.GuildMemberUpdated -= BetaOnGuildMemberUpdated; } catch (Exception ex) { Console.WriteLine($"Error unsubscribing BetaOnGuildMemberUpdated: {ex}"); }
 
                         try { await _client.StopAsync(); } catch (Exception ex) { Console.WriteLine($"Error stopping client: {ex}"); }
                         try { _client.Dispose(); } catch (Exception ex) { Console.WriteLine($"Error disposing client: {ex}"); }
@@ -5907,25 +5639,6 @@ await Task.CompletedTask;
                 {
                     if (_musicCommands is not null)
                         await _musicCommands.HandleGoToModalAsync(modal);
-                    return;
-                }
-
-                // VtM: модалка поиска по каталогу ДиН (Шаг 5.1, prefix vtm_mfsearch)
-                // — результат уходит ephemeral SelectMenu.
-                if (parts[0] == VampireMfSearchComponents.Prefix)
-                {
-                    var vampireCmds = _vampireCommands ??= new VampireCommands();
-                    await vampireCmds.HandleMeritFlawsSearchModalAsync(modal);
-                    return;
-                }
-
-                // VtM: модалка поглощения (vtm_soak_modal:<characterId>) — результат
-                // только рассчитан, лист не мутирует: debounce не нужен, ответ
-                // ephemeral показан сразу.
-                if (parts[0] == VampireSoakModal.Prefix)
-                {
-                    var soak = _vampireSoakCommands ??= new VampireSoakCommands();
-                    await soak.HandleSoakModalAsync(modal);
                     return;
                 }
 
@@ -6438,209 +6151,31 @@ await Task.CompletedTask;
             try
             {
                 var cid = component.Data.CustomId;
-                // Wizard-визард: лог каждого выбора в селект-меню (требование
-                // владельца 2026-10-28 — логировать каждое действие модуля).
-                if (cid.StartsWith("vtm_wiz:"))
-                {
-                    var selValues = component.Data.Values is { Count: > 0 } v
-                        ? string.Join(",", v)
-                        : "-";
-                    BotLogger.Info(LogCategory.VtM,
-                        $"[WizardSelect] select={cid} values=[{selValues}] " +
-                        $"user={component.User.Id} guild={component.GuildId?.ToString() ?? "dm"}");
-                }
                 if (_musicCommands is not null && cid.StartsWith("music_search_select:"))
                     await _musicCommands.HandleButtonAsync(component);
-                                        else if (cid.StartsWith("ev_author_select:"))
-                                            await HandleEventAuthorSelectAsync(component);
-                                        else if (VampireMfSearchComponents.IsOurPick(cid))
-                                        {
-                                            var vampire = _vampireCommands ??= new VampireCommands();
-                                            await vampire.HandleMeritFlawsSearchPickAsync(component);
-                                        }
-                                        else if (VampireMfSearchComponents.IsOurCardButton(cid))
-                                        {
-                                            var vampire = _vampireCommands ??= new VampireCommands();
-                                            await vampire.HandleMfSearchCardButtonAsync(component);
-                                        }
-                        else if (cid.StartsWith("vtm_wiz:attr_priority:"))
-                            await HandleVampireWizardPriorityAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:attr_select:"))
-                                            await HandleVampireWizardAttrSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:attr_group_select:"))
-                                            await HandleVampireWizardAttrGroupSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:ability_priority:"))
-                            await HandleVampireWizardAbilityPriorityAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:ability_group_select:"))
-                                            await HandleVampireWizardAbilityGroupSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:ability_select:"))
-                                            await HandleVampireWizardAbilitySelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:discipline_select:"))
-                                            await HandleVampireWizardDisciplineSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:background_select:"))
-                                            await HandleVampireWizardBackgroundSelectMenuAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:background_inc:")
-                                              || cid.StartsWith("vtm_wiz:background_dec:")
-                                              || cid.StartsWith("vtm_wiz:background_rename:")
-                                              || cid.StartsWith("vtm_wiz:background_remove:"))
-                                            await HandleVampireWizardBackgroundActionAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:virtue_select:"))
-                                            await HandleVampireWizardVirtueSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:finishing_inc:"))
-                                            await HandleVampireWizardFinishingSelectAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:finishing_pick_target:"))
-                                            await HandleVampireWizardFinishingPickTargetAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:finishing_pick_subgroup:"))
-                                            await HandleVampireWizardFinishingPickSubgroupAsync(component);
-                                        else if (cid.StartsWith("vtm_wiz:finishing_apply_field:"))
-                                            await HandleVampireWizardFinishingApplyFieldAsync(component);
-                                                                                                                        else if (cid.StartsWith("vtm_wiz:finishing_open_merits:")
-                                                                                                                               || cid.StartsWith("vtm_wiz:finishing_open_flaws:"))
-                                                                                                                            await HandleVampireWizardFinishingOpenMfCatalogAsync(component);
-                                                                                                                        else if (cid.StartsWith("vtm_wiz:finishing_add_merit:")
-                                                                                                                               || cid.StartsWith("vtm_wiz:finishing_add_flaw:"))
-                                                                                                                            await HandleVampireWizardFinishingAddMfAsync(component);
-                                                                                                                        else if (cid.StartsWith("vtm_wiz:finishing_pick_mf_to_remove:"))
-                                                                                                                            await HandleVampireWizardMfPickAsync(component);
-                                                                                else if (cid.StartsWith("vtm_wiz:spec_choice:"))
-                                                                                    await HandleVampireWizardSpecializationChoiceAsync(component);
-                                                                                else if (cid.StartsWith("vam_reroll_menu:"))
-                                                                                {
-                                                                                    // SelectMenu «Сколько кубиков перебросить за волю» — раньше
-                                                                                    // был зарегистрирован только в if-блоке для кнопок, из-за
-                                                                                    // чего падал в default без ответа (баг 42 — «Переброс за
-                                                                                    // волю не работает, в логах ничего»).
-                                                                                    if (_vampireRollButtonHandler != null)
-                                                                                        await _vampireRollButtonHandler.HandleAsync(component);
-                                                                                    else
-                                                                                        BotLogger.Warn(LogCategory.Discord,
-                                                                                            $"[SelectMenu] vam_reroll_menu: handler is null");
-                                                                                }
-                                                                                else if (VampireFrenzyStimulusComponents.IsOurMenu(cid))
-                                                                                {
-                                                                                    // SelectMenu «стимул ярости/Ротшрека» — итерация 3.
-                                                                                    // Гильдия: interaction → реестр активных → поиск по characterId
-                                                                                    // из customId (wizard в DM не ставит активность — лог 2026-10-14
-                                                                                    // 21:12: «не удалось определить гильдию» ×3 при работе в DM).
-                                                                                    ulong stimGuildId = component.GuildId.HasValue
-                                                                                        ? component.GuildId.Value
-                                                                                        : VampireActiveRegistry.Instance.GetLastGuildForPlayer(component.User.Id);
-                                                                                    if (stimGuildId == 0 &&
-                                                                                        VampireFrenzyStimulusComponents.TryParseMenu(cid, out _, out var stmFzCharId))
-                                                                                    {
-                                                                                        // Персонаж в customId — ищем его хранилище по известным
-                                                                                        // гильдиям (кэш хранилищ + все сконфигурированные серверы).
-                                                                                        var candidateGuilds = new HashSet<ulong>(
-                                                                                            VampireStorageCache.EnumerateKnownGuildIds());
-                                                                                        foreach (var cfgGuild in _serverConfigs.Keys)
-                                                                                            candidateGuilds.Add(cfgGuild);
-                                                                                        foreach (var cg in candidateGuilds)
-                                                                                        {
-                                                                                            try
-                                                                                            {
-                                                                                                var cst = await VampireStorageCache.GetAsync(cg);
-                                                                                                var fch = cst?.GetByCharacterId(stmFzCharId);
-                                                                                                if (fch != null && fch.PlayerId == component.User.Id)
-                                                                                                {
-                                                                                                    stimGuildId = cg;
-                                                                                                    break;
-                                                                                                }
-                                                                                            }
-                                                                                            catch { /* хранилище не загрузилось — пробуем следующее */ }
-                                                                                        }
-                                                                                    }
-                                                                                    if (stimGuildId == 0)
-                                                                                    {
-                                                                                        BotLogger.Warn(LogCategory.Discord,
-                                                                                            "[SelectMenu] vam_frenzy_menu: не удалось определить гильдию");
-                                                                                        try { await component.RespondAsync("⚠️ Не удалось определить сервер листа.", ephemeral: !component.IsDmInteraction()); }
-                                                                                        catch { }
-                                                                                    }
-                                                                                    else
-                                                                                    {
-                                                                                        try
-                                                                                        {
-                                                                                            var storage = await VampireStorageCache.GetAsync(stimGuildId);
-                                                                                            var rng = new SystemRandomAdapter();
-                                                                                            var handler = new VampireFrenzyButtonHandler(storage, rng);
-                                                                                            await handler.HandleStimulusSelectedAsync(component);
-                                                                                        }
-                                                                                        catch (Exception ex)
-                                                                                        {
-                                                                                            BotLogger.Error(LogCategory.Discord,
-                                                                                                $"[SelectMenu] vam_frenzy_menu: handler throw: {ex.GetType().Name}: {ex.Message}");
-                                                                                            try { await component.RespondAsync("⚠️ Ошибка обработки стимула.", ephemeral: !component.IsDmInteraction()); }
-                                                                                            catch { }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                                else if (cid.StartsWith(VampireDerangementStComponents.Prefix + ":"))
-                                                                                {
-                                                                                    // СТ-инструмент расстройств (2026-11-17):
-                                                                                    // каскад «игрок → начислить/удалить»;
-                                                                                    // sync делает сам хэндлер.
-                                                                                    await VampireDerangementsSlashModule.HandleComponentsAsync(component);
-                                                                                }
-                                                                                else if (cid.StartsWith("vtm_moral:sel:"))
-                                                                                {
-                                                                                    // Старые live-сообщения: SelectMenu расстройств
-                                                                                    // в блоке «Мораль» перенесён в /v_derangements.
-                                                                                    try { await component.RespondAsync(
-                                                                                        "ℹ️ Расстройствами теперь управляет мастер: /v_derangements " +
-                                                                                        "(таблица гильдии → персонаж → начислить/удалить).",
-                                                                                        ephemeral: !component.IsDmInteraction()); }
-                                                                                    catch { }
-                                                                                }
-                                                                                else if (cid.StartsWith("vtm_help:") || cid.StartsWith("vtm_help_nav:")
-                                                                                         || cid.StartsWith(VampireHelpComponents.CombatPrefix + ":"))
-                                                                                {
-                                                                                    // SelectMenu выбора раздела справки + навигация ◀/▶ —
-                                                                                    // раньше обрабатывались только в if для кнопок, поэтому
-                                                                                    // SelectMenu справки не отвечал (баг 36). vtm_chelp:* —
-                                                                                    // SelectMenu боевой справки /v_combat_help.
-                                                                                    await HandleVampireHelpAsync(component);
-                                                                                }
-                                                                                 else if (cid.StartsWith(VampireHuntComponents.Prefix, StringComparison.Ordinal))
-                                                                                 {
-                                                                                     // Охота (редизайн 2026-11-16): SelectMenu района/способа приходит как
-                                                                                     // SelectMenuExecuted, а не ButtonExecuted — раньше меню роутились только
-                                                                                     // в кнопочный ProcessButtonAsync и падали в default («Неизвестный
-                                                                                     // customId: vtm_hunt:d» в логах теста 2026-11-16).
-                                                                                     var huntCommands = _vampireHuntCommands ??= new VampireHuntCommands();
-                                                                                     await huntCommands.HandleAsync(component);
-                                                                                     // Выбор района/способа меняет сцену охоты — debounce-sync листа.
-                                                                                     await QueueVampireDebounceForGuildAsync(component);
-                                                                                 }
-                                                                                 else if (cid.StartsWith(VampireExperienceComponents.Prefix, StringComparison.Ordinal))
-                                                                                 {
-                                                                                     // Пикер опыта: SelectMenu категорий/целей — values[0] разбирается внутри
-                                                                                     // HandleExperienceButtonAsync, тот же хэндлер, что и у кнопок блока.
-                                                                                     var vampire = _vampireCommands ??= new VampireCommands();
-                                                                                     await vampire.HandleExperienceButtonAsync(component);
-                                                                                     // Покупка за опыт меняет прокачку — debounce-sync листа.
-                                                                                     await QueueVampireDebounceForGuildAsync(component);
-                                                                                 }
-                                                                                 else if (cid.StartsWith("cal_pick:") || cid.StartsWith("cal_monthpick:")
-                                                                                          || cid.StartsWith("cal_menu"))
-                                                                                 {
-                                                                                     // Меню календаря: выбор события/месяца приходит как SelectMenuExecuted,
-                                                                                     // а роутся только кнопочным ProcessButtonAsync — отсюда «Неизвестное меню»
-                                                                                     // (замечание владельца 2025-12-10, п.11/16.1). Тот же хэндлер, что и у кнопок.
-                                                                                     await _calendarCommands.HandleMenuInteractionAsync(component);
-                                                                                 }
-                                                                                else
-                                                                                {
-                                                                                    BotLogger.Warn(LogCategory.Discord,
-                                                                                        $"[SelectMenuExecuted] Неизвестный customId: '{cid}'");
-                                                                                    try
-                                                                                    {
-                                                                                        if (!component.HasResponded)
-                                                                                            await component.RespondAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: !component.IsDmInteraction());
-                                                                                        else
-                                                                                            await component.FollowupAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: !component.IsDmInteraction());
-                                                                                    }
-                                                                                    catch { /* token expired */ }
-                                                                                }
+                else if (cid.StartsWith("ev_author_select:"))
+                    await HandleEventAuthorSelectAsync(component);
+                else if (cid.StartsWith("cal_pick:") || cid.StartsWith("cal_monthpick:")
+                         || cid.StartsWith("cal_menu"))
+                {
+                    // Меню календаря: выбор события/месяца приходит как SelectMenuExecuted,
+                    // а роутся только кнопочным ProcessButtonAsync — отсюда «Неизвестное меню»
+                    // (замечание владельца 2025-12-10, п.11/16.1). Тот же хэндлер, что и у кнопок.
+                    await _calendarCommands.HandleMenuInteractionAsync(component);
+                }
+                else
+                {
+                    BotLogger.Warn(LogCategory.Discord,
+                        $"[SelectMenuExecuted] Неизвестный customId: '{cid}'");
+                    try
+                    {
+                        if (!component.HasResponded)
+                            await component.RespondAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: !component.IsDmInteraction());
+                        else
+                            await component.FollowupAsync("⚠️ Неизвестное меню. Подробности в логах.", ephemeral: !component.IsDmInteraction());
+                    }
+                    catch { /* token expired */ }
+                }
             }
             catch (Exception ex)
             {
@@ -6657,2359 +6192,6 @@ await Task.CompletedTask;
             }
         }
 
-        /// <summary>
-        /// Обработка SelectMenu/кнопок справки (vtm_help:*) из любого места —
-        /// раньше SelectMenu справки обрабатывался только в if для кнопок,
-        /// и при нажатии SelectMenu диспетчер SelectMenuExecuted уходил в
-        /// default без ответа (баг 36).
-        /// </summary>
-        private async Task HandleVampireHelpAsync(SocketMessageComponent component)
-        {
-            var helpUser = component.User;
-            VampireStorage? helpStorage = null;
-            if (component.GuildId.HasValue
-                && await VampireStorageCache.GetAsync(component.GuildId.Value) is { } guildStorage)
-            {
-                helpStorage = guildStorage;
-            }
-            else if (_client is not null && helpUser is not null)
-            {
-                foreach (var sg in _client.Guilds)
-                {
-                    if (sg.GetUser(helpUser.Id) is null) continue;
-                    var cand = await VampireStorageCache.GetAsync(sg.Id);
-                    if (cand?.GetByPlayerId(helpUser.Id) is null) continue;
-                    helpStorage = cand;
-                    break;
-                }
-            }
-            if (helpStorage is not null)
-            {
-                await VampireHelpButtonHandler.HandleAsync(component, helpStorage);
-                return;
-            }
-            string fallbackText = component.GuildId.HasValue
-                ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
-                  "Открой /v_show здесь ещё раз — кнопка справки появится под листом."
-                : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
-                  "Открой /v_show в гильдии, где есть твой чарник, " +
-                  "или попроси мастера прислать лист через /v_send.";
-            try
-            {
-                if (!component.HasResponded)
-                    await component.RespondAsync(fallbackText, ephemeral: !component.IsDmInteraction());
-                else
-                    await component.FollowupAsync(fallbackText, ephemeral: !component.IsDmInteraction());
-            }
-            catch { /* best-effort */ }
-        }
-
-                        /// <summary>
-                        /// Провайдер «активный чарник игрока на сервере» для <see cref="RollContext"/>.
-                        /// </summary>
-                        /// <remarks>
-                        /// Используется handler'ом переброса за волю, чтобы списать пункт воли
-                        /// с активного персонажа. Логика:
-                        /// <list type="number">
-                        ///   <item>Активный ID из <see cref="VampireActiveRegistry"/>.</item>
-                        ///   <item>Если нет — первый персонаж игрока в гильдии (любой, что бы не падало).</item>
-                        ///   <item>Если нет ни одного — null.</item>
-                        /// </list>
-                        /// </remarks>
-                        private static async Task<VampireActiveContext?> ActiveCharacterLookupAsync(ulong guildId, ulong playerId)
-                        {
-                            try
-                            {
-                                var storage = await VampireStorageCache.GetAsync(guildId).ConfigureAwait(false);
-                                var activeId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, playerId);
-
-                                RPBot.VtM.VampireCharacter? character = null;
-                                if (activeId.HasValue)
-                                {
-                                    character = storage.GetByCharacterId(activeId.Value);
-                                }
-                                if (character == null)
-                                {
-                                    var playerCharacter = storage.GetByPlayerId(playerId);
-                                    character = playerCharacter;
-                                }
-                                if (character == null) return null;
-                                return new VampireActiveContext(storage, character);
-                            }
-                            catch
-                            {
-                                return null;
-                            }
-                        }
-
-                                /// <summary>
-                                /// Обработка выбора приоритета групп в SelectMenu (Шаг 2 «Характеристики» визарда).
-                                /// </summary>
-                private async Task HandleVampireWizardPriorityAsync(SocketMessageComponent component)
-                {
-                    try
-                    {
-                        // DeferAsync ДОЛЖЕН быть первым — иначе Discord через 3 секунды
-                        // отвечает «Приложение не ответило вовремя» и блокирует gateway
-                        // (видно в логе как «A SelectMenuExecuted handler is blocking the
-                        // gateway task»). Все ответы игроку после defer идут через Followup.
-                        await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                        // customId для этого SelectMenu собирается через
-                                        // BuildCustomId (3 части: vtm_wiz:attr_priority:<guid>),
-                                        // а не BuildCustomIdWithArg — аргумента нет, значение
-                                        // приоритета берётся из component.Data.Values.
-                                        // Раньше здесь стоял TryParseWithArg, который ждал 4
-                                        // части и всегда возвращал false → юзер видел
-                                        // "Не удалось разобрать customId приоритета" и весь
-                                        // шаг 2 был заблокирован.
-                                        if (!VampireWizardComponents.TryParse(
-                                                component.Data.CustomId, out var action, out var _))
-                        {
-                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета.", ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-                                        if (action != VampireWizardAction.AttrPriority)
-                        {
-                                            await component.FollowupAsync("⚠️ Неожиданное действие для приоритета.", ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-                                        // Само значение приоритета берём из первого option.
-                                        var selected = component.Data.Values;
-                                        if (selected == null || selected.Count == 0)
-                                        {
-                                            await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-                                        if (!System.Enum.TryParse<VampireAttributePriority>(selected.First(), out var priority))
-                                        {
-                                            await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-
-                        var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                        if (session == null)
-                        {
-                            await component.FollowupAsync(
-                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-                        // Step-check: клик по selectmenu со старого сообщения другого
-                        // шага не должен менять приоритет задним числом.
-                        if (session.Step != VampireWizardStep.Attributes)
-                        {
-                            await component.FollowupAsync(
-                                "⚠️ Выбор приоритета доступен только на Шаге 2.",
-                                ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-                        // PendingField-гонка: пока бот ждёт текстовый ввод, любые клики
-                        // блокируем тем же сообщением, что и кнопки (см. IsAllowedWhilePendingField).
-                        if (session.PendingField != null)
-                        {
-                            await component.FollowupAsync(
-                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-
-                        bool decOk;
-                        string decMsg = "";
-                        lock (session.Gate)
-                        {
-                            var dec = VampireAttributesResolver.SetPriority(session.Draft, priority);
-                            decOk = dec.IsSuccess;
-                            decMsg = dec.Message;
-                        }
-                        if (!decOk)
-                        {
-                            await component.FollowupAsync("❌ " + decMsg, ephemeral: !component.IsDmInteraction());
-                            return;
-                        }
-
-                        // Перерисовать DM (через кеш канала сессии).
-                        try
-                        {
-                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                            var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                            if (msg is IUserMessage um)
-                            {
-                                var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
-                                var comp = VampireWizardComponents.BuildForAttributesStep(session.Draft);
-                                await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора приоритета: {ex.Message}");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardPriorityAsync: {ex.Message}");
-                        try
-                        {
-                            await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе приоритета.", delaySeconds: 3);
-                        }
-                        catch { }
-                    }
-                }
-
-                                /// <summary>
-                                /// Обработка выбора атрибута в SelectMenu текущей группы (Шаг 2).
-                                /// CustomId: <c>vtm_wiz:attr_select:{cid}:{GroupName}</c>, value = имя атрибута.
-                                /// </summary>
-                                private async Task HandleVampireWizardAttrSelectAsync(SocketMessageComponent component)
-                                {
-                                    try
-                                    {
-                                        // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
-                                        // GetMessageAsync + ModifyAsync на медленном DM уходят за 3-секундное
-                                        // окно Discord и хэндлер блокирует gateway. После defer — Followup.
-                                        await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                        if (!VampireWizardComponents.TryParseWithArg(
-                                                component.Data.CustomId, out var action, out var _, out var groupArg))
-                                        {
-                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId выбора атрибута.", ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-                                        if (action != VampireWizardAction.AttrSelect)
-                                        {
-                                            await component.FollowupAsync("⚠️ Неожиданное действие для выбора атрибута.", ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-
-                                        var selected = component.Data.Values;
-                                        if (selected == null || selected.Count == 0)
-                                        {
-                                            await component.FollowupAsync("⚠️ Атрибут не выбран.", ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-                                        var attrName = selected.First();
-
-                                        var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                        if (session == null)
-                                        {
-                                            await component.FollowupAsync(
-                                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-                                        if (session.Step != VampireWizardStep.Attributes)
-                                        {
-                                            await component.FollowupAsync(
-                                                "⚠️ Эта кнопка доступна только на Шаге 2 (характеристики). " +
-                                                $"Текущий шаг: {session.Step}.",
-                                                ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-                                        if (session.PendingField != null)
-                                        {
-                                            await component.FollowupAsync(
-                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                ephemeral: !component.IsDmInteraction());
-                                            return;
-                                        }
-
-                                        lock (session.Gate)
-                                        {
-                                            session.AttrSelected = attrName;
-                                            // Если выбран атрибут из другой группы, чем текущая страница — переключаемся.
-                                            var grp = VampireAttributeCatalog.FindGroup(attrName);
-                                            if (grp.HasValue)
-                                            {
-                                                session.AttrPageIndex = (int)grp.Value;
-                                            }
-                                        }
-
-                                        // Перерисовать DM (через кеш канала сессии).
-                                        try
-                                        {
-                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                            var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                            if (msg is IUserMessage um)
-                                            {
-                                                var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
-                                                var comp = VampireWizardComponents.BuildForAttributesStep(
-                                                    session.Draft, session.AttrPageIndex, session.AttrSelected);
-                                                await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                                            }
-                                        }
-                                        catch (Exception ex)
-                                        {
-                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора атрибута: {ex.Message}");
-                                        }
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAttrSelectAsync: {ex.Message}");
-                                        try
-                                        {
-                                            await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе атрибута.", delaySeconds: 3);
-                                        }
-                                        catch { }
-                                    }
-                                }
-
-                                            /// <summary>
-                                            /// Обработка SelectMenu выбора активной группы атрибутов (Шаг 2, единый
-                                            /// стиль с Шагом 3 — вместо бывших кнопок «◀ Группа / Группа ▶»).
-                                            /// CustomId: <c>vtm_wiz:attr_group_select:{cid}:{OldGroup}</c>, value: <c>{NewGroup}</c>.
-                                            /// </summary>
-                                            private async Task HandleVampireWizardAttrGroupSelectAsync(SocketMessageComponent component)
-                                            {
-                                                try
-                                                {
-                                                    // DeferAsync первым — см. комментарий в AttrSelect: медленный DM
-                                                    // при ModifyAsync выходит за 3-секундное окно Discord.
-                                                    await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                    if (!VampireWizardComponents.TryParseWithArg(
-                                                            component.Data.CustomId, out _, out _, out _))
-                                                    {
-                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-
-                                                    var selected = component.Data.Values;
-                                                    if (selected == null || selected.Count == 0)
-                                                    {
-                                                        await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-                                                    if (!System.Enum.TryParse<VampireAttributeGroup>(selected.First(), out var newGroup))
-                                                    {
-                                                        await component.FollowupAsync(
-                                                            $"⚠️ Неизвестная группа: {selected.First()}", ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-
-                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                    if (session == null)
-                                                    {
-                                                        await component.FollowupAsync(
-                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                            ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-                                                    if (session.Step != VampireWizardStep.Attributes)
-                                                    {
-                                                        await component.FollowupAsync(
-                                                            "⚠️ Эта кнопка доступна только на Шаге 2 (характеристики). " +
-                                                            $"Текущий шаг: {session.Step}.",
-                                                            ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-                                                    if (session.PendingField != null)
-                                                    {
-                                                        await component.FollowupAsync(
-                                                            "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                            ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-
-                                                    lock (session.Gate)
-                                                    {
-                                                        session.AttrPageIndex = (int)newGroup;
-                                                        // Сбрасываем выбранный атрибут, если он не в новой группе
-                                                        // (то же поведение, что у старых кнопок AttrPageNext/Prev).
-                                                        if (!string.IsNullOrEmpty(session.AttrSelected))
-                                                        {
-                                                            var grp = VampireAttributeCatalog.FindGroup(session.AttrSelected);
-                                                            if (!grp.HasValue || grp.Value != newGroup)
-                                                                session.AttrSelected = null;
-                                                        }
-                                                    }
-
-                                                    // Перерисовать DM (через кеш канала сессии).
-                                                    try
-                                                    {
-                                                        var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                        var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                                        if (msg is IUserMessage um)
-                                                        {
-                                                            var text = VampireAttributesResolver.BuildAttributesStatusMessage(session.Draft);
-                                                            var comp = VampireWizardComponents.BuildForAttributesStep(
-                                                                session.Draft, session.AttrPageIndex, session.AttrSelected);
-                                                            await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                                                        }
-                                                    }
-                                                    catch (Exception ex)
-                                                    {
-                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 2 после выбора группы: {ex.Message}");
-                                                    }
-                                                }
-                                                catch (Exception ex)
-                                                {
-                                                    BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAttrGroupSelectAsync: {ex.Message}");
-                                                    try
-                                                    {
-                                                        await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе группы.", delaySeconds: 3);
-                                                    }
-                                                    catch { }
-                                                }
-                                            }
-
-                                                /// <summary>
-                                                /// Обработка выбора приоритета групп в SelectMenu (Шаг 3 «Способности»).
-                                                /// </summary>
-                                                    private async Task HandleVampireWizardAbilityPriorityAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
-                                                            // CreateDMChannelAsync + GetMessageAsync + ModifyAsync
-                                                            // уходят за 3-секундное окно Discord и хэндлер
-                                                            // блокирует gateway (видно в логе как
-                                                            // «SelectMenuExecuted handler is blocking the gateway task»).
-                                                            // После defer все ответы — FollowupAsync.
-                                                            await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                            // Защита: customId должен быть нашего формата vtm_wiz:...
-                                                            // Сам action не используем — значение приоритета берём из Values.
-                                                            // Если кто-то поменяет BuildForAbilitiesStep так, что customId
-                                                            // перестанет быть нашим, мы тут узнаем сразу, а не через NRE ниже.
-                                                            if (!VampireWizardComponents.TryParse(
-                                                                    component.Data.CustomId, out var action, out var _))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId приоритета способностей.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (action != VampireWizardAction.AbilityPriority)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Неожиданное действие для приоритета способностей.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не выбран приоритет.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (!System.Enum.TryParse<VampireAbilityPriority>(selected.First(), out var priority))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Неизвестный приоритет: {selected.First()}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            // Step-check: старое сообщение другого шага не должно
-                                                            // менять приоритет задним числом.
-                                                            if (session.Step != VampireWizardStep.Abilities)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Выбор приоритета доступен только на Шаге 3.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            bool decOk;
-                                                            string decMsg = "";
-                                                            lock (session.Gate)
-                                                            {
-                                                                var dec = VampireAbilitiesResolver.SetPriority(session.Draft, priority);
-                                                                decOk = dec.IsSuccess;
-                                                                decMsg = dec.Message;
-                                                            }
-                                                            if (!decOk)
-                                                            {
-                                                                await component.FollowupAsync("❌ " + decMsg, ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                                                if (msg is IUserMessage um)
-                                                                {
-                                                                    var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
-                                                                    var comp = VampireWizardComponents.BuildForAbilitiesStep(
-                                                                        session.Draft, session.AbilityGroupIndex, session.AbilitySelected);
-                                                                    await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                                                                }
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 3 после выбора приоритета: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAbilityPriorityAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                // DeferAsync в начале мог уже сработать — тогда HasResponded=true,
-                                                                // и RespondAsync упадёт. На этот случай FollowupAsync.
-                                                                if (!component.HasResponded)
-                                                                    await component.FollowupAsync("⚠️ Ошибка при выборе приоритета способностей.", ephemeral: !component.IsDmInteraction());
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu выбора активной группы способностей (Шаг 3, вариант E).
-                                                    /// CustomId: <c>vtm_wiz:ability_group_select:{cid}:{OldGroup}</c>, value: <c>{NewGroup}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardAbilityGroupSelectAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
-                                                            // CreateDMChannelAsync + GetMessageAsync + ModifyAsync
-                                                            // уходят за 3-секундное окно Discord и хэндлер
-                                                            // блокирует gateway.
-                                                            await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                            if (!VampireWizardComponents.TryParseWithArg(
-                                                                component.Data.CustomId, out _, out _, out _))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Группа не выбрана.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            if (!System.Enum.TryParse<VampireAbilityGroup>(selected.First(), out var newGroup))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {selected.First()}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Abilities)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.AbilityGroupIndex = (int)newGroup;
-                                                                // Сбрасываем выбранную способность, если она не в новой группе.
-                                                                if (!string.IsNullOrEmpty(session.AbilitySelected))
-                                                                {
-                                                                    var currentNames = VampireAbilitiesCatalog.NamesInGroup(newGroup);
-                                                                    if (!currentNames.Contains(session.AbilitySelected))
-                                                                        session.AbilitySelected = null;
-                                                                }
-                                                            }
-
-                                                            try
-                                                            {
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                                                if (msg is IUserMessage um)
-                                                                {
-                                                                    var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
-                                                                    var comp = VampireWizardComponents.BuildForAbilitiesStep(
-                                                                        session.Draft, session.AbilityGroupIndex, session.AbilitySelected);
-                                                                    await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                                                                }
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 3 после выбора группы: {ex.Message}");
-                                                            }
-
-                                                            var groupLabel = newGroup switch
-                                                            {
-                                                                VampireAbilityGroup.Talents => "Таланты",
-                                                                VampireAbilityGroup.Skills => "Навыки",
-                                                                VampireAbilityGroup.Knowledges => "Знания",
-                                                                _ => newGroup.ToString()
-                                                            };
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAbilityGroupSelectAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе группы.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu выбора способности в активной группе (Шаг 3, вариант E).
-                                                    /// CustomId: <c>vtm_wiz:ability_select:{cid}:{Group}</c>, value: <c>{AbilityName}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardAbilitySelectAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
-                                                            // CreateDMChannelAsync + GetMessageAsync + ModifyAsync
-                                                            // уходят за 3-секундное окно Discord и хэндлер
-                                                            // блокирует gateway.
-                                                            await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                            if (!VampireWizardComponents.TryParseWithArg(
-                                                                component.Data.CustomId, out _, out _, out var groupArg))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId группы.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (!System.Enum.TryParse<VampireAbilityGroup>(groupArg, out var group))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная группа: {groupArg}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Способность не выбрана.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var abilityName = selected.First();
-                                                            // noop-опция из UI «Сначала выберите приоритет» — игнорируем без ошибки.
-                                                            if (abilityName == "noop")
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Сначала выберите приоритет (меню выше).", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Abilities)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 3 (способности).", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            // Синхронизируем активную группу с группой выбранной способности
-                                                            // (если пользователь как-то обошёл UI).
-                                                            var expectedIndex = (int)group;
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.AbilityGroupIndex = expectedIndex;
-                                                                session.AbilitySelected = abilityName;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                var msg = await dm.GetMessageAsync(session.DmMessageId ?? 0);
-                                                                if (msg is IUserMessage um)
-                                                                {
-                                                                    var text = VampireAbilitiesResolver.BuildAbilitiesStatusMessage(session.Draft);
-                                                                    var comp = VampireWizardComponents.BuildForAbilitiesStep(
-                                                                        session.Draft, session.AbilityGroupIndex, session.AbilitySelected);
-                                                                    await um.ModifyAsync(m => { m.Content = text; m.Components = comp; });
-                                                                }
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 3 после выбора способности: {ex.Message}");
-                                                            }
-
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardAbilitySelectAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе способности.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu Шага 4.1 (Дисциплины).
-                                                    /// CustomId: <c>vtm_wiz:discipline_inc:{cid}</c>, value: <c>{sign}:{DisciplineName}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardDisciplineSelectAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // Defer до всего — Discord ждёт ответа ≤3 секунды, а
-                                                            // CreateDMChannelAsync + RenderDisciplinesStepAsync
-                                                            // могут занять 5–7с на повторных кликах.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Advantages
-                                                                || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Disciplines)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 4.1 (дисциплины).",
-                                                                    delaySeconds: 3);
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Не выбрано значение.", delaySeconds: 3);
-                                                                return;
-                                                            }
-                                                            var disciplineName = selected.First();
-
-                                                            var slots = VampireAdvantagesResolver.EffectiveDisciplineSlots(session.Draft);
-                                                            if (!slots.Contains(disciplineName))
-                                                            {
-                                                                await component.FollowupEphemeralAsync($"⚠️ Дисциплина «{disciplineName}» недоступна этому клану.", delaySeconds: 3);
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.DisciplineSelected = disciplineName;
-                                                            }
-                                                            try
-                                                            {
-                                                                // ModifyAsync in-place: при выборе дисциплины
-                                                                // НЕ пересоздаём сообщение — это та самая
-                                                                // «переотправка», которая ломает UX.
-                                                                // Кеш канала из сессии вместо CreateDMChannelAsync —
-                                                                // иначе на медленном DM открытие канала заново
-                                                                // съедает 3-сек окно Discord (см. фикс 4.3 VirtueSelect).
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyDisciplinesStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.1 после select: {ex.Message}");
-                                                            }
-                                                            // Подсказка зависит от типа слота:
-                                                            // • непереименованный «Дисциплина N» у Каитифа —
-                                                            //   ± заблокированы, нужно сначала переименовать;
-                                                            // • переименованная/обычная дисциплина — ± доступны.
-                                                            // Держим 5 секунд (раньше было 3 — игроки не успевали
-                                                            // прочитать имя, и 1с — слишком быстро). Для
-                                                            // «непереименованной» ветки 5с критично — это
-                                                            // основная подсказка, что делать дальше.
-                                                            bool isUnrenamed = VampireAdvantagesResolver.IsDefaultCaitiffDisciplineSlot(
-                                                                session.Draft, disciplineName);
-                                                            if (isUnrenamed)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    $"✏️ «{disciplineName}» — это каталожный слот Каитифа. " +
-                                                                    $"Сначала переименуйте его (кнопка ✎ «Переименовать»), " +
-                                                                    $"после этого кнопки − и + станут активными.",
-                                                                    delaySeconds: 5);
-                                                            }
-                                                            else
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    $"✅ Активная дисциплина: «{disciplineName}». Нажмите − или + ниже.",
-                                                                    delaySeconds: 3);
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardDisciplineSelectAsync: {ex.Message}");
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu Шага 4.2 (Факты биографии) — выбор активного факта.
-                                                    /// CustomId: <c>vtm_wiz:background_select:{cid}</c>, value: <c>{BackgroundName}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardBackgroundSelectMenuAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // Defer до всего — Discord ждёт ответа ≤3 секунды, а
-                                                            // CreateDMChannelAsync + RenderBackgroundsStepAsync
-                                                            // могут занять 5–7с на повторных кликах.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Advantages
-                                                                || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Backgrounds)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 4.2 (факты).",
-                                                                    delaySeconds: 3);
-                                                                return;
-                                                            }
-
-                                                            if (!VampireWizardComponents.TryParse(
-                                                                component.Data.CustomId, out var action, out _)
-                                                                || action != VampireWizardAction.BackgroundSelect)
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Не удалось разобрать customId выбора факта.", delaySeconds: 3);
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Факт не выбран.", delaySeconds: 3);
-                                                                return;
-                                                            }
-
-                                                            var bgName = selected.First();
-                                                            if (session.Draft.Backgrounds == null
-                                                                || !session.Draft.Backgrounds.ContainsKey(bgName))
-                                                            {
-                                                                await component.FollowupEphemeralAsync($"⚠️ Факт «{bgName}» не найден.", delaySeconds: 3);
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.BackgroundSelected = bgName;
-                                                            }
-                                                            try
-                                                            {
-                                                                // ModifyAsync in-place: не пересоздаём сообщение,
-                                                                // иначе SelectMenu теряет выбор и DM «прыгает».
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyBackgroundsStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после выбора факта: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardBackgroundSelectMenuAsync: {ex.Message}");
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка кнопок Шага 4.2 (Факты биографии): − ранг, + ранг,
-                                                    /// ✎ переименовать, 🗑 удалить. Действуют над <c>session.BackgroundSelected</c>
-                                                    /// (для Inc/Dec) или над arg из CustomId (для Remove/Rename).
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardBackgroundActionAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
-                                                            // CreateDMChannelAsync + ModifyBackgroundsStepAsync
-                                                            // могут занять больше 3 секунд и хэндлер
-                                                            // блокирует gateway.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Advantages
-                                                                || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Backgrounds)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Это действие доступно только на Шаге 4.2 (факты).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            if (!VampireWizardComponents.TryParse(
-                                                                component.Data.CustomId, out var action, out _))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId факта.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            // Для Inc/Dec берём активный факт из сессии; для Remove/Rename — из arg.
-                                                            string? bgName = null;
-                                                            switch (action)
-                                                            {
-                                                                case VampireWizardAction.BackgroundInc:
-                                                                case VampireWizardAction.BackgroundDec:
-                                                                    bgName = session.BackgroundSelected;
-                                                                    break;
-                                                                case VampireWizardAction.BackgroundRemove:
-                                                                case VampireWizardAction.BackgroundRename:
-                                                                    bgName = VampireCommandHelpers.ExtractCustomIdArg(component.Data.CustomId);
-                                                                    break;
-                                                            }
-
-                                                            if (string.IsNullOrWhiteSpace(bgName))
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Сначала выберите факт в выпадающем списке выше.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            if (session.Draft.Backgrounds == null
-                                                                || !session.Draft.Backgrounds.ContainsKey(bgName!))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Факт «{bgName}» не найден.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            VampireAdvantagesResolver.Decision dec;
-                                                            string okLabel;
-                                                            switch (action)
-                                                            {
-                                                                case VampireWizardAction.BackgroundInc:
-                                                                    dec = VampireAdvantagesResolver.IncrementBackground(session.Draft, bgName!);
-                                                                    okLabel = $"+ ранг «{bgName}»";
-                                                                    break;
-                                                                case VampireWizardAction.BackgroundDec:
-                                                                    dec = VampireAdvantagesResolver.DecrementBackground(session.Draft, bgName!);
-                                                                    okLabel = $"− ранг «{bgName}»";
-                                                                    break;
-                                                                case VampireWizardAction.BackgroundRemove:
-                                                                    dec = VampireAdvantagesResolver.RemoveBackground(session.Draft, bgName!);
-                                                                    okLabel = $"удалён «{bgName}»";
-                                                                    // Если удалили активный факт — сбрасываем выбор.
-                                                                    if (dec.IsSuccess && session.BackgroundSelected == bgName)
-                                                                        session.BackgroundSelected = null;
-                                                                    break;
-                                                                case VampireWizardAction.BackgroundRename:
-                                                                    // Открываем текстовый ввод для нового имени.
-                                                                    session.PendingBackgroundOp = bgName!;
-                                                                    await component.FollowupAsync(
-                                                                        $"✏️ Введите новое имя для факта «{bgName}» (текстом в этом ЛС).",
-                                                                        ephemeral: !component.IsDmInteraction());
-                                                                    return;
-                                                                default:
-                                                                    await component.FollowupAsync("⚠️ Неизвестное действие.", ephemeral: !component.IsDmInteraction());
-                                                                    return;
-                                                            }
-
-                                                            if (!dec.IsSuccess)
-                                                            {
-                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                // ModifyAsync in-place: не пересоздаём сообщение,
-                                                                // иначе DM «прыгает» и сбрасывает открытое SelectMenu.
-                                                                var dm = await component.User.CreateDMChannelAsync();
-                                                                await VampireWizardDmHandler.ModifyBackgroundsStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после действия: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardBackgroundActionAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при изменении факта.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu Шага 4.3 (Добродетели).
-                                                    /// CustomId: <c>vtm_wiz:virtue_inc:{cid}</c>, value: <c>{sign}:{VirtueName}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardVirtueSelectAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // Defer нужен, потому что рендер DM-сообщения (Modify)
-                                                            // занимает больше 3 секунд (Discord timeout) при
-                                                            // повторных кликах — иначе «приложение не ответило
-                                                            // вовремя». После Defer последующий ответ — Followup.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.Advantages
-                                                                || session.AdvantagesSubStep != VampireWizardAdvantagesSubStep.Virtues)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 4.3 (добродетели).",
-                                                                    delaySeconds: 3);
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Не выбрано значение.", delaySeconds: 3);
-                                                                return;
-                                                            }
-                                                            var virtueName = selected.First();
-                                                            if (string.IsNullOrWhiteSpace(virtueName))
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Пустое имя добродетели.", delaySeconds: 3);
-                                                                return;
-                                                            }
-                                                            // SelectMenu на Шаге 4.3 передаёт просто имя добродетели
-                                                            // (знак задаётся через отдельные кнопки −/+,
-                                                            // как на Шаге 3 и Шаге 4.2). Поэтому тут только
-                                                            // сохраняем выбор и перерисовываем — без ±.
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupEphemeralAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    delaySeconds: 5);
-                                                                return;
-                                                            }
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.VirtueSelected = virtueName;
-                                                            }
-                                                            try
-                                                            {
-                                                                // ModifyAsync in-place: убираем «пересоздание сообщения»
-                                                                // при выборе добродетели — DM не должен «прыгать».
-                                                                // Кеш DM-канала из сессии вместо CreateDMChannelAsync —
-                                                                // на медленном DM открытие канала заново каждый раз
-                                                                // съедало 3-сек окно Discord.
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyVirtuesStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.3 после select: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardVirtueSelectAsync: {ex.Message}");
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка SelectMenu Шага 5 «Последние штрихи» (свободные пункты 15).
-                                                    /// CustomId: <c>vtm_wiz:finishing_inc:{cid}</c>, value: <c>{sign}:{target}:{field}</c>.
-                                                    /// Пока поддержан только '+' (decrement через «Сбросить всё»).
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardFinishingSelectAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе на медленном DM
-                                                            // CreateDMChannelAsync + RenderFinishingStepAsync
-                                                            // могут занять 5–7с и хэндлер блокирует gateway.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.FinishingTouches)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            // PendingField-гонка: пока бот ждёт текстовый ввод,
-                                                            // тратьте/возвращать пункты нельзя (иначе расхождение
-                                                            // с UI и двойной перерасход).
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не выбрано значение.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var raw = selected.First();
-                                                            var sep1 = raw.IndexOf(':');
-                                                            if (sep1 < 0)
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var sign = raw[0];
-                                                            var rest = raw.Substring(sep1 + 1);
-                                                            var sep2 = rest.IndexOf(':');
-                                                            if (sep2 < 0)
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var targetStr = rest.Substring(0, sep2);
-                                                            var field = rest.Substring(sep2 + 1);
-
-                                                            if (!int.TryParse(targetStr, out var targetNum))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Неизвестная цель: {targetStr}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var target = (VampireFinishingResolver.FreebieTarget)targetNum;
-
-                                                            if (sign != '+' && sign != '−' && sign != '-')
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            VampireFinishingResolver.Decision dec;
-                                                            string verb;
-                                                            // Лок: Allocate/DeallocateFreebie мутируют Draft/расход пула;
-                                                            // двойной клик до перерисовки не должен перерасходовать пул.
-                                                            lock (session.Gate)
-                                                            {
-                                                                if (sign == '+')
-                                                                {
-                                                                    dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
-                                                                    verb = appliedHumanity
-                                                                        ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
-                                                                        : $"✅ {field}: трата успешна.";
-                                                                }
-                                                                else
-                                                                {
-                                                                    dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
-                                                                    verb = "↩ Возврат траты";
-                                                                }
-                                                            }
-
-                                                            if (!dec.IsSuccess)
-                                                            {
-                                                                await component.FollowupAsync("❌ " + dec.Message, ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                // ModifyAsync in-place: убираем «пересоздание сообщения»
-                                                                // при ± свободного пункта — DM не должен «прыгать».
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после select: {ex.Message}");
-                                                            }
-                                                            await component.FollowupAsync($"{verb} {dec.Message}", ephemeral: !component.IsDmInteraction());
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingSelectAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при трате свободного пункта.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                                                                                /// <summary>
-                                                                                                                /// Шаг 5.1: выбор раздела «Достоинства» или «Недостатки» в первом
-                                                                                                                /// SelectMenu. Фиксирует <c>session.MfSelectedKind</c>, сбрасывает
-                                                                                                                /// <c>MfSelectedForRemoval</c> (если был выбор в другом разделе),
-                                                                                                                /// сохраняет draft и перерисовывает шаг через ModifyAsync DM.
-                                                                                                                ///
-                                                                                                                /// До этого фикса префиксы <c>vtm_wiz:finishing_open_merits</c> /
-                                                                                                                /// <c>finishing_open_flaws</c> НЕ были подключены в
-                                                                                                                /// <see cref="HandleSelectMenuExecuted"/>: компонент молча
-                                                                                                                /// проваливался в общий catch и игрок видел «Приложение
-                                                                                                                /// TestMerge не ответило вовремя». Та же логика работала
-                                                                                                                /// только из кнопочного хэндлера
-                                                                                                                /// (<c>case FinishingOpenMeritsCatalog/FinishingOpenFlawsCatalog</c>).
-                                                                                                                /// </summary>
-                                                                                                                private async Task HandleVampireWizardFinishingOpenMfCatalogAsync(SocketMessageComponent component)
-                                                                                                                {
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        // Task.Yield: освобождаем gateway ДО любых операций — иначе
-                                                                                                                        // handler блокирует Discord.NET gateway task.
-                                                                                                                        await Task.Yield();
-
-                                                                                                                        // Защита DeferAsync: если interaction уже истёк
-                                                                                                                        // (10062 Unknown interaction / TimeoutException
-                                                                                                                        // после сетевой деградации), работаем в «тихом»
-                                                                                                                        // режиме — ModifyAsync пойдёт через DM-канал,
-                                                                                                                        // Followup-сообщения скипаются автоматически.
-                                                                                                                        bool interactionAlive = component.HasResponded;
-                                                                                                                        if (!interactionAlive)
-                                                                                                                        {
-                                                                                                                            try
-                                                                                                                            {
-                                                                                                                                await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                                                                                                interactionAlive = true;
-                                                                                                                            }
-                                                                                                                            catch (Discord.Net.HttpException dex)
-                                                                                                                                when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
-                                                                                                                                      || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
-                                                                                                                            {
-                                                                                                                                BotLogger.Warn(LogCategory.Discord,
-                                                                                                                                    $"[OpenMfCatalog] DeferAsync упал ({dex.HttpCode} {dex.Message}) — продолжаем без ack.");
-                                                                                                                                interactionAlive = false;
-                                                                                                                            }
-                                                                                                                            catch (System.TimeoutException)
-                                                                                                                            {
-                                                                                                                                BotLogger.Warn(LogCategory.Discord,
-                                                                                                                                    "[OpenMfCatalog] DeferAsync тайм-аут (>3s) — продолжаем без ack.");
-                                                                                                                                interactionAlive = false;
-                                                                                                                            }
-                                                                                                                        }
-
-                                                                                                                        var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                        if (session == null)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (session.Step != VampireWizardStep.MeritsFlaws)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "⚠️ Выбор раздела ДиН доступен только на Шаге 5.1.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "🔒 Шаг 5 заморожен — смена раздела недоступна.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        if (!VampireWizardComponents.TryParse(
-                                                                                                                                component.Data.CustomId, out var action, out _))
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (action != VampireWizardAction.FinishingOpenMeritsCatalog
-                                                                                                                            && action != VampireWizardAction.FinishingOpenFlawsCatalog)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync($"⚠️ Неизвестное действие: {action}", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        // CustomId у первого SelectMenu один на оба пункта
-                                                                                                                        // (vtm_wiz:finishing_open_merits:{guid}); какой раздел
-                                                                                                                        // выбрал игрок, определяется по component.Data.Values.
-                                                                                                                        // До этого фикса мы смотрели только на customId →
-                                                                                                                        // всегда выставляли Merit. Теперь берём выбор
-                                                                                                                        // пользователя: "merits" → Merit, "flaws" → Flaw.
-                                                                                                                        var selectedSection = component.Data.Values?.FirstOrDefault();
-                                                                                                                        VampireMfKind targetKind = (selectedSection == "flaws")
-                                                                                                                            ? VampireMfKind.Flaw
-                                                                                                                            : VampireMfKind.Merit;
-
-                                                                                                                        lock (session.Gate)
-                                                                                                                        {
-                                                                                                                            // Смена раздела → каталог начинаем с первого блока:
-                                                                                                                            // прежний номер блока мог выйти за пределы другого
-                                                                                                                            // раздела (у Недостатков блоков больше).
-                                                                                                                            if (session.MfSelectedKind != targetKind) session.MfPage = 0;
-                                                                                                                            session.MfSelectedKind = targetKind;
-                                                                                                                            session.MfSelectedForRemoval = null;
-                                                                                                                        }
-                                                                                                                        // Persist: пусть сессия сохранится синхронно, чтобы
-                                                                                                                        // даже после рестарта бота выбранный раздел остался.
-                                                                                                                        try { await VampireWizardRegistry.Instance.FlushAsync(); }
-                                                                                                                        catch (Exception ex)
-                                                                                                                        {
-                                                                                                                            BotLogger.Warn(LogCategory.VtM,
-                                                                                                                                $"FlushAsync после open mf-catalog: {ex.Message}");
-                                                                                                                        }
-
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                            await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                                                                                        }
-                                                                                                                        catch (Exception ex)
-                                                                                                                        {
-                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после выбора раздела: {ex.Message}");
-                                                                                                                        }
-                                                                                                                        var sectionName = session.MfSelectedKind == VampireMfKind.Merit ? "Достоинства" : "Недостатки";
-                                                                                                                        if (interactionAlive)
-                                                                                                                            await component.FollowupEphemeralAsync(
-                                                                                                                                $"📂 Раздел: **{sectionName}**. Выберите пункт во втором меню.",
-                                                                                                                                delaySeconds: 5);
-                                                                                                                    }
-                                                                                                                    catch (Exception ex)
-                                                                                                                    {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingOpenMfCatalogAsync: {ex.Message}");
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            if (component.HasResponded)
-                                                                                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе раздела ДиН.", delaySeconds: 3);
-                                                                                                                        }
-                                                                                                                        catch { }
-                                                                                                                    }
-                                                                                                                }
-
-                                                                                                                /// <summary>
-                                                                                                                /// Шаг 5.1: игрок выбрал конкретное Достоинство или Недостаток во
-                                                                                                                /// втором SelectMenu. До этого фикса префиксы
-                                                                                                                /// <c>vtm_wiz:finishing_add_merit</c> / <c>finishing_add_flaw</c>
-                                                                                                                /// НЕ были подключены в <see cref="HandleSelectMenuExecuted"/>:
-                                                                                                                /// компонент молча проваливался в общий catch и игрок видел
-                                                                                                                /// «Приложение TestMerge не ответило вовремя».
-                                                                                                                ///
-                                                                                                                /// В кнопочном хэндлере (<c>case FinishingAddMerit/FinishingAddFlaw</c>)
-                                                                                                                /// уже была корректная логика — переиспользуем её через
-                                                                                                                /// <c>VampireWizardComponents.TryParseWithArg</c>.
-                                                                                                                /// </summary>
-                                                                                                                private async Task HandleVampireWizardFinishingAddMfAsync(SocketMessageComponent component)
-                                                                                                                {
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        // Task.Yield: освобождаем gateway ДО любых операций — иначе
-                                                                                                                        // handler блокирует Discord.NET gateway task (видно в логе:
-                                                                                                                        // «A SelectMenuExecuted handler is blocking the gateway task»).
-                                                                                                                        await Task.Yield();
-
-                                                                                                                        // Защита DeferAsync: тихий режим при 10062/Timeout.
-                                                                                                                        bool interactionAlive = component.HasResponded;
-                                                                                                                        if (!interactionAlive)
-                                                                                                                        {
-                                                                                                                            try
-                                                                                                                            {
-                                                                                                                                await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-                                                                                                                                interactionAlive = true;
-                                                                                                                            }
-                                                                                                                            catch (Discord.Net.HttpException dex)
-                                                                                                                                when (dex.HttpCode == System.Net.HttpStatusCode.NotFound
-                                                                                                                                      || dex.Message.Contains("Unknown interaction", StringComparison.OrdinalIgnoreCase))
-                                                                                                                            {
-                                                                                                                                BotLogger.Warn(LogCategory.Discord,
-                                                                                                                                    $"[AddMf] DeferAsync упал ({dex.HttpCode} {dex.Message}) — продолжаем без ack.");
-                                                                                                                                interactionAlive = false;
-                                                                                                                            }
-                                                                                                                            catch (System.TimeoutException)
-                                                                                                                            {
-                                                                                                                                BotLogger.Warn(LogCategory.Discord,
-                                                                                                                                    "[AddMf] DeferAsync тайм-аут (>3s) — продолжаем без ack.");
-                                                                                                                                interactionAlive = false;
-                                                                                                                            }
-                                                                                                                        }
-
-                                                                                                                        var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                        if (session == null)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        // PendingField-гонка: если бот ждёт текстовый ввод
-                                                                                                                        // (например, имени нового происхождения), клики по
-                                                                                                                        // select-меню блокируем тем же сообщением, что и кнопки.
-                                                                                                                        if (session.PendingField != null)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (session.Step != VampireWizardStep.MeritsFlaws)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "⚠️ Добавление ДиН доступно только на Шаге 5.1.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "🔒 Шаг 5 заморожен — добавление ДиН недоступно.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        if (!VampireWizardComponents.TryParseWithArg(
-                                                                                                                                component.Data.CustomId, out var action, out _, out _))
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        // В SelectMenu customId у всех пунктов один и тот же
-                                                                                                                        // (vtm_wiz:finishing_add_merit:{guid}:""), поэтому имя
-                                                                                                                        // каталожного пункта приходит в component.Data.Values,
-                                                                                                                        // а не в arg. До этого фикса мы передавали пустую
-                                                                                                                        // строку в AddMeritFromCatalog → «» нет в каталоге.
-                                                                                                                        var selected = component.Data.Values;
-                                                                                                                        if (selected == null || selected.Count == 0)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("⚠️ Не выбран пункт.", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        var arg = selected.First();
-
-                                                                                                                        // Навигация по блокам каталога (◀/▶) и клики по
-                                                                                                                        // остаткам прежнего band-фильтра в устаревших сообщениях.
-                                                                                                                        // Оба не являются пунктами каталога — перехватываем до Add.
-                                                                                                                        if (arg.StartsWith("page:", StringComparison.Ordinal)
-                                                                                                                            || arg == "__clear_band__"
-                                                                                                                            || arg.StartsWith("band:", StringComparison.Ordinal))
-                                                                                                                        {
-                                                                                                                            if (arg.StartsWith("band:", StringComparison.Ordinal)
-                                                                                                                                || arg == "__clear_band__")
-                                                                                                                            {
-                                                                                                                                if (interactionAlive)
-                                                                                                                                    await component.FollowupEphemeralAsync(
-                                                                                                                                        "ℹ️ Фильтр по стоимости больше не используется — листайте блоки через «▶ След. блок» / «◀ Пред. блок».",
-                                                                                                                                        delaySeconds: 8);
-                                                                                                                                return;
-                                                                                                                            }
-                                                                                                                            // page:prev / page:next
-                                                                                                                            if (session.MfSelectedKind == null)
-                                                                                                                            {
-                                                                                                                                if (interactionAlive)
-                                                                                                                                    await component.FollowupAsync(
-                                                                                                                                        "⚠️ Сначала выберите раздел в верхнем меню.", ephemeral: !component.IsDmInteraction());
-                                                                                                                                return;
-                                                                                                                            }
-                                                                                                                            int delta = arg == "page:prev" ? -1 : +1;
-                                                                                                                            lock (session.Gate)
-                                                                                                                            {
-                                                                                                                                session.MfPage = Math.Max(0, session.MfPage + delta);
-                                                                                                                            }
-                                                                                                                            try
-                                                                                                                            {
-                                                                                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                                await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                                                                                            }
-                                                                                                                            catch (Exception ex)
-                                                                                                                            {
-                                                                                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перелистывании блока Шага 5.1: {ex.Message}");
-                                                                                                                            }
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        // Защита: второй ряд SelectMenu может отправить customId
-                                                                                                                        // «противоположного» раздела, если игрок нажал «Достоинства»
-                                                                                                                        // в первом меню, но успел выбрать пункт во втором, пока
-                                                                                                                        // ещё не пришёл ModifyAsync. В таком случае подменяем
-                                                                                                                        // action на актуальный раздел.
-                                                                                                                        if (session.MfSelectedKind == VampireMfKind.Merit)
-                                                                                                                            action = VampireWizardAction.FinishingAddMerit;
-                                                                                                                        else if (session.MfSelectedKind == VampireMfKind.Flaw)
-                                                                                                                            action = VampireWizardAction.FinishingAddFlaw;
-                                                                                                                        else
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync(
-                                                                                                                                    "⚠️ Сначала выберите раздел в верхнем меню.",
-                                                                                                                                    ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        VampireMeritsFlawsResolver.Decision mfDec;
-                                                                                                                        lock (session.Gate)
-                                                                                                                        {
-                                                                                                                            mfDec = action == VampireWizardAction.FinishingAddMerit
-                                                                                                                                ? VampireMeritsFlawsResolver.AddMeritFromCatalog(session.Draft, arg)
-                                                                                                                                : VampireMeritsFlawsResolver.AddFlawFromCatalog(session.Draft, arg);
-                                                                                                                        }
-                                                                                                                        if (!mfDec.IsSuccess)
-                                                                                                                        {
-                                                                                                                            if (interactionAlive)
-                                                                                                                                await component.FollowupAsync("❌ " + mfDec.Message, ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                            await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                                                                                        }
-                                                                                                                        catch (Exception ex)
-                                                                                                                        {
-                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после добавления ДиН: {ex.Message}");
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                    catch (Exception ex)
-                                                                                                                    {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingAddMfAsync: {ex.Message}");
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            if (component.HasResponded)
-                                                                                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при добавлении ДиН.", delaySeconds: 3);
-                                                                                                                        }
-                                                                                                                        catch { }
-                                                                                                                    }
-                                                                                                                }
-
-                                                                                                            /// <summary>
-                                                                                                            /// Шаг 5.1: игрок выбрал пункт в SelectMenu «Мои ДиН» для удаления.
-                                                                                                            /// Не удаляем сразу — запоминаем в session.MfSelectedForRemoval,
-                                                                                                            /// активируем кнопку «❌ Удалить выбранный» (через ModifyAsync).
-                                                                                                            /// </summary>
-                                                                                                            private async Task HandleVampireWizardMfPickAsync(SocketMessageComponent component)
-                                                                                                            {
-                                                                                                                try
-                                                                                                                {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                                                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                    if (session == null)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (session.Step != VampireWizardStep.MeritsFlaws)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "⚠️ Выбор для удаления доступен только на Шаге 5.1.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "🔒 Шаг 5 заморожен — удаление ДиН недоступно.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-
-                                                                                                                    if (!VampireWizardComponents.TryParse(
-                                                                                                                            component.Data.CustomId, out var action, out _)
-                                                                                                                        || action != VampireWizardAction.FinishingPickMfToRemove)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var selected = component.Data.Values;
-                                                                                                                    if (selected == null || selected.Count == 0)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync("⚠️ ДиН не выбрано.", ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var key = selected.First();
-                                                                                                                    // Ключ формата "merit:Имя" или "flaw:Имя".
-                                                                                                                    if (!(key.StartsWith("merit:") || key.StartsWith("flaw:")))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный формат: {key}", ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    lock (session.Gate)
-                                                                                                                    {
-                                                                                                                        session.MfSelectedForRemoval = key;
-                                                                                                                    }
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                        await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                                                                                    }
-                                                                                                                    catch (Exception ex)
-                                                                                                                    {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после выбора: {ex.Message}");
-                                                                                                                    }
-                                                                                                                    await component.FollowupEphemeralAsync(
-                                                                                                                        $"Выбрано для удаления: {HumanizeMfKey(key)}. Нажмите «❌ Удалить выбранный».",
-                                                                                                                        delaySeconds: 8);
-                                                                                                                }
-                                                                                                                catch (Exception ex)
-                                                                                                                {
-                                                                                                                    BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardMfPickAsync: {ex.Message}");
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе для удаления.", delaySeconds: 3);
-                                                                                                                    }
-                                                                                                                    catch { }
-                                                                                                                }
-                                                                                                            }
-
-                                                                                                            /// <summary>
-                                                                                                            /// Шаг 5.1: удалить выбранный ДиН (session.MfSelectedForRemoval).
-                                                                                                            /// </summary>
-                                                                                                            private async Task HandleVampireWizardMfRemoveAsync(SocketMessageComponent component)
-                                                                                                            {
-                                                                                                                try
-                                                                                                                {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                                                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                    if (session == null)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (session.Step != VampireWizardStep.MeritsFlaws)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "⚠️ Удаление доступно только на Шаге 5.1.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "🔒 Шаг 5 заморожен — удаление ДиН недоступно.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var key = session.MfSelectedForRemoval;
-                                                                                                                    if (string.IsNullOrEmpty(key))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "⚠️ Сначала выберите пункт для удаления в меню «Мои ДиН».",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var parts = key.Split(':', 2);
-                                                                                                                    if (parts.Length != 2)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync($"⚠️ Некорректный ключ: {key}", ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var kind = parts[0];
-                                                                                                                    var name = parts[1];
-                                                                                                                    VampireMeritsFlawsResolver.Decision dec;
-                                                                                                                    lock (session.Gate)
-                                                                                                                    {
-                                                                                                                        dec = kind == "merit"
-                                                                                                                            ? VampireMeritsFlawsResolver.RemoveMerit(session.Draft, name)
-                                                                                                                            : VampireMeritsFlawsResolver.RemoveFlaw(session.Draft, name);
-                                                                                                                        session.MfSelectedForRemoval = null;
-                                                                                                                    }
-                                                                                                                    if (!dec.IsSuccess)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync("❌ " + dec.Message, ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    // Модификация уже в памяти; Modify-вызов ниже
-                                                                                                                    // сам сделает UpsertDraftAsync.
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                        await VampireWizardDmHandler.ModifyMeritsFlawsStepAsync(dm, session);
-                                                                                                                    }
-                                                                                                                    catch (Exception ex)
-                                                                                                                    {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5.1 после удаления: {ex.Message}");
-                                                                                                                    }
-                                                                                                                    await component.FollowupAsync($"🗑 Удалено: {dec.Message}", ephemeral: !component.IsDmInteraction());
-                                                                                                                }
-                                                                                                                catch (Exception ex)
-                                                                                                                {
-                                                                                                                    BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardMfRemoveAsync: {ex.Message}");
-                                                                                                                    try
-                                                                                                                    {
-                                                                                                                        await component.FollowupEphemeralAsync("⚠️ Ошибка при удалении ДиН.", delaySeconds: 3);
-                                                                                                                    }
-                                                                                                                    catch { }
-                                                                                                                }
-                                                                                                            }
-
-                                                                                                            /// <summary>
-                                                                                                            /// Превращает внутренний ключ «merit:Имя» / «flaw:Имя» в человекочитаемый вид.
-                                                                                                            /// Используется в ephemeral-подсказках Шага 5.1.
-                                                                                                            /// </summary>
-                                                                                                            private static string HumanizeMfKey(string key)
-                                                                                                            {
-                                                                                                                if (string.IsNullOrEmpty(key)) return string.Empty;
-                                                                                                                var parts = key.Split(':', 2);
-                                                                                                                if (parts.Length != 2) return key;
-                                                                                                                return (parts[0] == "merit" ? "Достоинство" : "Недостаток") + " «" + parts[1] + "»";
-                                                                                                            }
-
-                                                                                                            /// <summary>
-                                                                                                            /// Шаг 5.2: первое нажатие «⚠ Подтвердить и заморозить» — открыть диалог.
-                                                                                                            /// </summary>
-                                                                                                            private async Task HandleFinishingConfirmFinalizeAsync(SocketMessageComponent component)
-                                                                                                            {
-                                                                                                                try
-                                                                                                                {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                                                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                    if (session == null)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (session.Step != VampireWizardStep.FinishingTouches)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "⚠️ Подтверждение Шага 5 доступно только из Шага 5.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "🔒 Шаг 5 уже заморожен.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    var confirmApply = new ComponentBuilder()
-                                                                                                                        .WithButton("✅ Заморозить",
-                                                                                                                            BuildCustomIdLocal(VampireWizardAction.FinishingApplyFinalize, session.Draft.CharacterId),
-                                                                                                                            ButtonStyle.Danger)
-                                                                                                                        .WithButton("Отмена",
-                                                                                                                            BuildCustomIdLocal(VampireWizardAction.CancelResetFinishing, session.Draft.CharacterId),
-                                                                                                                            ButtonStyle.Secondary)
-                                                                                                                        .Build();
-                                                                                                                    await component.FollowupEphemeralAsync(
-                                                                                                                        "⚠ Вы уверены? Тогда нераспределённые очки будут утеряны, " +
-                                                                                                                        "а выбор Достоинств и недостатков на Шаге 5.1 будет заблокирован.",
-                                                                                                                        components: confirmApply,
-                                                                                                                        delaySeconds: 30);
-                                                                                                                }
-                                                                                                                catch (Exception ex)
-                                                                                                                {
-                                                                                                                    BotLogger.Error(LogCategory.Discord, $"HandleFinishingConfirmFinalizeAsync: {ex.Message}");
-                                                                                                                }
-                                                                                                            }
-
-                                                                                                            /// <summary>
-                                                                                                            /// Шаг 5.2: второе нажатие — реальная заморозка.
-                                                                                                            /// </summary>
-                                                                                                            private async Task HandleFinishingApplyFinalizeAsync(SocketMessageComponent component)
-                                                                                                            {
-                                                                                                                try
-                                                                                                                {
-                                                                                                                    if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                                                                                    var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                    if (session == null)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (session.Step != VampireWizardStep.FinishingTouches)
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "⚠️ Заморозка Шага 5 доступна только из Шага 5.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    if (VampireFinishingResolver.IsStep5Finalized(session.Draft))
-                                                                                                                    {
-                                                                                                                        await component.FollowupAsync(
-                                                                                                                            "🔒 Шаг 5 уже заморожен.",
-                                                                                                                            ephemeral: !component.IsDmInteraction());
-                                                                                                                        return;
-                                                                                                                    }
-                                                                                                                    lock (session.Gate)
-                                                                                                                    {
-                                                                                                                        VampireFinishingResolver.ConfirmStep5(session.Draft);
-                                                                                                                    }
-                                                                                                                    // Заморозка шага 5 → отправляем НОВОЕ сообщение с замороженным
-                                                                                                                                                                                                                                        // черновиком (как итог создания персонажа) и удаляем старое
-                                                                                                                                                                                                                                        // сообщение Шага 5.2, чтобы оно не висело над результатом.
-                                                                                                                                                                                                                                        // ReplaceAsync задан дизайном визарда именно для таких
-                                                                                                                                                                                                                                        // «финальных» перерисовок (см. VampireWizardDmHandler.RenderFinishingStepAsync).
-                                                                                                                                                                                                                                        try
-                                                                                                                                                                                                                                        {
-                                                                                                                                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                                                                                                                                            await VampireWizardDmHandler.RenderFinishingStepAsync(dm, session);
-                                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                                        catch (Exception ex)
-                                                                                                                                                                                                                                        {
-                                                                                                                                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при заморозке Шага 5: {ex.Message}");
-                                                                                                                                                                                                                                        }
-                                                                                                                    // Удаляем диалог подтверждения, чтобы он не висел.
-                                                                                                                    try { await component.Message.DeleteAsync(); }
-                                                                                                                    catch (Exception delEx)
-                                                                                                                    {
-                                                                                                                        BotLogger.Warn(LogCategory.Discord,
-                                                                                                                            $"Не удалось удалить диалог HandleFinishingApplyFinalize: {delEx.Message}");
-                                                                                                                    }
-                                                                                                                    await component.FollowupAsync(
-                                                                                                                        "🔒 Шаг 5 заморожен. Свободные пункты больше недоступны; выбор ДиН на Шаге 5.1 заблокирован.",
-                                                                                                                        ephemeral: !component.IsDmInteraction());
-                                                                                                                }
-                                                                                                                catch (Exception ex)
-                                                                                                                {
-                                                                                                                    BotLogger.Error(LogCategory.Discord, $"HandleFinishingApplyFinalizeAsync: {ex.Message}");
-                                                                                                                }
-                                                                                                            }
-
-                                                                                                            // Локальная обёртка над VampireWizardComponents.BuildCustomId
-                                                                                                            // (используется в обработчиках этого класса, чтобы не
-                                                                                                            // импортировать статический класс).
-                                                                                                            private static string BuildCustomIdLocal(VampireWizardAction action, Guid characterId)
-                                                                                                                => VampireWizardComponents.BuildCustomId(action, characterId);
-
-                                                    /// <summary>
-                                                    /// Шаг 5 каскад, Step 1: игрок выбрал категорию свободного пункта.
-                                                    /// CustomId: <c>vtm_wiz:finishing_pick_target:{cid}</c>, value: <c>{targetNum}</c>.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardFinishingPickTargetAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
-                                                            // RenderFinishingStepAsync уходят за 3 секунды.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.FinishingTouches)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не выбрана категория.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (!int.TryParse(selected.First(), out var targetNum))
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Некорректная категория: {selected.First()}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var target = (VampireFinishingResolver.FreebieTarget)targetNum;
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.FinishingTarget = target;
-                                                                session.FinishingSubgroup = null;
-
-                                                                // Attribute и Ability имеют подгруппы → Step 2.
-                                                                // Остальные → сразу Step 3.
-                                                                session.FreebieCascadeStep = (target == VampireFinishingResolver.FreebieTarget.Attribute
-                                                                    || target == VampireFinishingResolver.FreebieTarget.Ability)
-                                                                    ? VampireFreebieCascadeStep.Subgroup
-                                                                    : VampireFreebieCascadeStep.Field;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после pick target: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingPickTargetAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе категории.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Шаг 5 каскад, Step 2: игрок выбрал подгруппу.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardFinishingPickSubgroupAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
-                                                            // ModifyFinishingStepAsync уходят за 3 секунды.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.FinishingTouches)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            if (!VampireWizardComponents.TryParseWithArg(
-                                                                component.Data.CustomId, out _, out _, out var targetStr)
-                                                                || !int.TryParse(targetStr, out var targetNum))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId подгруппы.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var pickTarget = (VampireFinishingResolver.FreebieTarget)targetNum;
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не выбрана подгруппа.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var subgroup = selected.First();
-                                                            // Whitelist: подгруппа допустима только для Attribute/Ability и ограничена 6 значениями.
-                                                            var allowedSubgroups = pickTarget == VampireFinishingResolver.FreebieTarget.Attribute
-                                                                ? new[] { "Physical", "Social", "Mental" }
-                                                                : pickTarget == VampireFinishingResolver.FreebieTarget.Ability
-                                                                    ? new[] { "Talents", "Skills", "Knowledges" }
-                                                                    : System.Array.Empty<string>();
-                                                            if (System.Array.IndexOf(allowedSubgroups, subgroup) < 0)
-                                                            {
-                                                                await component.FollowupAsync($"⚠️ Некорректная подгруппа: {subgroup}", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.PendingField != null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            lock (session.Gate)
-                                                            {
-                                                                session.FinishingTarget = pickTarget;
-                                                                session.FinishingSubgroup = subgroup;
-                                                                session.FreebieCascadeStep = VampireFreebieCascadeStep.Field;
-                                                            }
-
-                                                            try
-                                                            {
-                                                                var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                            }
-                                                            catch (Exception ex)
-                                                            {
-                                                                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после pick subgroup: {ex.Message}");
-                                                            }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingPickSubgroupAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе подгруппы.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Шаг 5 каскад, Step 3: игрок применил +/− к полю.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardFinishingApplyFieldAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                                                                                        // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
-                                                                                                                        // ModifyFinishingStepAsync уходят за 3 секунды.
-                                                                                                                        if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                                                                                        var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                                                                                        if (session == null)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync(
-                                                                                                                                "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                                                                                ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (session.Step != VampireWizardStep.FinishingTouches)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync(
-                                                                                                                                "⚠️ Этот выбор доступен только на Шаге 5 (последние штрихи).",
-                                                                                                                                ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        if (!VampireWizardComponents.TryParseWithArg(
-                                                                                                                            component.Data.CustomId, out _, out _, out var targetStr)
-                                                                                                                            || !int.TryParse(targetStr, out var targetNum))
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync("⚠️ Не удалось разобрать customId поля.", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        var target = (VampireFinishingResolver.FreebieTarget)targetNum;
-
-                                                                                                                        var selected = component.Data.Values;
-                                                                                                                        if (selected == null || selected.Count == 0)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync("⚠️ Не выбрано поле.", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        // value формат: "{sign}:{target}:{field}". sign = '+' или '−'.
-                                                                                                                                                                                    // Спец: "+:new_background" — открывает текстовый ввод имени нового факта.
-                                                                                                                                                                                    var raw = selected.First();
-                                                                                                                                                                                    if (raw == "+:new_background")
-                                                                                                                                                                                    {
-                                                                                                                                                                                        if (session.PendingField != null)
-                                                                                                                                                                                        {
-                                                                                                                                                                                            await component.FollowupAsync(
-                                                                                                                                                                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                                                                                ephemeral: !component.IsDmInteraction());
-                                                                                                                                                                                            return;
-                                                                                                                                                                                        }
-                                                                                                                                                                                        // ⚠️ На Шаге 5 (Freebie) текстовый ввод должен идти через
-                                                                                                                                                                                        // AllocateFreebie(Background, field), а не через AddBackground
-                                                                                                                                                                                        // (который проверяет обычный пул 4.2). Иначе при вводе имени
-                                                                                                                                                                                        // игрок получал «Пул фактов исчерпан», хотя freebie ещё оставались.
-                                                                                                                                                                                        lock (session.Gate)
-                                                                                                                                                                                        {
-                                                                                                                                                                                            session.PendingFinishingBackgroundName = true;
-                                                                                                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                                                                                                                                                            session.FinishingTarget = null;
-                                                                                                                                                                                            session.FinishingSubgroup = null;
-                                                                                                                                                                                        }
-                                                                                                                                                                                        try
-                                                                                                                                                                                        {
-                                                                                                                                                                                            var dmNew = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                                                                                            var ask = await dmNew.SendMessageAsync("Введите имя нового факта биографии:");
-                                                                                                                                                                                            lock (session.Gate)
-                                                                                                                                                                                            {
-                                                                                                                                                                                                session.PendingAskMessageId = ask.Id;
-                                                                                                                                                                                                session.DmMessageId = ask.Id;
-                                                                                                                                                                                            }
-                                                                                                                                                                                        }
-                                                                                                                                                                                        catch (Exception ex)
-                                                                                                                                                                                        {
-                                                                                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Не удалось отправить Ask в DM: {ex.Message}");
-                                                                                                                                                                                        }
-                                                                                                                                                                                        await component.FollowupAsync("✏ Введите имя нового факта в DM.", ephemeral: !component.IsDmInteraction());
-                                                                                                                                                                                        return;
-                                                                                                                                                                                    }
-                                        var sep1 = raw.IndexOf(':');
-                                                                                                                        if (sep1 < 0 || sep1 >= raw.Length - 1)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        var sign = raw[0];
-                                                                                                                        var rest = raw.Substring(sep1 + 1);
-                                                                                                                        var sep2 = rest.IndexOf(':');
-                                                                                                                        if (sep2 < 0)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync($"⚠️ Некорректный формат: {raw}", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        var field = rest.Substring(sep2 + 1);
-
-                                                                                                                        if (sign != '+' && sign != '−' && sign != '-')
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync($"⚠️ Неизвестный знак: {sign}", ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-                                                                                                                        if (session.PendingField != null)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync(
-                                                                                                                                "⏳ Сначала введите значение, которое бот ждёт текстом в этом же ЛС (или отмените ввод).",
-                                                                                                                                ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        VampireFinishingResolver.Decision dec;
-                                                                                                                        string verb;
-                                                                                                                        lock (session.Gate)
-                                                                                                                        {
-                                                                                                                            if (sign == '+')
-                                                                                                                            {
-                                                                                                                                dec = VampireFinishingResolver.AllocateFreebie(session.Draft, target, field, out var appliedHumanity);
-                                                                                                                                verb = appliedHumanity
-                                                                                                                                    ? $"✅ {field}: трата успешна. Чел и Воля пересчитаны."
-                                                                                                                                    : $"✅ {field}: трата успешна.";
-                                                                                                                            }
-                                                                                                                            else
-                                                                                                                            {
-                                                                                                                                dec = VampireFinishingResolver.DeallocateFreebie(session.Draft, target, field);
-                                                                                                                                verb = "↩ Возврат траты";
-                                                                                                                            }
-                                                                                                                        }
-
-                                                                                                                        if (!dec.IsSuccess)
-                                                                                                                        {
-                                                                                                                            await component.FollowupAsync("❌ " + dec.Message, ephemeral: !component.IsDmInteraction());
-                                                                                                                            return;
-                                                                                                                        }
-
-                                                                                                                        // После успешной траты сбрасываем каскад на Step 1.
-                                                                                                                        lock (session.Gate)
-                                                                                                                        {
-                                                                                                                            session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                                                                                                                            session.FinishingTarget = null;
-                                                                                                                            session.FinishingSubgroup = null;
-                                                                                                                        }
-
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            // ModifyAsync in-place: убираем «пересоздание сообщения»
-                                                                                                                            // при ± свободного пункта — DM не должен «прыгать».
-                                                                                                                            var dm = await session.GetOrCreateDmChannelAsync(component.User);
-                                                                                                                            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-                                                                                                                        }
-                                                                                                                        catch (Exception ex)
-                                                                                                                        {
-                                                                                                                            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после apply field: {ex.Message}");
-                                                                                                                        }
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                                                                                        BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardFinishingApplyFieldAsync: {ex.Message}");
-                                                                                                                        try
-                                                                                                                        {
-                                                                                                                            await component.FollowupEphemeralAsync("⚠️ Ошибка при трате свободного пункта.", delaySeconds: 3);
-                                                                                                                        }
-                                                                                                                        catch { }
-                                                        }
-                                                    }
-
-                                                    /// <summary>
-                                                    /// Обработка выбора параметра (характеристики/способности) для задания
-                                                    /// специализации на Шаге 5. Сохраняет выбор в <c>session.PendingField</c>
-                                                    /// в формате <c>spec:{paramName}</c> и просит игрока ввести текст в ЛС.
-                                                    /// </summary>
-                                                    private async Task HandleVampireWizardSpecializationChoiceAsync(SocketMessageComponent component)
-                                                    {
-                                                        try
-                                                        {
-                                                            // DeferAsync ДОЛЖЕН быть первым — иначе CreateDMChannelAsync +
-                                                            // AskAndStoreAsync (внутри: SendMessageAsync + возможный
-                                                            // ModifyAsync) могут занять больше 3 секунд.
-                                                            if (!component.HasResponded) await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-                                                            if (!VampireWizardComponents.TryParse(
-                                                                    component.Data.CustomId, out var action, out var characterId))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не удалось разобрать customId.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (action != VampireWizardAction.SpecChoice)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Неожиданное действие.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var session = VampireWizardRegistry.Instance.GetByUser(component.User.Id);
-                                                            if (session == null)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "❌ Сессия создания персонажа не найдена. Запустите `/v_create` в канале заново.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Draft.CharacterId != characterId)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Сессия относится к другому персонажу.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            if (session.Step != VampireWizardStep.FinishingTouches)
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Специализации доступны только на Шаге 5.",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            // Шаг 5 «свободен» для специализаций, если либо пул пуст
-                                                            // (FreebiesExhausted), либо игрок явно подтвердил завершение
-                                                            // Шага 5 через «⚠ Подтвердить и заморозить» (Step5Finalized).
-                                                            // Раньше здесь проверялся только пул, и после заморозки
-                                                            // с непустым пулом бот блокировал ввод специализаций.
-                                                            if (!VampireFinishingResolver.SpecializationsAllowed(session.Draft))
-                                                            {
-                                                                await component.FollowupAsync(
-                                                                    "⚠️ Сначала распределите все свободные пункты или нажмите «⚠ Подтвердить и заморозить».",
-                                                                    ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var selected = component.Data.Values;
-                                                            if (selected == null || selected.Count == 0)
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Не выбран параметр.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-                                                            var paramName = selected.First();
-                                                            if (string.IsNullOrWhiteSpace(paramName))
-                                                            {
-                                                                await component.FollowupAsync("⚠️ Пустое имя параметра.", ephemeral: !component.IsDmInteraction());
-                                                                return;
-                                                            }
-
-                                                            var currentSpec = VampireAbilitiesResolver.GetSpecialization(session.Draft, paramName);
-                                                                                                                                                                                    // Пункт 25: примеры специализаций берутся из JSON-каталога
-                                                                                                                                                                                    // VampireSpecializationCatalog (Resources/specialization_examples.v20.json).
-                                                                                                                                                                                    var specPrompt = currentSpec.Length > 0
-                                                                                                                                                                                        ? $"Текущая специализация «{paramName}»: «{currentSpec}».\n" +
-                                                                                                                                                                                          "Введите **новую** специализацию (или пустое сообщение, чтобы очистить)."
-                                                                                                                                                                                        : $"Введите **специализацию** для «{paramName}» (например: {VampireSpecializationCatalog.Get(paramName)}).";
-
-                                                                                                                                                                                    // Пункт 24: ведём себя как в Шаге 1 — AskAndStoreAsync шлёт обычное
-                                                            // (не эфемерное) сообщение, очищает предыдущий ask-msg и ошибки,
-                                                            // и устанавливает PendingField = "spec:{paramName}".
-                                                            await VampireWizardCommands.AskAndStoreAsync(component.User, session, $"spec:{paramName}", specPrompt);
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            BotLogger.Error(LogCategory.Discord, $"HandleVampireWizardSpecializationChoiceAsync: {ex.Message}");
-                                                            try
-                                                            {
-                                                                // Используем FollowupEphemeralAsync — оно само планирует
-                                                                // удаление через 3 сек, не оставляя «висящий» ephemeral.
-                                                                await component.FollowupEphemeralAsync("⚠️ Ошибка при выборе параметра.", delaySeconds: 3);
-                                                            }
-                                                            catch { }
-                                                        }
-                                                    }
-
-                                                /// <summary>
-                                                /// Кнопка «🔄 Обновить» панели «Стол партии»
-                                                /// (customId <see cref="VampireTableComponents.Prefix"/>).
-                                                /// Пересобирает embed на актуальном состоянии storage и
-                                                /// редактирует сообщение на месте (UpdateAsync).
-                                                /// </summary>
-                                                private async Task HandleVampireTableRefreshButtonAsync(SocketMessageComponent component)
-                                                {
-                                                    if (!VampireTableComponents.TryParseRefresh(component.Data.CustomId, out var guildId))
-                                                    {
-                                                        await component.RespondAsync(
-                                                            "⚠️ Не удалось разобрать кнопку обновления стола.", ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-                                                    if (component.GuildId != guildId)
-                                                    {
-                                                        await component.RespondAsync(
-                                                            "⚠️ Эта кнопка принадлежит другому серверу.", ephemeral: !component.IsDmInteraction());
-                                                        return;
-                                                    }
-
-                                                    var bound = await VampireTableSlashModule.LoadBoundAsync(guildId);
-                                                    var embed = VampireTableEmbed.Build(bound);
-                                                    await component.UpdateAsync(m =>
-                                                    {
-                                                        m.Embed = embed;
-                                                        m.Components = VampireTableComponents.Refresh(guildId);
-                                                    });
-
-                                                    // Публикации через /v_table регистрируются при отправке;
-                                                    // здесь добавляем текущее сообщение (идемпотентно), чтобы
-                                                    // таблицы из старых сессий тоже попали в автосинхронизацию.
-                                                    try
-                                                    {
-                                                        var tableIndex = new VampireTableIndex(guildId);
-                                                        await tableIndex.LoadAsync();
-                                                        await tableIndex.RegisterAsync(component.Channel.Id, component.Message.Id);
-                                                    }
-                                                    catch (Exception ex)
-                                                    {
-                                                        BotLogger.Warn(LogCategory.Discord,
-                                                            $"[v_table] refresh: не смог зарегистрировать таблицу: {ex.GetType().Name}: {ex.Message}");
-                                                    }
-                                                }
 
                                                 private async Task ProcessButtonAsync(SocketMessageComponent component)
         {
@@ -9135,222 +6317,6 @@ await Task.CompletedTask;
 
                 default:
                     var cid = component.Data.CustomId;
-                    var vampire = _vampireCommands ??= new VampireCommands();
-                    if (cid.StartsWith("vtm_btn:", StringComparison.Ordinal))
-                    {
-                        await vampire.HandleSheetButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    // Кнопка «🔍 Поиск» на Шаге 5.1 — открывает модалку, а модалку
-                    // нельзя открыть после DeferAsync, поэтому перехватываем ДО
-                    // визард-диспатча (который деферит все vtm_wiz-кнопки).
-                    if (VampireMfSearchComponents.IsOurButton(cid))
-                    {
-                        await Task.Yield();
-                        await vampire.HandleMeritFlawsSearchButtonAsync(component);
-                        return;
-                    }
-                    // Кнопки карточки найденного ДиН («➕ Добавить»/«➖ Удалить») —
-                    // это кнопки, а не SelectMenu: взаимодействие приходит в
-                    // ButtonExecuted. Раньше роут жил только в HandleSelectMenuExecuted,
-                    // куда кнопки не попадают, — клик падал в дефолт без ответа
-                    // («Приложение не отвечает»).
-                    if (VampireMfSearchComponents.IsOurCardButton(cid))
-                    {
-                        await Task.Yield();
-                        await vampire.HandleMfSearchCardButtonAsync(component);
-                        return;
-                    }
-                    // Кнопки выбора, которые /v_create показывает, когда у игрока
-                    // уже есть драфт или готовые персонажи (см. SendCreateChoiceMenuAsync).
-                    if (cid.StartsWith(VampireCharacterCommands.CreateChoice.Prefix + ":", StringComparison.Ordinal))
-                    {
-                        await HandleCreateChoiceButtonAsync(component);
-                        return;
-                    }
-                                        if (cid.StartsWith(VampireHelpComponents.Prefix + ":", StringComparison.Ordinal)
-                                            || cid.StartsWith(VampireHelpComponents.CombatPrefix + ":", StringComparison.Ordinal))
-                                        {
-                                            var helpUser = component.User;
-                                            // В guild-канале берём storage напрямую по GuildId.
-                                            // В DM (компонент сразу после создания персонажа) у
-                                            // SocketUser нет Guild-контекста — перебираем все
-                                            // гильды бота и берём ту, где у пользователя есть
-                                            // активный персонаж; иначе handler молча выходил и
-                                            // SelectMenu зависал («Приложение не отвечает»).
-                                            VampireStorage? helpStorage = null;
-                                            if (component.GuildId.HasValue
-                                                && await VampireStorageCache.GetAsync(component.GuildId.Value) is { } guildStorage)
-                                            {
-                                                helpStorage = guildStorage;
-                                            }
-                                            else if (_client is not null && helpUser is not null)
-                                            {
-                                                foreach (var sg in _client.Guilds)
-                                                {
-                                                    if (sg.GetUser(helpUser.Id) is null) continue;
-                                                    var cand = await VampireStorageCache.GetAsync(sg.Id);
-                                                    if (cand?.GetByPlayerId(helpUser.Id) is null) continue;
-                                                    helpStorage = cand;
-                                                    break;
-                                                }
-                                            }
-                                            if (helpStorage is not null)
-                                            {
-                                                await VampireHelpButtonHandler.HandleAsync(component, helpStorage);
-                                            }
-                                            else
-                                            {
-                                                // Не нашли ни одной гильды с активным персонажем игрока —
-                                                // handler не вызывался бы и Discord показал бы «Приложение
-                                                // не отвечает». Отвечаем пользователю сами с подсказкой,
-                                                // разной для сервера и DM.
-                                                string fallbackText = component.GuildId.HasValue
-                                                    ? "⚠️ Справка недоступна: на этом сервере у тебя нет сохранённого персонажа. " +
-                                                      "Открой /v_show здесь ещё раз — кнопка справки появится под листом."
-                                                    : "⚠️ Справка недоступна: не найден сервер с твоим персонажем. " +
-                                                      "Открой /v_show в гильдии, где есть твой чарник, " +
-                                                      "или попроси мастера прислать лист через /v_send.";
-                                                try
-                                                {
-                                                    await component.RespondAsync(fallbackText, ephemeral: !component.IsDmInteraction());
-                                                }
-                                                catch { /* best-effort */ }
-                                            }
-                                            // Debounce-пересинхронизация для help-кнопок не нужна:
-                                            // справка ничего не меняет на листе. Раньше здесь ставился
-                                            // debounce, из-за которого клик «Закрыть» на эфемерном окне
-                                            // порождал в логах лишнюю [vtm-sync] пересинхронизацию листа
-                                            // (замечание владельца 2026-11-13).
-                                            return;
-                                        }
-                    if (cid.StartsWith("vtm_wiz:", StringComparison.Ordinal))
-                    {
-                        await Task.Yield();
-                        await vampire.HandleWizardButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireWizardCrashRecoveryComponents.Prefix + ":", StringComparison.Ordinal))
-                    {
-                        await Task.Yield();
-                        await VampireWizardCrashRecoveryService.HandleButtonAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireWizardAvatarComponents.Prefix + ":", StringComparison.Ordinal))
-                    {
-                        await HandleWizardAvatarButtonAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireExperienceComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        await vampire.HandleExperienceButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireMoralityComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        // Старые live-листы содержали SelectMenu расстройств (:sel:) —
-                        // управление перенесено в /v_derangements, кнопка «Проверка
-                        // совести» продолжает работать.
-                        await vampire.HandleMoralityButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireWillpowerComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        await vampire.HandleWillpowerButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireHealthComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        // SoakOpen открывает модалку — модалка сама подтверждает
-                        // interaction (defer запрещён для RespondWithModalAsync).
-                        if (VampireHealthComponents.TryParse(cid, out var healthAction, out _)
-                            && healthAction == HealthAction.SoakOpen)
-                        {
-                            var soakCommands = _vampireSoakCommands ??= new VampireSoakCommands();
-                            await soakCommands.HandleSoakButtonAsync(component);
-                            return;
-                        }
-                        await vampire.HandleHealthButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireHuntComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        // Охота (редизайн 2026-11-17): SelectMenu районов/способов
-                        // и кнопки сцены питья — общий хэндлер, defer внутри.
-                        var huntCommands = _vampireHuntCommands ??= new VampireHuntCommands();
-                        await huntCommands.HandleAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireStEditComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        // ST-правка листа: подтверждение/отмена заявки.
-                        // Debounce не нужен: ApplyAsync сам гонит немедленный sync.
-                        await vampire.HandleStEditButtonAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireFrenzyComponents.Prefix, StringComparison.Ordinal))
-                    {
-                        // В DM component.GuildId == null: резолвим гильду по characterId
-                        // через helper (active registry → перебор storage-кэша).
-                        if (!VampireFrenzyComponents.TryParse(component.Data.CustomId,
-                                out _, out var frenzyCharId, out _))
-                        {
-                            await component.RespondAsync("⚠️ Не удалось разобрать кнопку ярости.", ephemeral: !component.IsDmInteraction());
-                            await QueueVampireDebounceForGuildAsync(component);
-                            return;
-                        }
-                        var frenzyGuildId = await VampireCommandHelpers.ResolveGuildForCharacterAsync(component, frenzyCharId);
-                        if (frenzyGuildId == 0)
-                        {
-                            await component.RespondAsync("⚠️ Не удалось определить сервер листа. Перешлите лист через /v_send.", ephemeral: !component.IsDmInteraction());
-                            await QueueVampireDebounceForGuildAsync(component);
-                            return;
-                        }
-                        var storage = await VampireStorageCache.GetAsync(frenzyGuildId);
-                        var rng = new SystemRandomAdapter();
-                        await new VampireFrenzyButtonHandler(storage, rng).HandleAsync(component, frenzyGuildId);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireDescriptionComponents.Prefix + ":", StringComparison.Ordinal))
-                    {
-                        await vampire.HandleDescriptionButtonAsync(component);
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
-                    if (VampireTableComponents.IsOurButton(cid))
-                    {
-                        // Обновление панели «Стол партии» — edit-in place,
-                        // как страницы боевой справки (vcombat_help).
-                        await HandleVampireTableRefreshButtonAsync(component);
-                        return;
-                    }
-                    if (VampireNpcWizardComponents.IsOurButton(cid))
-                    {
-                        // Меню NPC-визарда: шаги/сохранение/отмена — edit-in-place
-                        // в ЛС, обработка внутри статического хэндлера.
-                        await VampireNpcWizardDmHandler.HandleButtonAsync(component);
-                        return;
-                    }
-                    if (cid.StartsWith(VampireRollComponents.RerollPrefix, StringComparison.Ordinal) ||
-                        cid.StartsWith(VampireRollComponents.RerollMenuAction, StringComparison.Ordinal) ||
-                        cid.StartsWith(VampireRollComponents.RerollBackAction, StringComparison.Ordinal) ||
-                        cid.StartsWith(VampireRollComponents.RepeatAction, StringComparison.Ordinal) ||
-                        cid.StartsWith(VampireRollComponents.DoneAction, StringComparison.Ordinal))
-                    {
-                        await _vampireRollButtonHandler!.HandleAsync(component);
-                        // Переброс за волю списывает WP — синхронизируем все блоки
-                        // листа (debounce), как после кнопок листа (2026-11-02).
-                        await QueueVampireDebounceForGuildAsync(component);
-                        return;
-                    }
                     if (_musicCommands is not null &&
                         (cid.StartsWith("music_search_") ||
                         cid.StartsWith("playlist_public_yes_") ||
@@ -9388,1738 +6354,6 @@ private static async Task DeleteEphemeralDelayedAsync(
     }
 }
 
-/// <summary>
-/// Обработка кнопок vtm_wizav:* из шага SaveSheet:
-/// «📷 Картинкой» / «🔗 Ссылкой» / «⏭ Пропустить».
-/// </summary>
-private async Task HandleWizardAvatarButtonAsync(SocketMessageComponent component)
-{
-    var cid = component.Data.CustomId;
-    if (!VampireWizardAvatarComponents.TryParse(cid, out var action, out var characterId))
-    {
-        await component.RespondAsync("⚠️ Не удалось разобрать кнопку.", ephemeral: !component.IsDmInteraction());
-        return;
-    }
-
-    var userId = component.User.Id;
-
-    // Сообщение-подсказку «Хотите добавить аватарку?» с кнопками удаляем сразу,
-    // иначе оно висит в ЛС вместе с финальным листом (баг 1 из списка 2026-09-28).
-    try { await component.Message.DeleteAsync(); }
-    catch { /* уже удалено / нет прав */ }
-
-    if (action == VampireWizardAvatarComponents.Action.Skip)
-    {
-        VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        // Лист публикуем. Bug 2026-10-01 (avatar-skip-blank-sheet): старый
-        // код не удалял ephemeral «⏭ Пропускаю аватарку.» — оно висело в
-        // канале бессрочно. RespondAsync не поддерживает delaySeconds, поэтому
-        // удаляем ответ фоновой таской через 3 секунды. Если interaction уже
-        // ответил (двойной клик по кнопке) — идём через FollowupAsync.
-        if (component.HasResponded)
-            await component.FollowupAsync("⏭ Пропускаю аватарку.", ephemeral: !component.IsDmInteraction());
-        else
-            await component.RespondAsync("⏭ Пропускаю аватарку.", ephemeral: !component.IsDmInteraction());
-        _ = DeleteEphemeralDelayedAsync(component, TimeSpan.FromSeconds(3));
-        // characterId из customId (3-я часть) — у игрока может быть несколько
-        // параллельных визардов (разные гильдии); GetByUser вернул бы «первую
-        // попавшуюся» сессию и публиковал бы лист не того персонажа.
-        var skipSession = VampireWizardRegistry.Instance.GetByCharacter(userId, characterId)
-                          ?? VampireWizardRegistry.Instance.GetByUser(userId);
-        if (skipSession == null)
-        {
-            // Bug 2026-10-01 (avatar-skip-blank-sheet): если реестр Wizard
-            // не нашёл сессию, лист не опубликуется и Wizard «застрянет».
-            // Раньше это молча проглатывалось — пользователь видел только
-            // «⏭ Пропускаю аватарку.» и пустой DM. Теперь пишем в лог,
-            // чтобы при следующем воспроизведении было видно.
-            BotLogger.Error(LogCategory.Discord,
-                $"[VampireWizard/AvatarSkip] Не найдена сессия Wizard для user={userId} " +
-                $"(guild={component.GuildId.GetValueOrDefault()}). Публикация листа пропущена.");
-            return;
-        }
-        // Взаимодействие из DM не несёт GuildId (0): это НЕ несовпадение —
-        // доверяем гильдии сессии Wizard. Сравниваем только если GuildId
-        // реально известен (лог 2026-10-14 21:10:48: skip в DM отбрасывал
-        // публикацию листа из-за ложного «Несовпадение GuildId»).
-        var skipComponentGuildId = component.GuildId.GetValueOrDefault();
-        if (skipComponentGuildId != 0 && skipComponentGuildId != skipSession.GuildId)
-        {
-            BotLogger.Error(LogCategory.Discord,
-                $"[VampireWizard/AvatarSkip] Несовпадение GuildId: session.GuildId={skipSession.GuildId} " +
-                $"vs component.GuildId={skipComponentGuildId} для user={userId}. Публикация пропущена.");
-            return;
-        }
-        BotLogger.Info(LogCategory.VtM,
-            $"[VampireWizard/AvatarSkip] Публикую лист для user={userId} char={skipSession.Draft?.CharacterId} " +
-            $"name='{skipSession.Draft?.CharacterName ?? ""}' step={skipSession.Step} step5Finalized={skipSession.Draft?.Step5Finalized}");
-        // PublishInProgress — от двойной публикации (кнопки визарда + skip
-        // одновременно): второй вход просто ничего не делает.
-        bool alreadyPublishing;
-        lock (skipSession.Gate) { alreadyPublishing = skipSession.PublishInProgress; }
-        if (alreadyPublishing) return;
-        lock (skipSession.Gate) { skipSession.PublishInProgress = true; }
-        try
-        {
-            await VampireWizardCommands.PublishFinalSheetAsync(component.User, skipSession);
-            BotLogger.Info(LogCategory.VtM,
-                $"[VampireWizard/AvatarSkip] Публикация листа завершена для user={userId}");
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord,
-                $"[VampireWizard/AvatarSkip] Ошибка публикации листа после Skip аватарки для user={userId}: " +
-                $"{ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
-        }
-        // Очищаем сохранённый PendingAskMessageId, чтобы 2-минутный таймер
-        // не пытался удалить уже стёртое сообщение.
-        lock (skipSession.Gate) { skipSession.PendingAskMessageId = null; }
-        return;
-    }
-
-    // Для attach/link — переводим реестр в режим ожидания сообщения.
-    var input = action == VampireWizardAvatarComponents.Action.AwaitingAttach
-        ? VampireWizardAvatarRegistry.WizardAvatarInput.AwaitingAttach
-        : VampireWizardAvatarRegistry.WizardAvatarInput.AwaitingLink;
-
-    // Ищем сессию визарда, чтобы знать guildId/characterId.
-    var session = VampireWizardRegistry.Instance.GetByUser(userId);
-    ulong guildId = session?.GuildId ?? component.GuildId.GetValueOrDefault();
-
-    VampireWizardAvatarRegistry.Instance.Begin(
-        userId, guildId, characterId, input, 0);
-
-    string msg = action == VampireWizardAvatarComponents.Action.AwaitingAttach
-        ? "📷 Пришлите изображение-вложением в следующем сообщении."
-        : "🔗 Пришлите https-ссылку (jpg/png/webp, discord/imgur/pinterest/tenor).";
-
-    // Дефер нужен: отвечать будем Followup'ом с обычным сообщением
-    // (не ephemeral — его потом удалим вместе с прочими подсказками
-    // визарда, см. TryDeleteAskMessageAsync).
-    await component.DeferAsync(ephemeral: !component.IsDmInteraction());
-
-    // Шлём обычное (не-ephemeral) сообщение в DM и запоминаем его id,
-    // чтобы потом почистить.
-    try
-    {
-        var dm = await component.User.CreateDMChannelAsync();
-        var hint = await dm.SendMessageAsync(msg + "\n_У вас 2 минуты._");
-        if (session != null) session.PendingAskMessageId = hint.Id;
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Warn(LogCategory.Discord,
-            $"Не удалось отправить подсказку аватарки: {ex.GetType().Name}: {ex.Message}");
-    }
-}
-
-/// <summary>
-/// Обработка кнопок из меню выбора, которое показывает <c>/v_create</c>,
-/// если у игрока уже есть драфт или готовые персонажи.
-/// <para>Поддерживаемые действия:</para>
-/// <list type="bullet">
-///   <item><c>continue</c> — открыть DM визарда и продолжить с текущего шага.</item>
-///   <item><c>new</c> — сбросить текущий драфт и открыть визард с шага 1.</item>
-///   <item><c>rerender:{guid}</c> — удалить все сообщения листа/блоков указанного
-///         готового персонажа и отправить свежий лист в DM.</item>
-/// </list>
-/// </summary>
-private async Task HandleCreateChoiceButtonAsync(SocketMessageComponent component)
-{
-    var cid = component.Data.CustomId;
-    if (!VampireCharacterCommands.CreateChoice.TryParse(cid, out var action, out var characterId))
-    {
-        try { await component.RespondAsync("⚠️ Не удалось разобрать кнопку выбора.", ephemeral: !component.IsDmInteraction()); }
-        catch { /* best-effort */ }
-        return;
-    }
-
-    var guildIdOpt = component.GuildId;
-    if (!guildIdOpt.HasValue)
-    {
-        try { await component.RespondAsync("⚠️ Команда доступна только на сервере.", ephemeral: !component.IsDmInteraction()); }
-        catch { }
-        return;
-    }
-    var guildId = guildIdOpt.Value;
-    var choiceMsgId = component.Message?.Id;
-
-    // Лог каждого клика по choice-меню /v_create (требование владельца
-    // 2026-10-28: логировать каждое действие модуля на период разработки).
-    BotLogger.Info(LogCategory.VtM,
-        $"[VCreateChoice] клик action={action} user={component.User.Id} guild={guildId} " +
-        $"msg={choiceMsgId?.ToString() ?? "-"} char={characterId} dm={component.IsDmInteraction()}");
-
-    // Деферим сразу и эфемерно: дальше идут сетевые операции (DM-канал, рендер
-    // листа), которые не успевают в 3-секундное окно. Все ответы ниже —
-    // FollowupAsync, наследующий ephemeral от дефера. Прежний вариант — обычная
-    // SendMessageAsync с флагом MessageFlags.Ephemeral — Discord игнорирует этот
-    // флаг на не-интеракционных сообщениях, и «эфемерный» текст уходил публично.
-    try { await component.DeferAsync(ephemeral: !component.IsDmInteraction()); }
-    catch { /* уже ответили / токен истёк — followup всё равно доступен 15 мин */ }
-
-    // Убираем само меню после выбора. Для ephemeral-followup обычный
-    // DeleteAsync всегда даёт 10008 Unknown Message (Discord требует токен
-    // ИСХОДНОЙ интеракции /v_create) — поэтому кнопки снимаются PATCH-ом
-    // через interaction token, зафиксированный при отправке меню
-    // (VampireCreateChoiceMenuLedger); DeleteAsync остаётся fallback-ом для
-    // не-ephemeral сообщений (в ЛС).
-    try { await VampireCreateChoiceMenuLedger.TryDeactivateByMsgIdAsync(component.Message?.Id ?? 0); }
-    catch { }
-    try { await component.Message.DeleteAsync(); }
-    catch { /* ephemeral: ожидаемо; уже удалено / нет прав */ }
-
-    Task ReplyMenuAsync(string text) => component.FollowupAsync(text, ephemeral: !component.IsDmInteraction());
-
-    var userId = component.User.Id;
-
-    try
-    {
-        switch (action)
-        {
-            case VampireCharacterCommands.CreateChoice.ActionContinue:
-            {
-                var session = VampireWizardRegistry.Instance.Get(guildId, userId);
-                if (session == null || session.Draft == null)
-                {
-                    BotLogger.Warn(LogCategory.VtM,
-                        $"[VCreateChoice] continue: сессия/драфт не найдены (user={userId} guild={guildId})");
-                    try { await ReplyMenuAsync(
-                        "❌ Не найден черновик для продолжения. Нажми /v_create ещё раз."); }
-                    catch { }
-                    return;
-                }
-                BotLogger.Info(LogCategory.VtM,
-                    $"[VCreateChoice] continue: сессия найдена char={session.Draft.CharacterId} " +
-                    $"step={session.Step} name='{session.Draft.CharacterName}' user={userId}");
-                // Bug 2026-10-01 (recreate-buttons-missing): если у Draft остался
-                // characterId от ранее СОХРАНЁННОГО персонажа (например, Армаделла),
-                // то последующий «Сохранить» в PublishFinalSheetAsync → UpsertDraftAsync
-                // ПЕРЕЗАПИШЕТ того персонажа по тому же ключу. Поэтому при продолжении
-                // генерируем НОВЫЙ CharacterId для черновика. Прогресс шагов и
-                // CharacterName/Clan/Sire и т.д. сохраняются.
-                if (session.Draft.CharacterId != Guid.Empty)
-                {
-                    var storageForCheck = await VampireStorageCache.GetAsync(guildId);
-                    var existingById = storageForCheck.GetByCharacterId(session.Draft.CharacterId);
-                    if (existingById != null && existingById.PlayerId == userId)
-                    {
-                        BotLogger.Info(LogCategory.VtM,
-                            $"[VampireWizard/ActionContinue] Переиспользован characterId={session.Draft.CharacterId} " +
-                            $"от сохранённого персонажа «{existingById.CharacterName}» ({existingById.Clan}). " +
-                            $"Генерирую новый CharacterId для черновика, чтобы не перезаписать.");
-                        session.Draft.CharacterId = Guid.NewGuid();
-                        BotLogger.Info(LogCategory.VtM,
-                            $"[VCreateChoice] continue: драфту присвоен новый characterId={session.Draft.CharacterId}");
-                    }
-                }
-                var guild = (component.Channel as SocketGuildChannel)?.Guild;
-                var user = guild?.GetUser(userId);
-                if (user == null)
-                {
-                    try { await ReplyMenuAsync(
-                        "⚠️ Не удалось определить пользователя."); } catch { }
-                    return;
-                }
-                IDMChannel? dm;
-                try
-                {
-                    dm = await user.CreateDMChannelAsync();
-                }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] CreateDMChannelAsync failed: {ex.Message}");
-                    return;
-                }
-                if (dm == null) return;
-                session.DmChannelId = dm.Id;
-                session.DmChannelCache = dm;
-                BotLogger.Info(LogCategory.VtM,
-                    $"[VCreateChoice] continue: рендер шага {session.Step} в DM (channel={dm.Id})");
-                try
-                {
-                    await VampireWizardDmHandler.RenderCurrentStepAsync(dm, session);
-                }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] RenderCurrentStep failed: {ex.Message}");
-                }
-                try { await ReplyMenuAsync("✅ Экран визарда открыт в личных сообщениях."); }
-                catch { }
-                return;
-            }
-            case VampireCharacterCommands.CreateChoice.ActionNew:
-            {
-                // Сбрасываем текущий драфт и запускаем визард с шага 1.
-                // Логика минимальна: создать свежую сессию и открыть DM.
-                var guild = (component.Channel as SocketGuildChannel)?.Guild;
-                var user = guild?.GetUser(userId);
-                if (user == null)
-                {
-                    try { await ReplyMenuAsync(
-                        "⚠️ Не удалось определить пользователя."); } catch { }
-                    return;
-                }
-                IDMChannel? dm;
-                try { dm = await user.CreateDMChannelAsync(); }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] CreateDMChannelAsync (new) failed: {ex.Message}");
-                    return;
-                }
-                if (dm == null) return;
-
-                // Подчищаем возможные устаревшие экраны визарда в DM, чтобы не пухли.
-                try { await _CleanupOrphanedWizardScreensInDmAsync(dm); }
-                catch { }
-
-                var fresh = new VampireWizardSession
-                {
-                    Step = VampireWizardStep.Concept,
-                    Draft = new VampireCharacter
-                    {
-                        CharacterId = Guid.NewGuid(),
-                        PlayerId = user.Id,
-                        PlayerName = user.Username,
-                        Generation = 13,
-                        Hunger = 1,
-                    },
-                    DmChannelId = dm.Id,
-                    DmChannelCache = dm,
-                };
-                VampireWizardRegistry.Instance.Set(guildId, userId, fresh);
-                BotLogger.Info(LogCategory.VtM,
-                    $"[VCreateChoice] new: свежая сессия characterId={fresh.Draft.CharacterId} " +
-                    $"user={userId} guild={guildId} (Registry.Set — прежняя сессия того же игрока замещена)");
-
-                try
-                {
-                    await VampireWizardDmHandler.RenderCurrentStepAsync(dm, fresh);
-                }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] RenderCurrentStep (new) failed: {ex.Message}");
-                }
-                try { await ReplyMenuAsync("✅ Визард начат заново — экран отправлен в личные сообщения."); }
-                catch { }
-                return;
-            }
-            case VampireCharacterCommands.CreateChoice.ActionRerender:
-            {
-                if (characterId == Guid.Empty)
-                {
-                    try { await ReplyMenuAsync(
-                        "⚠️ Не указан персонаж для перерендера."); } catch { }
-                    return;
-                }
-                var storage = await VampireStorageCache.GetAsync(guildId);
-                var ch = storage.GetByCharacterId(characterId);
-                if (ch == null)
-                {
-                    try { await ReplyMenuAsync(
-                        "❌ Персонаж не найден в хранилище. Возможно, его уже удалили."); }
-                    catch { }
-                    return;
-                }
-                var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
-
-                // 1. Удалить все ранее зарегистрированные сообщения этого персонажа.
-                await _DeleteAllCharacterMessagesAsync(guildId, characterId);
-
-                // 2. Открыть DM и отправить свежий лист.
-                var guild2 = (component.Channel as SocketGuildChannel)?.Guild;
-                var user2 = guild2?.GetUser(userId);
-                if (user2 == null)
-                {
-                    try { await ReplyMenuAsync(
-                        "⚠️ Не удалось определить пользователя."); } catch { }
-                    return;
-                }
-                IDMChannel? dm;
-                try { dm = await user2.CreateDMChannelAsync(); }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] CreateDMChannelAsync (rerender) failed: {ex.Message}");
-                    return;
-                }
-                if (dm == null) return;
-
-                // Прямой путь: шлём embed листа + регистрируем сообщение в индексе,
-                // а VampireSyncService подтянется при следующем изменении.
-                try
-                {
-                    var embed = VampireSheetEmbed.Build(ch);
-                    // ── B: при перерендере этот персонаж становится активным.
-                    // Правило владельца (2026-10-28): пока у игрока на гилде меньше
-                    // двух сохранённых персонажей, кнопка «Активный персонаж» и любые
-                    // фразы про переключение активного НЕ показываются — в любом виде.
-                    // ResolveActiveToggle сам возвращает (false, false) при 0/1 и
-                    // (true, isActive) при ≥2. Решение об активности берём ДО записи
-                    // в реестр, чтобы isActive соответствовал прежнему активному.
-                    var prevActiveId = VampireActiveRegistry.Instance.GetActiveCharacterId(guildId, ch.PlayerId);
-                    var wasAlreadyActive = prevActiveId.HasValue && prevActiveId.Value == ch.CharacterId;
-                    var (showToggle, isActiveFlag) = VampireSheetComponents.ResolveActiveToggle(storage, guildId, ch);
-                    VampireActiveRegistry.Instance.SetActiveCharacterId(guildId, ch.PlayerId, ch.CharacterId);
-                    BotLogger.Info(LogCategory.VtM,
-                        $"[VCreateChoice] rerender: char={ch.CharacterId} name='{ch.CharacterName}' " +
-                        $"player={ch.PlayerId} showToggle={showToggle} isActive={isActiveFlag} wasActive={wasAlreadyActive}");
-                    var components = VampireSheetComponents.Build(
-                        ch,
-                        showActiveToggle: showToggle,
-                        isActive: isActiveFlag,
-                        showExperienceButton: true,
-                        showFrenzyButton: true,
-                        showBlushButton: true,
-                        guildId: guildId);
-                    var sent = await dm.SendMessageAsync(embed: embed, components: components);
-                    BotLogger.Info(LogCategory.VtM,
-                        $"[VCreateChoice] rerender: лист отправлен в DM channel={dm.Id} msg={sent.Id}");
-                    await displayIndex.RegisterAsync(
-                        ch.CharacterId.ToString("N"),
-                        dm.Id, sent.Id,
-                        RPBot.VtM.SheetMessageKind.DmSheetWithButtons);
-                    // Публичный лист в канал — отдельный шаг, не делаем здесь, чтобы
-                    // не дублировать embed в общем канале без явного запроса.
-
-                    if (showToggle && !wasAlreadyActive)
-                    {
-                        try { await ReplyMenuAsync(
-                            $"Сейчас активный «{ch.CharacterName}». " +
-                            "Для изменения нажмите кнопку «Активный персонаж» на другом листе персонажа."); }
-                        catch { }
-                    }
-                    else
-                    {
-                        // Без переключения активности (персонаж уже был активен, либо
-                        // у игрока всего один сохранённый персонаж — правило ≥2).
-                        try { await ReplyMenuAsync(
-                            "✅ Свежий лист отправлен в личные сообщения."); }
-                        catch { }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    BotLogger.Warn(LogCategory.Discord,
-                        $"[vtm-create-choice] Rerender send failed: {ex.GetType().Name}: {ex.Message}");
-                }
-                return;
-            }
-            default:
-            {
-                try { await ReplyMenuAsync(
-                    $"⚠️ Неизвестное действие: {action}"); } catch { }
-                return;
-            }
-        }
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord,
-            $"[vtm-create-choice] handler failed: {ex.GetType().Name}: {ex.Message}");
-        try { await component.FollowupAsync(
-            "⚠️ Ошибка при обработке выбора. Попробуй ещё раз.", ephemeral: !component.IsDmInteraction()); }
-        catch { }
-    }
-}
-
-/// <summary>
-/// Удалить все сообщения листа указанного персонажа и забыть записи в индексе.
-/// Используется для «Перерендерить готового».
-/// </summary>
-private async Task _DeleteAllCharacterMessagesAsync(ulong guildId, Guid characterId)
-{
-    if (characterId == Guid.Empty) return;
-    var displayIndex = VampireDisplayIndex.GetForGuild(guildId);
-
-    var msgs = displayIndex.GetMessages(characterId.ToString("N"));
-    if (msgs == null || msgs.Count == 0) return;
-
-    var accessor = _TryGetVampireAccessor();
-    if (accessor == null) return;
-
-    foreach (var refr in msgs)
-    {
-        try
-        {
-            var handle = await accessor.TryGetHandleAsync(refr.ChannelId, refr.MessageId);
-            if (handle != null)
-            {
-                try { await accessor.DeleteAsync(handle.Value); }
-                catch (MessageNotFoundException) { /* ok */ }
-            }
-            await displayIndex.UnregisterAsync(refr.ChannelId, refr.MessageId);
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Warn(LogCategory.Discord,
-                $"[vtm-create-choice] delete failed for {refr.ChannelId}/{refr.MessageId}: {ex.Message}");
-        }
-    }
-    await displayIndex.ForgetAsync(characterId.ToString("N"));
-}
-
-private static IDiscordMessageAccessor? _TryGetVampireAccessor()
-{
-    try
-    {
-        var field = typeof(VampireSyncHelper).GetField(
-            "_accessor",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        return field?.GetValue(null) as IDiscordMessageAccessor;
-    }
-    catch
-    {
-        return null;
-    }
-}
-
-/// <summary>
-/// Удалить устаревшие экраны визарда в DM (embed'ы бота с заголовком «Шаг N…»).
-/// Зеркало <c>CleanupOrphanedWizardScreensAsync</c> в <c>VampireCharacterCommands</c>.
-/// </summary>
-private static async Task _CleanupOrphanedWizardScreensInDmAsync(IDMChannel dm)
-{
-    if (dm == null) return;
-    System.Collections.Generic.IEnumerable<IMessage> recent;
-    try { recent = await dm.GetMessagesAsync(limit: 20).FlattenAsync().ConfigureAwait(false); }
-    catch { return; }
-    int removed = 0;
-    foreach (var msg in recent)
-    {
-        try
-        {
-            if (msg.Author.IsBot != true) continue;
-            if (msg is not IUserMessage um) continue;
-            if (um.Embeds == null || um.Embeds.Count == 0) continue;
-            bool isWizard = false;
-            foreach (var embed in um.Embeds)
-            {
-                var t = embed.Title;
-                if (!string.IsNullOrEmpty(t) && t.StartsWith("Шаг ", StringComparison.Ordinal))
-                { isWizard = true; break; }
-            }
-            if (!isWizard) continue;
-            await um.DeleteAsync();
-            removed++;
-        }
-        catch { /* skip */ }
-    }
-    if (removed > 0)
-        BotLogger.Info(LogCategory.VtM,
-            $"[vtm-create-choice] Очищено {removed} устаревших экранов визарда в DM.");
-}
-
-private async Task<bool> TryHandleWizardDirectMessageAsync(SocketUserMessage message)
-{
-    // Только DM и не от ботов.
-    if (!(message.Channel is IDMChannel)) return false;
-    if (message.Author.IsBot) return false;
-
-    var userId = message.Author.Id;
-    var session = VampireWizardRegistry.Instance.GetByUser(userId);
-    if (session == null) return false; // нет активного визарда — пусть обработает event-notify
-
-    var text = (message.Content ?? string.Empty).Trim();
-    if (text.Length == 0) return false;
-
-    // Лог каждого текстового ввода в визард (требование владельца 2026-10-28).
-    // В лог уходит длина и «голова» строки — чтобы ловить сценарий «отправил
-    // не в тот чат», не распечатывая целиком приватные поля персонажа.
-    BotLogger.Info(LogCategory.VtM,
-        $"[WizardInput] текст в DM: user={userId} char={session.Draft?.CharacterId} " +
-        $"step={session.Step} sub={session.AdvantagesSubStep} " +
-        $"pendingField={session.PendingField ?? (session.PendingDisciplineRename != null ? "rename" : "-")} " +
-        $"len={text.Length} head='{(text.Length > 60 ? text[..60] : text)}'");
-
-    // ── Шаг 4.1: переименование дисциплины Каитифа.
-    if (!string.IsNullOrEmpty(session.PendingDisciplineRename))
-    {
-        var oldName = session.PendingDisciplineRename;
-
-        VampireAdvantagesResolver.Decision dec;
-        // После успешного переименования переключаем активный слот на новое имя,
-        // чтобы в UI сразу же работали кнопки ± (как в Backgrounds при добавлении).
-        string? newDisciplineName = null;
-        lock (session.Gate)
-        {
-            session.PendingDisciplineRename = null;
-            dec = VampireAdvantagesResolver.RenameCaitiffDiscipline(session.Draft, oldName, text);
-            if (dec.IsSuccess)
-            {
-                // Вычисляем нормализованное имя для подсветки в SelectMenu.
-                var trimmedNew = text.Trim();
-                var normalizedNew = VampireParameterCatalog.NormalizeDiscipline(trimmedNew) ?? trimmedNew;
-                if (!string.IsNullOrEmpty(normalizedNew) && session.Draft.Disciplines != null
-                    && session.Draft.Disciplines.ContainsKey(normalizedNew))
-                {
-                    newDisciplineName = normalizedNew;
-                    session.DisciplineSelected = normalizedNew;
-                }
-            }
-        }
-        if (!dec.IsSuccess)
-        {
-            var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
-            // Ошибка живёт 5 секунд, чтобы игрок прочитал, потом автоудаление.
-            WizardMessageCleaner.ScheduleAsync(err, 5);
-            await message.AddReactionAsync(new Emoji("❌"));
-            lock (session.Gate) { session.PendingDisciplineRename = oldName; } // повторить попытку
-            return true;
-        }
-        await TryDeleteAskMessageAsync(message.Channel, session);
-        try
-        {
-            var dm = (IDMChannel)message.Channel;
-            // ModifyAsync in-place: после переименования дисциплины НЕ
-            // пересоздаём сообщение — DM остаётся на месте, как в Шаге 4.2.
-            // Раньше здесь был RenderDisciplinesStepAsync (ReplaceAsync),
-            // из-за чего DM «прыгал» — новое сообщение поверх старого.
-            await VampireWizardDmHandler.ModifyDisciplinesStepAsync(dm, session);
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.1 после rename: {ex.Message}");
-        }
-        await message.AddReactionAsync(new Emoji("✅"));
-        return true;
-    }
-
-    // ── Шаг 5 (Freebie): добавление нового факта через свободные очки.
-    // Должно идти через AllocateFreebie(Background, field), а не через
-    // AddBackground — иначе проверяется обычный пул Шага 4.2.
-    if (session.PendingFinishingBackgroundName)
-    {
-        lock (session.Gate) { session.PendingFinishingBackgroundName = false; }
-
-        var trimmedNew = text.Trim();
-        var normalizedNew = VampireParameterCatalog.NormalizeBackground(trimmedNew)
-            ?? trimmedNew;
-
-        VampireFinishingResolver.Decision dec;
-        lock (session.Gate)
-        {
-            dec = VampireFinishingResolver.AllocateFreebie(
-                session.Draft,
-                VampireFinishingResolver.FreebieTarget.Background,
-                normalizedNew,
-                out _);
-        }
-        if (!dec.IsSuccess)
-        {
-            // Сбрасываем каскад обратно в состояние выбора target, чтобы игрок
-            // не залип на ожидании текста. Ask-сообщение удаляем, чтобы оно
-            // не висело в DM.
-            await TryDeleteAskMessageAsync(message.Channel, session);
-            lock (session.Gate)
-            {
-                session.FreebieCascadeStep = VampireFreebieCascadeStep.None;
-                session.FinishingTarget = null;
-                session.FinishingSubgroup = null;
-            }
-            var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
-            WizardMessageCleaner.ScheduleAsync(err, 5);
-            await message.AddReactionAsync(new Emoji("❌"));
-            session.PendingErrorMessageIds.Add(err.Id);
-            return true;
-        }
-
-        // Активируем новый факт в SelectMenu на Шаге 4.2 (если он ещё там),
-        // чтобы игрок мог повышать ранг кнопкой «+».
-        session.BackgroundSelected = normalizedNew;
-
-        await TryDeleteAskMessageAsync(message.Channel, session);
-
-        // ModifyAsync in-place: оставляем DM на Шаге 5.
-        try
-        {
-            var dm = (IDMChannel)message.Channel;
-            await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после new freebie background: {ex.Message}");
-        }
-        await message.AddReactionAsync(new Emoji("✅"));
-        return true;
-    }
-
-    // ── Шаг 4.2: добавление или переименование факта.
-    if (!string.IsNullOrEmpty(session.PendingBackgroundOp))
-    {
-        var op = session.PendingBackgroundOp;
-
-        VampireAdvantagesResolver.Decision dec;
-        lock (session.Gate)
-        {
-            session.PendingBackgroundOp = null;
-            if (op == "add")
-            {
-                dec = VampireAdvantagesResolver.AddBackground(session.Draft, text);
-            }
-            else if (op.StartsWith("rename:", StringComparison.Ordinal))
-            {
-                // Формат: "rename:{oldName}". Отделяем префикс, чтобы
-                // передать в RenameBackground только имя.
-                var oldName = op.Substring("rename:".Length);
-                dec = VampireAdvantagesResolver.RenameBackground(session.Draft, oldName, text);
-            }
-            else
-            {
-                dec = VampireAdvantagesResolver.Decision.Fail(
-                    VampireAdvantagesResolver.Failure.UnknownField,
-                    $"Неизвестная операция над фактами: {op}");
-            }
-        }
-        if (!dec.IsSuccess)
-        {
-            var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
-            WizardMessageCleaner.ScheduleAsync(err, 5);
-            await message.AddReactionAsync(new Emoji("❌"));
-            // Если пул фактов исчерпан — повторять ввод имени бесполезно.
-            // Чистим ask-сообщение и сбрасываем PendingBackgroundOp, чтобы
-            // кнопка «Добавить факт» снова стала доступна (она уже
-            // заблокирована через BuildForBackgroundsStep, но текстовый ввод
-            // не должен висеть в DM). Для прочих ошибок (некорректное имя,
-            // «уже есть») сохраняем PendingBackgroundOp — игрок введёт заново.
-            if (dec.Failure == VampireAdvantagesResolver.Failure.PoolExhausted)
-            {
-                await TryDeleteAskMessageAsync(message.Channel, session);
-                lock (session.Gate)
-                {
-                    session.PendingBackgroundOp = null;
-                    session.PendingErrorMessageIds.Add(err.Id);
-                }
-                return true;
-            }
-            lock (session.Gate) { session.PendingBackgroundOp = op; } // повторить попытку
-            return true;
-        }
-        await TryDeleteAskMessageAsync(message.Channel, session);
-        string? newBackgroundName = null;
-        lock (session.Gate)
-        {
-            if (op == "add" && dec.IsSuccess)
-            {
-                // Нормализуем имя так же, как AddBackground (он мог подставить
-                // каноническое написание «Союзники» вместо «союзники»), и
-                // выставляем как активный пункт SelectMenu — как в Disciplines
-                // после RenameCaitiffDiscipline.
-                var trimmedNew = text.Trim();
-                var normalizedNew = VampireParameterCatalog.NormalizeBackground(trimmedNew)
-                    ?? trimmedNew;
-                if (!string.IsNullOrEmpty(normalizedNew)
-                    && session.Draft.Backgrounds != null
-                    && session.Draft.Backgrounds.ContainsKey(normalizedNew))
-                {
-                    newBackgroundName = normalizedNew;
-                    session.BackgroundSelected = normalizedNew;
-                }
-            }
-        }
-        try
-        {
-            var dm = (IDMChannel)message.Channel;
-            // ModifyAsync in-place: после добавления/переименования факта
-            // НЕ пересоздаём сообщение — DM остаётся на месте, как в Шаге 1.
-            await VampireWizardDmHandler.ModifyBackgroundsStepAsync(dm, session);
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке 4.2 после text-input: {ex.Message}");
-        }
-        await message.AddReactionAsync(new Emoji("✅"));
-        return true;
-    }
-
-    // Если сейчас бот ждёт значение поля.
-    if (string.IsNullOrEmpty(session.PendingField))
-    {
-        // Не запрошен ввод — подсказываем, где остановились и как выйти
-        // (фидбек владельца 2026-11-16: заглушка без шага не помогала
-        // понять, что визард не завершён; брошенные сессии оставались
-        // «живыми» и перехватывали весь DM-текст).
-        var stepTitle = session.Step switch
-        {
-            VampireWizardStep.Concept => "1. Концепция",
-            VampireWizardStep.Attributes => "2. Характеристики",
-            VampireWizardStep.Abilities => "3. Способности",
-            VampireWizardStep.Advantages => "4. Преимущества",
-            VampireWizardStep.MeritsFlaws => "5.1. Достоинства и недостатки",
-            VampireWizardStep.FinishingTouches => "5.2. Последние штрихи",
-            VampireWizardStep.Completed => "6. Имя персонажа (финализация)",
-            _ => session.Step.ToString(),
-        };
-        var hint = await message.Channel.SendMessageAsync(
-            "ℹ️ У вас активен незавершённый визард создания персонажа " +
-            $"(Шаг {stepTitle}).\n" +
-            "Текст пока не нужен — продолжайте по кнопкам в сообщении визарда. " +
-            "Прервать визард целиком: команда /v_cancel (или кнопка «Отмена» в визарде).");
-        // Подсказка должна исчезнуть сама через 10 секунд, чтобы DM не захламлялся.
-        WizardMessageCleaner.ScheduleAsync(hint, 10);
-        return true;
-    }
-
-    var field = session.PendingField;
-    lock (session.Gate) { session.PendingField = null; }
-
-        // ── Имя персонажа (после Шага 5: финализация черновика).
-        if (field == "character_name")
-                {
-                    var name = text?.Trim() ?? "";
-                    if (string.IsNullOrEmpty(name))
-                    {
-                        var err = await message.Channel.SendMessageAsync(
-                            "❌ Имя не может быть пустым. Введите имя текстом:");
-                        WizardMessageCleaner.ScheduleAsync(err, 5);
-                        await message.AddReactionAsync(new Emoji("❌"));
-                        lock (session.Gate) { session.PendingField = "character_name"; } // повторить
-                        return true;
-                    }
-                    if (name.Length > 60)
-                    {
-                        var err = await message.Channel.SendMessageAsync(
-                            $"❌ Слишком длинное имя ({name.Length} символов). Максимум 60.");
-                        WizardMessageCleaner.ScheduleAsync(err, 5);
-                        await message.AddReactionAsync(new Emoji("❌"));
-                        lock (session.Gate) { session.PendingField = "character_name"; }
-                        return true;
-                    }
-
-                    lock (session.Gate)
-                    {
-                        // Заглавная только в первом слове — например,
-                        // «Имя Фамилия V» останется как есть, а «имя фамилия»
-                        // превратится в «Имя фамилия». Если оставлять as-is,
-                        // пользователь увидит «имя фамилия v» в листе (баг 3).
-                        session.Draft.CharacterName = VampireCreateResolver.NormalizeNameTitleCase(name);
-                    }
-                    await TryDeleteAskMessageAsync(message.Channel, session);
-
-                    // Пункт 27 + багфикс: имя обновили в draft, но до PublishFinalSheetAsync
-                    // нужно записать драфт в storage. Иначе имя теряется при первом сохранении
-                    // (SaveSheet → AskAndStoreAsync → character_name), а PublishFinalSheetAsync
-                    // только шлёт embed и закрывает сессию, не вызывая UpsertDraftAsync.
-                    try
-                    {
-                        var storage = await VampireStorageCache.GetAsync(session.GuildId);
-                        await storage.UpsertDraftAsync(session.Draft);
-                    }
-                    catch (Exception ex)
-                    {
-                        BotLogger.Error(LogCategory.Discord, $"Не удалось сохранить драфт после ввода имени: {ex.Message}");
-                    }
-
-                    await message.AddReactionAsync(new Emoji("✅"));
-
-                    // Пункт 27: имя ввели. Дальше — проверяем аватар:
-                    // если не задан, спрашиваем через кнопки, и только потом
-                    // публикуем финальный лист. Без этого финальный лист уходит
-                    // без картинки, и пользователь потом не понимает, куда её
-                    // добавить.
-                    if (string.IsNullOrWhiteSpace(session.Draft.AvatarUrl))
-                    {
-                        await VampireWizardCommands.PromptForAvatarAsync(message.Author, session);
-                        return true;
-                    }
-
-                    await VampireWizardCommands.PublishFinalSheetAsync(message.Author, session);
-                    return true;
-                }
-
-        // Специализации (Шаг 5): формат PendingField = "spec:{paramName}".
-        if (field.StartsWith("spec:", StringComparison.Ordinal))
-    {
-            var paramName = field.Substring("spec:".Length);
-            if (string.IsNullOrWhiteSpace(paramName))
-            {
-                var warn = await message.Channel.SendMessageAsync("⚠️ Не указано имя параметра для специализации.");
-                WizardMessageCleaner.ScheduleAsync(warn, 5);
-                return true;
-            }
-
-            // Очистка специализации — пустой ввод. Новая непустая строка просто заменяет старую.
-            // П.5 фидбека (2026-10-24): специализация — одна узкая сфера, перечисления
-            // («Хакинг, пентест», «а; b», «a / b») не принимаем — просим ввести одно значение.
-            var newSpec = text;
-            var trimmedSpec = newSpec.Trim();
-            var enumeration = !string.IsNullOrWhiteSpace(trimmedSpec) &&
-                (trimmedSpec.Contains(',') ||
-                 trimmedSpec.Contains(';') ||
-                 trimmedSpec.Contains(" / ") ||
-                 System.Text.RegularExpressions.Regex.IsMatch(trimmedSpec, @"\bи\b",
-                     System.Text.RegularExpressions.RegexOptions.CultureInvariant));
-            if (enumeration)
-            {
-                var err = await message.Channel.SendMessageAsync(
-                    "❌ Специализация — одна узкая сфера применения. Перечисления не принимаются.\n" +
-                    "Введите ОДНО значение заново (например: «Хакинг»).");
-                WizardMessageCleaner.ScheduleAsync(err, 8);
-                await message.AddReactionAsync(new Emoji("❌"));
-                lock (session.Gate) { session.PendingField = field; } // повторить попытку
-                return true;
-            }
-            VampireAbilitiesResolver.VampireAbilitiesDecision dec;
-            lock (session.Gate)
-            {
-                dec = VampireAbilitiesResolver.SetSpecialization(session.Draft, paramName, newSpec);
-            }
-            if (!dec.IsSuccess)
-            {
-                var err = await message.Channel.SendMessageAsync($"❌ {dec.Message}");
-                WizardMessageCleaner.ScheduleAsync(err, 5);
-                await message.AddReactionAsync(new Emoji("❌"));
-                lock (session.Gate) { session.PendingField = field; } // повторить попытку
-                return true;
-            }
-
-            try
-            {
-                var dm = (IDMChannel)message.Channel;
-                // ModifyAsync in-place: специализация — это локальная правка Шага 5,
-                // DM не должен «прыгать» (delete+send старого и нового сообщения).
-                await VampireWizardDmHandler.ModifyFinishingStepAsync(dm, session);
-            }
-            catch (Exception ex)
-            {
-                BotLogger.Error(LogCategory.Discord, $"Ошибка при перерисовке Шага 5 после spec_set: {ex.Message}");
-            }
-            await TryDeleteAskMessageAsync(message.Channel, session);
-            await message.AddReactionAsync(new Emoji("✅"));
-            return true;
-        }
-
-        // Пустое значение для generation = «сбросить к дефолту 13».
-        if (field == "generation" && string.IsNullOrEmpty(text))
-        {
-            text = "13";
-        }
-
-        VampireCreateConceptDecision decision;
-        try
-        {
-            lock (session.Gate)
-            {
-                decision = VampireCreateResolver.ApplyConceptField(session.Draft, field, text);
-            }
-        }
-    catch (Exception ex)
-    {
-        var err = await message.Channel.SendMessageAsync($"⚠️ Ошибка при сохранении: {ex.Message}");
-        // Долгосрочно: копим в PendingErrorMessageIds, чтобы TryDeleteAskMessageAsync
-        // снёс его при успехе. Не планируем автоудаление — игрок должен увидеть.
-        lock (session.Gate) { session.PendingErrorMessageIds.Add(err.Id); }
-        await message.AddReactionAsync(new Emoji("❌"));
-        return true;
-    }
-
-    if (decision.Failure != VampireCreateConceptFailure.None)
-    {
-        var err = await message.Channel.SendMessageAsync($"❌ {decision.Message}\nПопробуйте ввести значение заново:");
-        // Не планируем автоудаление — сообщение живёт, пока игрок не введёт
-        // корректное значение. Храним id, чтобы TryDeleteAskMessageAsync
-        // (вызывается на success) снёс его разом.
-        lock (session.Gate) { session.PendingErrorMessageIds.Add(err.Id); }
-        await message.AddReactionAsync(new Emoji("❌"));
-        lock (session.Gate) { session.PendingField = field; } // повторить
-        return true;
-    }
-
-    // Bug 2026-10-01 (clan-change-discipline-name): при смене клана в
-    // ApplyConceptField сбрасываются draft.Disciplines / draft.FreebieDisciplines,
-    // но session.DisciplineSelected (хранится отдельно, используется для кнопок
-    // −/+ на Шаге 4.1) остаётся от старого клана — в UI подпись «− Тауматургия»
-    // висит, хотя в SelectMenu этого слота уже нет. Сбрасываем выбор при
-    // ClanChanged=true.
-    if (decision.ClanChanged)
-    {
-        lock (session.Gate)
-        {
-            session.DisciplineSelected = null;
-            session.PendingDisciplineRename = null;
-        }
-        BotLogger.Info(LogCategory.VtM,
-            $"[VampireWizard/ConceptStep] Клан сменён → сброшен DisciplineSelected для user={session.PlayerId}");
-    }
-
-    // Успех — удаляем «Введите…» и обновляем экран Шага 1 на месте (ModifyAsync),
-    // а не переотправляем (delete+send). Локальные правки внутри Шага 1 не должны
-    // «прыгать» в DM: галочки ✓ на заполненных полях обновляются прямо в текущем
-    // сообщении визарда. delete+send оставлен только для перехода между шагами.
-    await TryDeleteAskMessageAsync(message.Channel, session);
-    await ModifyConceptStepInPlaceAsync((IDMChannel)message.Channel, session);
-    await message.AddReactionAsync(new Emoji("✅"));
-    return true;
-}
-
-/// <summary>
-/// ВРЕМЕННАЯ пасхалка для разработки: прыжок визарда на нужный шаг кодовым
-/// словом. Формат: <c>jump:N</c> (1..5) или <c>jump:N.M</c> (4.1..4.3).
-/// Вводится в любой момент в DM, даже когда нет ожидающего поля.
-/// Без проверки прав — в DM бота кроме самого игрока никого нет.
-/// <summary>
-/// Обновить DM-сообщение Шага 1 на месте (ModifyAsync), не удаляя и не пересылая.
-/// Используется после локальных правок внутри Шага 1: текстовый ввод полей,
-/// Clear*/Reset*/Skip*-кнопки. Если сообщение недоступно (например, удалено
-/// игроком) — тихо создаём новое через RenderConceptStepAsync.
-/// </summary>
-private static async Task ModifyConceptStepInPlaceAsync(
-    IDMChannel dm,
-    VampireWizardSession session)
-{
-    if (dm == null || session == null) return;
-    ulong? msgId;
-    lock (session.Gate) { msgId = session.DmMessageId; }
-    if (!msgId.HasValue)
-    {
-        // Нет сохранённого id — отправим новое.
-        await VampireWizardDmHandler.RenderConceptStepAsync(dm, session);
-        return;
-    }
-    try
-    {
-        var msg = await dm.GetMessageAsync(msgId.Value);
-        if (msg is IUserMessage um)
-        {
-            var text = VampireCreateResolver.BuildConceptStatusMessage(session.Draft);
-            var components = VampireWizardComponents.BuildForConceptStep(session.Draft);
-            await um.ModifyAsync(m =>
-            {
-                m.Content = text;
-                m.Components = components;
-            });
-            return;
-        }
-    }
-    catch
-    {
-        // Сообщение недоступно — откатимся на delete+send.
-    }
-    await VampireWizardDmHandler.RenderConceptStepAsync(dm, session);
-}
-
-/// <summary>
-/// Обработать DM-сообщение игрока, который сейчас редактирует Bio или
-/// аватарку через <see cref="VampireBioEditRegistry"/>. Возвращает true,
-/// если сообщение было потреблено (независимо от исхода).
-/// </summary>
-private async Task<bool> TryHandleBioEditDirectMessageAsync(SocketUserMessage message)
-{
-    if (message == null || message.Author.IsBot) return false;
-    if (VampireBioEditRegistry.Instance.Get(message.Author.Id) == null) return false;
-
-    var state = VampireBioEditRegistry.Instance.Get(message.Author.Id)!;
-
-    if (state.Stage == BioEditStage.AwaitingText)
-    {
-        return await HandleBioEditTextAsync(message, state);
-    }
-    if (state.Stage == BioEditStage.AwaitingAvatar)
-    {
-        return await HandleBioEditAvatarAsync(message, state);
-    }
-    return false;
-}
-
-private static async Task<bool> HandleBioEditTextAsync(
-    SocketUserMessage message, BioEditState state)
-{
-    var dm = message.Channel as IDMChannel;
-    if (dm == null)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        return false;
-    }
-
-    var raw = (message.Content ?? "").Trim();
-    if (string.Equals(raw, "отмена", StringComparison.OrdinalIgnoreCase))
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("❌ Изменение отменено.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-    if (string.IsNullOrEmpty(raw))
-    {
-        // Пустое сообщение (например, attach без текста) — попросим текст.
-        var ask = await dm.SendMessageAsync(
-            "Пришлите текст одним сообщением, или `отмена`.");
-        WizardMessageCleaner.ScheduleAsync(ask, 30);
-        return true;
-    }
-
-    // Сохранить Bio.
-    var storage = await VampireStorageCache.GetAsync(state.GuildId);
-    var character = storage.GetByCharacterId(state.CharacterId);
-    if (character == null)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("❌ Персонаж не найден. Возможно, его удалили.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-    if (character.PlayerId != state.UserId)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("⛔ Это не твой персонаж.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-
-    // === Приватные блоки: «Инвентарь» / «Известные факты» ===
-    if (state.Target == BioEditTarget.Inventory || state.Target == BioEditTarget.KnownFacts)
-    {
-        var limit = state.Target == BioEditTarget.Inventory
-            ? VampireDescriptionEmbed.MaxInventoryLength
-            : VampireDescriptionEmbed.MaxKnownFactsLength;
-        var value = raw.Length > limit ? raw.Substring(0, limit) : raw;
-        if (state.Target == BioEditTarget.Inventory)
-            character.Inventory = value;
-        else
-            character.KnownFacts = value;
-
-        await storage.UpsertAsync(character);
-        await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
-
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync(
-            state.Target == BioEditTarget.Inventory
-                ? "✅ Инвентарь сохранён."
-                : "✅ Известные факты сохранены.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-
-    // === Bio ===
-    character.Bio = raw.Length > VampireDescriptionEmbed.MaxBioLength
-        ? raw.Substring(0, VampireDescriptionEmbed.MaxBioLength)
-        : raw;
-    await storage.UpsertAsync(character);
-    await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
-
-    VampireBioEditRegistry.Instance.MoveToAvatar(state.UserId);
-    var follow = await dm.SendMessageAsync(
-        "✅ Описание сохранено.\n\n" +
-        "🖼 **Хотите также обновить аватарку?**\n" +
-        "Пришлите изображение ответным сообщением (jpg/png/webp), " +
-        "либо пришлите `нет` чтобы оставить текущую.");
-    WizardMessageCleaner.ScheduleAsync(follow, 120);
-    return true;
-}
-
-private static async Task<bool> HandleBioEditAvatarAsync(
-    SocketUserMessage message, BioEditState state)
-{
-    var dm = message.Channel as IDMChannel;
-    if (dm == null)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        return false;
-    }
-
-    var raw = (message.Content ?? "").Trim();
-    if (string.Equals(raw, "нет", StringComparison.OrdinalIgnoreCase))
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("✅ Аватарку оставил текущую.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-
-    var validation = await VampireAvatarValidator.TryValidateAsync(message);
-    if (!validation.IsValid)
-    {
-        var ask = await dm.SendMessageAsync(
-            $"⚠️ {validation.Error}\nПришлите изображение или ссылку (jpg/png/webp), либо `нет`.");
-        WizardMessageCleaner.ScheduleAsync(ask, 30);
-        return true;
-    }
-    var imageUrl = validation.Url!;
-
-    var storage = await VampireStorageCache.GetAsync(state.GuildId);
-    var character = storage.GetByCharacterId(state.CharacterId);
-    if (character == null)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("❌ Персонаж не найден.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-    if (character.PlayerId != state.UserId)
-    {
-        VampireBioEditRegistry.Instance.Cancel(state.UserId);
-        var ack = await dm.SendMessageAsync("⛔ Это не твой персонаж.");
-        WizardMessageCleaner.ScheduleAsync(ack, 10);
-        return true;
-    }
-
-    character.AvatarUrl = imageUrl;
-    await storage.UpsertAsync(character);
-    await VampireSyncHelper.RequestDebounceAsync(state.GuildId, character.CharacterId, state.UserId);
-
-    VampireBioEditRegistry.Instance.Cancel(state.UserId);
-    var done = await dm.SendMessageAsync("✅ Аватарка сохранена.");
-    WizardMessageCleaner.ScheduleAsync(done, 10);
-    return true;
-}
-
-/// <summary>
-/// Обработка DM-сообщения игрока, когда он только что выбрал «📷 Картинкой»
-/// или «🔗 Ссылкой» в шаге SaveSheet. Возвращает true, если сообщение было
-/// обработано (и значит дальше wizard DM-handler его не трогает).
-/// </summary>
-private async Task<bool> TryHandleWizardAvatarDirectMessageAsync(SocketUserMessage message)
-{
-    if (!(message.Channel is IDMChannel)) return false;
-    if (message.Author.IsBot) return false;
-
-    var userId = message.Author.Id;
-    var state = VampireWizardAvatarRegistry.Instance.Get(userId);
-    if (state == null) return false; // никто не ждёт аватарку
-
-    // Таймаут 2 минуты — отменяем и публикуем без аватарки.
-    if ((DateTimeOffset.UtcNow - state.StartedAtUtc).TotalMinutes > 2)
-    {
-        VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        var dm = (IDMChannel)message.Channel;
-        var note = await dm.SendMessageAsync("⏱ Время вышло. Публикую лист без аватарки.");
-        WizardMessageCleaner.ScheduleAsync(note, 10);
-        await PublishAfterAvatarAsync(message.Author, state.CharacterId, dm);
-        return true;
-    }
-
-    var dmChannel = (IDMChannel)message.Channel;
-    var validation = await VampireAvatarValidator.TryValidateAsync(message);
-    if (!validation.IsValid)
-    {
-        var ask = await dmChannel.SendMessageAsync(
-            $"⚠️ {validation.Error}\nПопробуйте ещё раз или нажмите ⏭ Пропустить.");
-        WizardMessageCleaner.ScheduleAsync(ask, 30);
-        return true;
-    }
-
-    // Сохраняем URL и публикуем лист.
-    var sessionForDraft = VampireWizardRegistry.Instance.GetByUser(userId);
-    if (sessionForDraft == null || sessionForDraft.Draft.CharacterId != state.CharacterId)
-    {
-        VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        var err = await dmChannel.SendMessageAsync("❌ Сессия визарда не найдена.");
-        WizardMessageCleaner.ScheduleAsync(err, 10);
-        return true;
-    }
-    var draft = sessionForDraft.Draft;
-    if (draft.PlayerId != userId)
-    {
-        VampireWizardAvatarRegistry.Instance.Cancel(userId);
-        var err = await dmChannel.SendMessageAsync("⛔ Это не твой персонаж.");
-        WizardMessageCleaner.ScheduleAsync(err, 10);
-        return true;
-    }
-
-    draft.AvatarUrl = validation.Url!;
-    var storage2 = await VampireStorageCache.GetAsync(state.GuildId);
-    await storage2.UpsertDraftAsync(draft);
-
-    // Удаляем подсказку «📷 Пришлите изображение…» — она больше не нужна.
-    if (sessionForDraft.PendingAskMessageId is ulong askId)
-    {
-        sessionForDraft.PendingAskMessageId = null;
-        try
-        {
-            var askMsg = await dmChannel.GetMessageAsync(askId);
-            if (askMsg is IUserMessage um) await um.DeleteAsync();
-        }
-        catch { /* уже удалено / нет прав — не критично */ }
-    }
-
-    var ok = await dmChannel.SendMessageAsync("✅ Аватарка сохранена. Публикую лист.");
-    WizardMessageCleaner.ScheduleAsync(ok, 10);
-
-    VampireWizardAvatarRegistry.Instance.Cancel(userId);
-    await PublishAfterAvatarAsync(message.Author, state.CharacterId, dmChannel);
-    return true;
-}
-
-/// <summary>
-/// Публикация финального листа после выбора аватарки (или Skip/Timeout).
-/// </summary>
-private static async Task PublishAfterAvatarAsync(
-    SocketUser user, Guid characterId, IDMChannel dm)
-{
-    var session = VampireWizardRegistry.Instance.GetByUser(user.Id);
-    if (session == null || session.Draft.CharacterId != characterId) return;
-    try
-    {
-        await VampireWizardCommands.PublishFinalSheetAsync(user, session);
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord,
-            $"Ошибка публикации листа после выбора аватарки: {ex.Message}");
-    }
-}
-
-private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessage message)
-{
-    return await TryHandleEventNotifyDirectMessageCoreAsync(message);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Смена автора Discord-события (GuildScheduledEvent).
-// Discord API не позволяет менять Creator у события, но поле «Создал/Мастер»
-// во всех наших сообщениях рисуем мы сами — поэтому подменяем отображаемое
-// имя через EvCreatorOverrideId в EventAnnouncementStore.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// <summary>Активные таймеры автоподтверждения смены автора: key = "{guildId}:{eventId}".</summary>
-private static readonly Dictionary<string, CancellationTokenSource> _evAuthorConfirmTimers = new();
-
-private bool EvAuthorCanManage(SocketGuildUser? user, ulong guildId)
-{
-    // Жать кнопки и менять автора могут админы, суперюзеры и мастера гильдии.
-    if (user == null) return false;
-    return CanUseSuperUserActions(user, guildId) || CanUseMasterActions(user, guildId);
-}
-
-/// <summary>
-/// Планирует авто-удаление кнопок «Сменить автора»/«Готово» через минуту.
-/// Ставится и после создания анонса (мастер мог забыть нажать «Готово»),
-/// и после смены автора (для подсказки о повторной смене). Повторный вызов
-/// перезапускает таймер; отмена — в EvAuthorRemoveButtonsAsync/CancelEvAuthorConfirmTimer.
-/// </summary>
-private void ScheduleEvAuthorAutoRemoveTimer(ulong guildId, ulong eventId)
-{
-    var cts = new CancellationTokenSource();
-    var key = $"{guildId}:{eventId}";
-    lock (_evAuthorConfirmTimers)
-    {
-        if (_evAuthorConfirmTimers.Remove(key, out var old))
-            old.Cancel();
-        _evAuthorConfirmTimers[key] = cts;
-    }
-
-    var token = cts.Token;
-    _ = Task.Run(async () =>
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(60), token);
-            if (token.IsCancellationRequested) return;
-            await EvAuthorRemoveButtonsAsync(guildId, eventId);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
-        }
-    }, token);
-}
-
-private async Task HandleEventAuthorSwapButtonAsync(SocketMessageComponent component, string[] parts)
-{
-    // 🩹 hang-fix: этот хендлер не ACK-ил interaction до сборки меню — на зависшем REST-вызове
-    // обработчик висел бесконечно (инцидент ev_author_swap 01.02: ProcessButton залогирован,
-    // дальше тишина). Теперь: ранний Defer (type 6 DeferredUpdateMessage, с таймаутом и
-    // ретраями из ComponentPreDefer), меню — FollowupAsync (RespondAsync после defer
-    // в Discord.Net 3.20 недоступен), любой сетевой сбой больше не может повесить поток.
-    var sw = Stopwatch.StartNew();
-    // Формат: ev_author_swap:{guildId}:{eventId}
-    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_swap"))
-        return;
-    try
-    {
-        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-        {
-            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
-            return;
-        }
-
-        var user = component.User as SocketGuildUser;
-        if (!EvAuthorCanManage(user, guildId))
-        {
-            await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-            return;
-        }
-
-        var guild = _client!.GetGuild(guildId);
-        if (guild == null)
-        {
-            await component.FollowupAsync("Сервер недоступен.", ephemeral: true);
-            return;
-        }
-
-        if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
-        {
-            await component.FollowupAsync("Анонс этого события не найден в сторе — кнопка недоступна.", ephemeral: true);
-            return;
-        }
-
-        // Кандидаты: мастера гильдии (роль MasterRoleId) ∪ ключи MasterNameMap,
-        // присутствующие в кэше гильдии. Лимит Discord — 25 опций.
-        var candidates = new List<SocketGuildUser>();
-        var seen = new HashSet<ulong>();
-        ulong? masterRoleId = _serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg0)
-            ? cfg0.MasterRoleId
-            : null;
-
-        void AddCandidate(SocketGuildUser u)
-        {
-            if (u == null || u.IsBot || !seen.Add(u.Id)) return;
-            candidates.Add(u);
-        }
-
-        if (masterRoleId is { } mrid && mrid != 0)
-        {
-            foreach (var u in guild.Users.Where(u => u.Roles.Any(r => r.Id == mrid)))
-                AddCandidate(u);
-        }
-
-        if (_serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg1)
-            && cfg1.MasterNameMap != null)
-        {
-            foreach (var key in cfg1.MasterNameMap.Keys)
-            {
-                if (ulong.TryParse(key, out var uid) && guild.GetUser(uid) is { } mu)
-                    AddCandidate(mu);
-            }
-        }
-
-        if (candidates.Count == 0)
-        {
-            try
-            {
-                await component.FollowupAsync(
-                    "Не найдено ни одного мастера для подстановки. Проверь /settings master_role.",
-                    ephemeral: true);
-            }
-            catch (Exception fex)
-            {
-                BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup no-candidates failed: {fex.Message}");
-            }
-            return;
-        }
-
-        candidates.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
-
-        if (candidates.Count > 25)
-            candidates = candidates.Take(25).ToList();
-
-        var menu = new SelectMenuBuilder()
-            .WithCustomId($"ev_author_select:{guildId}:{eventId}")
-            .WithPlaceholder("Кого назначить автором события…")
-            .WithMinValues(1)
-            .WithMaxValues(1);
-        foreach (var u in candidates)
-        {
-            var label = u.DisplayName.Length > 100 ? u.DisplayName[..97] + "…" : u.DisplayName;
-            menu.AddOption(label, u.Id.ToString());
-        }
-
-        var components = new ComponentBuilder().WithSelectMenu(menu).Build();
-        await component.FollowupAsync(
-            "Выбери мастера, которого показать автором события:",
-            components: components,
-            ephemeral: true);
-    }
-    catch (Exception ex)
-    {
-        var gKey = parts.Length > 1 ? parts[1] : "?";
-        var eKey = parts.Length > 2 ? parts[2] : "?";
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] swap handler error guild={gKey} event={eKey}: {ex.Message}");
-    }
-    finally
-    {
-        var gKey = parts.Length > 1 ? parts[1] : "?";
-        var eKey = parts.Length > 2 ? parts[2] : "?";
-        if (sw.Elapsed.TotalMilliseconds > 2000)
-            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] swap handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms guild={gKey} event={eKey}");
-    }
-}
-
-/// <summary>Удаляет кнопки смены автора под анонсом (подтверждение «Готово»/авто).</summary>
-private async Task HandleEventAuthorDoneButtonAsync(SocketMessageComponent component, string[] parts)
-{
-    var sw = Stopwatch.StartNew();
-    // 🩹 hang-fix: defer с таймаутом/ретраями; после defer — только Followup.
-    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_done"))
-        return;
-    try
-    {
-        // Формат: ev_author_done:{guildId}:{eventId}
-        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-        {
-            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
-            return;
-        }
-
-        var user = component.User as SocketGuildUser;
-        if (!EvAuthorCanManage(user, guildId))
-        {
-            await component.FollowupAsync("Подтвердить смену автора могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-            return;
-        }
-
-        await EvAuthorRemoveButtonsAsync(guildId, eventId);
-        // Без ephemeral-тоста: подтверждение видно по исчезновению кнопок и обновлённому мастеру в анонсе.
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] done handler error: {ex.Message}");
-    }
-    finally
-    {
-        if (sw.Elapsed.TotalMilliseconds > 2000)
-            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] done handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms");
-    }
-}
-
-private async Task EvAuthorRemoveButtonsAsync(ulong guildId, ulong eventId)
-{
-    CancelEvAuthorConfirmTimer(guildId, eventId);
-
-    try
-    {
-        if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry
-            || entry.AnnounceChannelId == 0 || entry.AnnounceMessageId == 0)
-            return;
-
-        var guild = _client!.GetGuild(guildId);
-        var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
-        if (ch == null) return;
-        var msg = await ch.GetMessageAsync(entry.AnnounceMessageId, options: new RequestOptions { Timeout = 5000 }) as IUserMessage;
-        if (msg == null) return;
-
-        await msg.ModifyAsync(m => m.Components = null, new RequestOptions { Timeout = 5000 });
-        BotLogger.Info(LogCategory.Discord, $"[EvAuthor] buttons removed guild={guildId} event={eventId}");
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] remove buttons error guild={guildId} event={eventId}: {ex.Message}");
-    }
-}
-
-private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component)
-{
-    // 🩹 hang-fix: defer первым действием (type 6, таймаут/ретраи), далее все ответы —
-    // Followup/ModifyOriginal. @original после defer = сообщение с меню, поэтому
-    // замена меню подтверждением через ModifyOriginalResponseAsync сохраняется.
-    var sw = Stopwatch.StartNew();
-    if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_select"))
-        return;
-    try
-    {
-        // Формат: ev_author_select:{guildId}:{eventId}
-        var parts = component.Data.CustomId.Split(':');
-        if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
-        {
-            await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
-            return;
-        }
-
-        var user = component.User as SocketGuildUser;
-        if (!EvAuthorCanManage(user, guildId))
-        {
-            await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
-            return;
-        }
-
-        var selectedRaw = component.Data.Values?.FirstOrDefault();
-        if (!ulong.TryParse(selectedRaw, out var newCreatorId) || newCreatorId == 0)
-        {
-            await component.FollowupAsync("Не удалось определить выбранного мастера.", ephemeral: true);
-            return;
-        }
-
-        if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
-        {
-            await component.FollowupAsync("Анонс события не найден — смена невозможна.", ephemeral: true);
-            return;
-        }
-
-        var guild = _client!.GetGuild(guildId);
-        var newUser = guild?.GetUser(newCreatorId);
-        var newUserName = newUser?.DisplayName ?? newUser?.Username ?? $"user {newCreatorId}";
-
-        // 1) Стор: override автора (переживает рестарт).
-        entry.EvCreatorOverrideId = newCreatorId;
-        try { _eventAnnouncementStore.UpdateEntry(entry); }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] store update error guild={guildId} event={eventId}: {ex.Message}");
-        }
-
-        // 2) Перезарисовка поля «👤 Создал» во всех поверхностях анонса:
-        //    канал + DM + Telegram-сообщение (если есть).
-        try
-        {
-            if (_eventAuthorSwap != null)
-                await _eventAuthorSwap.ApplyMasterSwapAsync(entry, newCreatorId);
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Error(LogCategory.Discord, $"[EvAuthor] surfaces re-render error guild={guildId} event={eventId}: {ex.Message}");
-        }
-
-        // 3) Уведомление (ephemeral) + автоудаление кнопок через 60 секунд.
-        ScheduleEvAuthorAutoRemoveTimer(guildId, eventId);
-
-        var cancelHint = newUser != null
-            ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
-            : $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)}.";
-        cancelHint += "\nЕсли всё верно — нажми **Готово**, либо кнопки уберутся автоматически через минуту.";
-        // Замещаем ephemeral-сообщение с выпадающим меню текстом подтверждения:
-        // после defer @original — это deferred-ответ (для select — то же сообщение,
-        // где меню было), меню исчезает, повторные смены с него невозможны.
-        try
-        {
-            await component.ModifyOriginalResponseAsync(msg =>
-            {
-                msg.Content = cancelHint;
-                msg.Components = new ComponentBuilder().Build();
-            }, new RequestOptions { Timeout = 5000 });
-        }
-        catch (Exception ex)
-        {
-            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] edit menu failed (fallback followup): {ex.Message}");
-            try
-            {
-                await component.FollowupAsync(cancelHint, ephemeral: true);
-            }
-            catch (Exception fex)
-            {
-                BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup confirm failed: {fex.Message}");
-            }
-        }
-        BotLogger.Info(LogCategory.Discord, $"[EvAuthor] author swapped guild={guildId} event={eventId} newCreator={newCreatorId} by={component.User.Id}");
-    }
-    catch (Exception ex)
-    {
-        BotLogger.Error(LogCategory.Discord, $"[EvAuthor] select handler error: {ex.Message}");
-    }
-    finally
-    {
-        sw.Stop();
-        if (sw.Elapsed.TotalMilliseconds > 2000)
-            BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] select handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms user={component.User?.Id}");
-    }
-}
-
-private static void CancelEvAuthorConfirmTimer(ulong guildId, ulong eventId)
-{
-    lock (_evAuthorConfirmTimers)
-    {
-        var key = $"{guildId}:{eventId}";
-        if (_evAuthorConfirmTimers.Remove(key, out var cts))
-        {
-            try { cts.Cancel(); } catch { }
-            cts.Dispose();
-        }
-    }
-}
-
-private async Task<bool> TryHandleEventNotifyDirectMessageCoreAsync(SocketUserMessage message)
-{
-    var text = (message.Content ?? string.Empty).Trim();
-    if (text.Length == 0)
-    return false;
-
-    // Нормализуем пробелы и приводим к нижнему регистру
-    var normalized = Regex.Replace(text, "\\s+", " ").Trim().ToLowerInvariant();
-    var userId = message.Author.Id;
-
-    if (_eventNotifications == null)
-    return false;
-
-    if (normalized is "стоп" or "хватит" or "stop")
-    {
-    _eventNotifications.Pause(userId);
-    await message.AddReactionAsync(new Emoji("✅"));
-    var saved = await message.Channel.SendMessageAsync("[Сохранено] Отключил личные уведомления о новых событиях. Чтобы включить обратно — напиши мне «хочу» или подпишись заново через /event_notify subscribe на сервере.");
-    // Уведомление самоуничтожается через 30 секунд, чтобы DM не пух.
-    WizardMessageCleaner.ScheduleAsync(saved, 30);
-    return true;
-    }
-
-    if (normalized is "хочу" or "включи" or "start")
-    {
-    _eventNotifications.Unpause(userId);
-    await message.AddReactionAsync(new Emoji("✅"));
-    var saved = await message.Channel.SendMessageAsync("[Сохранено] Личные уведомления снова включены (если ты был подписан на сервере). Проверить/подписаться: /event_notify status или /event_notify subscribe в нужном сервере.");
-    WizardMessageCleaner.ScheduleAsync(saved, 30);
-    return true;
-    }
-
-    if (normalized is "статус" or "status")
-    {
-    var paused = _eventNotifications.IsPaused(userId);
-    await message.AddReactionAsync(new Emoji("✅"));
-    var saved = await message.Channel.SendMessageAsync(paused
-    ? "[Статус] Сейчас личные уведомления поставлены на паузу. Чтобы вернуть — напиши «хочу»."
-    : "[Статус] Сейчас личные уведомления не на паузе. Подписка на конкретный сервер проверяется командой /event_notify status на сервере.");
-    WizardMessageCleaner.ScheduleAsync(saved, 30);
-    return true;
-    }
-
-    if (normalized is "подписка" or "subscribe" or "отписка" or "unsubscribe")
-    {
-    await message.Channel.SendMessageAsync("Подписка/отписка делается на конкретном сервере: используй /event_notify subscribe или /event_notify unsubscribe в нужном сервере.");
-    return true;
-    }
-
-    return false;
-}
-
-/// <summary>
-/// Попытаться удалить ephemeral-сообщение бота «Введите …», которое было
-/// отправлено через <c>AskAndStoreAsync</c>. Делается сразу, как только
-/// игрок прислал текстовое сообщение в визарде — чтобы DM не захламлялся
-/// подсказками, которые уже выполнили свою задачу.
-/// </summary>
-private static async Task TryDeleteAskMessageAsync(
-    ISocketMessageChannel channel,
-    VampireWizardSession session)
-{
-    if (session.PendingAskMessageId is ulong askId)
-    {
-        session.PendingAskMessageId = null; // защита от повторного удаления
-        try
-        {
-            var msg = await channel.GetMessageAsync(askId);
-            if (msg is IUserMessage um)
-                await um.DeleteAsync();
-        }
-        catch
-        {
-            // Сообщение уже удалено / нет прав / etc — это норм.
-        }
-    }
-
-    // Заодно чистим все накопившиеся сообщения об ошибках валидации
-    // (например, «❌ Неверный клан»). Игрок дождался успешного ввода —
-    // ошибки больше не нужны.
-    if (session.PendingErrorMessageIds.Count > 0)
-    {
-        var ids = session.PendingErrorMessageIds.ToArray();
-        session.PendingErrorMessageIds.Clear();
-        foreach (var errId in ids)
-        {
-            try
-            {
-                var msg = await channel.GetMessageAsync(errId);
-                if (msg is IUserMessage um)
-                    await um.DeleteAsync();
-            }
-            catch
-            {
-                // Уже удалено / нет прав — игнор.
-            }
-        }
-    }
-}
 
         private async Task HandleCommandAsync(SocketMessage arg)
         {
@@ -11128,14 +6362,6 @@ private static async Task TryDeleteAskMessageAsync(
     // DM команды для управления уведомлениями о событиях
     if (message.Channel is IDMChannel)
     {
-    if (await TryHandleBioEditDirectMessageAsync(message))
-    return;
-    if (await VampireNpcWizardDmHandler.TryHandleTextAsync(message))
-    return;
-    if (await TryHandleWizardAvatarDirectMessageAsync(message))
-    return;
-    if (await TryHandleWizardDirectMessageAsync(message))
-    return;
     if (await TryHandleEventNotifyDirectMessageAsync(message))
     return;
     }
@@ -11683,16 +6909,8 @@ private static async Task TryDeleteAskMessageAsync(
                         else
                             await command.RespondAsync("🎵 Музыкальный модуль временно отключён.", ephemeral: true);
                         break;
-                    // Catch-all: команды, не прописанные явно выше (например, любые /v_*),
-                    // обслуживаются через реестр SlashModuleRegistry. Сегодня там:
-                    //   • VampireTopLevelSlashModule  — /v_create, /v_bind,
-                    //                                  /v_unbind, /v_send,
-                    //                                  /v_show, /v_diablerie.
-                    //   • VampireCombatSlashModule    — /v_damage, /v_combat_help,
-                    //                                  /v_soak.
-                    //   • VampireRollSlashModule      — /v_roll.
-                    //   • VampireStartSlashModule     — /v_start.
-                    // Если ни один модуль не заявил эту команду — сообщаем пользователю.
+                    // Catch-all: команды, не прописанные явно выше,
+                    // обслуживаются через реестр SlashModuleRegistry (регистрация /calendar).
                     default:
                         {
                             var module = SlashModuleRegistry.FindByCommand(name);
@@ -12135,6 +7353,425 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
             return user.Roles.Any(r => r.Id == roleId.Value);
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // Смена автора Discord-события (GuildScheduledEvent).
+        // Discord API не позволяет менять Creator у события, но поле «Создал/Мастер»
+        // во всех наших сообщениях рисуем мы сами — поэтому подменяем отображаемое
+        // имя через EvCreatorOverrideId в EventAnnouncementStore.
+        // ─────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>Активные таймеры автоподтверждения смены автора: key = "{guildId}:{eventId}".</summary>
+        private static readonly Dictionary<string, CancellationTokenSource> _evAuthorConfirmTimers = new();
+
+        private bool EvAuthorCanManage(SocketGuildUser? user, ulong guildId)
+        {
+            // Жать кнопки и менять автора могут админы, суперюзеры и мастера гильдии.
+            if (user == null) return false;
+            return CanUseSuperUserActions(user, guildId) || CanUseMasterActions(user, guildId);
+        }
+
+        /// <summary>
+        /// Планирует авто-удаление кнопок «Сменить автора»/«Готово» через минуту.
+        /// Ставится и после создания анонса (мастер мог забыть нажать «Готово»),
+        /// и после смены автора (для подсказки о повторной смене). Повторный вызов
+        /// перезапускает таймер; отмена — в EvAuthorRemoveButtonsAsync/CancelEvAuthorConfirmTimer.
+        /// </summary>
+        private void ScheduleEvAuthorAutoRemoveTimer(ulong guildId, ulong eventId)
+        {
+            var cts = new CancellationTokenSource();
+            var key = $"{guildId}:{eventId}";
+            lock (_evAuthorConfirmTimers)
+            {
+                if (_evAuthorConfirmTimers.Remove(key, out var old))
+                    old.Cancel();
+                _evAuthorConfirmTimers[key] = cts;
+            }
+
+            var token = cts.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(60), token);
+                    if (token.IsCancellationRequested) return;
+                    await EvAuthorRemoveButtonsAsync(guildId, eventId);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    BotLogger.Error(LogCategory.Discord, $"[EvAuthor] auto-confirm timer error guild={guildId} event={eventId}: {ex.Message}");
+                }
+            }, token);
+        }
+
+        private async Task HandleEventAuthorSwapButtonAsync(SocketMessageComponent component, string[] parts)
+        {
+            // 🩹 hang-fix: этот хендлер не ACK-ил interaction до сборки меню — на зависшем REST-вызове
+            // обработчик висел бесконечно. Теперь: ранний Defer (type 6, с таймаутом и
+            // ретраями из ComponentPreDefer), меню — FollowupAsync.
+            var sw = Stopwatch.StartNew();
+            // Формат: ev_author_swap:{guildId}:{eventId}
+            if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_swap"))
+                return;
+            try
+            {
+                if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
+                {
+                    await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+                    return;
+                }
+
+                var user = component.User as SocketGuildUser;
+                if (!EvAuthorCanManage(user, guildId))
+                {
+                    await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+                    return;
+                }
+
+                var guild = _client!.GetGuild(guildId);
+                if (guild == null)
+                {
+                    await component.FollowupAsync("Сервер недоступен.", ephemeral: true);
+                    return;
+                }
+
+                if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
+                {
+                    await component.FollowupAsync("Анонс этого события не найден в сторе — кнопка недоступна.", ephemeral: true);
+                    return;
+                }
+
+                // Кандидаты: мастера гильдии (роль MasterRoleId) ∪ ключи MasterNameMap,
+                // присутствующие в кэше гильдии. Лимит Discord — 25 опций.
+                var candidates = new List<SocketGuildUser>();
+                var seen = new HashSet<ulong>();
+                ulong? masterRoleId = _serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg0)
+                    ? cfg0.MasterRoleId
+                    : null;
+
+                void AddCandidate(SocketGuildUser u)
+                {
+                    if (u == null || u.IsBot || !seen.Add(u.Id)) return;
+                    candidates.Add(u);
+                }
+
+                if (masterRoleId is { } mrid && mrid != 0)
+                {
+                    foreach (var u in guild.Users.Where(u => u.Roles.Any(r => r.Id == mrid)))
+                        AddCandidate(u);
+                }
+
+                if (_serverConfigs != null && _serverConfigs.TryGetValue(guildId, out var cfg1)
+                    && cfg1.MasterNameMap != null)
+                {
+                    foreach (var key in cfg1.MasterNameMap.Keys)
+                    {
+                        if (ulong.TryParse(key, out var uid) && guild.GetUser(uid) is { } mu)
+                            AddCandidate(mu);
+                    }
+                }
+
+                if (candidates.Count == 0)
+                {
+                    try
+                    {
+                        await component.FollowupAsync(
+                            "Не найдено ни одного мастера для подстановки. Проверь /settings master_role.",
+                            ephemeral: true);
+                    }
+                    catch (Exception fex)
+                    {
+                        BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup no-candidates failed: {fex.Message}");
+                    }
+                    return;
+                }
+
+                candidates.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+
+                if (candidates.Count > 25)
+                    candidates = candidates.Take(25).ToList();
+
+                var menu = new SelectMenuBuilder()
+                    .WithCustomId($"ev_author_select:{guildId}:{eventId}")
+                    .WithPlaceholder("Кого назначить автором события…")
+                    .WithMinValues(1)
+                    .WithMaxValues(1);
+                foreach (var u in candidates)
+                {
+                    var label = u.DisplayName.Length > 100 ? u.DisplayName[..97] + "…" : u.DisplayName;
+                    menu.AddOption(label, u.Id.ToString());
+                }
+
+                var components = new ComponentBuilder().WithSelectMenu(menu).Build();
+                await component.FollowupAsync(
+                    "Выбери мастера, которого показать автором события:",
+                    components: components,
+                    ephemeral: true);
+            }
+            catch (Exception ex)
+            {
+                var gKey = parts.Length > 1 ? parts[1] : "?";
+                var eKey = parts.Length > 2 ? parts[2] : "?";
+                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] swap handler error guild={gKey} event={eKey}: {ex.Message}");
+            }
+            finally
+            {
+                var gKey = parts.Length > 1 ? parts[1] : "?";
+                var eKey = parts.Length > 2 ? parts[2] : "?";
+                if (sw.Elapsed.TotalMilliseconds > 2000)
+                    BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] swap handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms guild={gKey} event={eKey}");
+            }
+        }
+
+        /// <summary>Удаляет кнопки смены автора под анонсом (подтверждение «Готово»/авто).</summary>
+        private async Task HandleEventAuthorDoneButtonAsync(SocketMessageComponent component, string[] parts)
+        {
+            var sw = Stopwatch.StartNew();
+            // 🩹 hang-fix: defer с таймаутом/ретраями; после defer — только Followup.
+            if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_done"))
+                return;
+            try
+            {
+                // Формат: ev_author_done:{guildId}:{eventId}
+                if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
+                {
+                    await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+                    return;
+                }
+
+                var user = component.User as SocketGuildUser;
+                if (!EvAuthorCanManage(user, guildId))
+                {
+                    await component.FollowupAsync("Подтвердить смену автора могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+                    return;
+                }
+
+                await EvAuthorRemoveButtonsAsync(guildId, eventId);
+                // Без ephemeral-тоста: подтверждение видно по исчезновению кнопок и обновлённому мастеру в анонсе.
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] done handler error: {ex.Message}");
+            }
+            finally
+            {
+                if (sw.Elapsed.TotalMilliseconds > 2000)
+                    BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] done handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms");
+            }
+        }
+
+        private async Task EvAuthorRemoveButtonsAsync(ulong guildId, ulong eventId)
+        {
+            CancelEvAuthorConfirmTimer(guildId, eventId);
+
+            try
+            {
+                if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry
+                    || entry.AnnounceChannelId == 0 || entry.AnnounceMessageId == 0)
+                    return;
+
+                var guild = _client!.GetGuild(guildId);
+                var ch = guild?.GetTextChannel(entry.AnnounceChannelId);
+                if (ch == null) return;
+                var msg = await ch.GetMessageAsync(entry.AnnounceMessageId, options: new RequestOptions { Timeout = 5000 }) as IUserMessage;
+                if (msg == null) return;
+
+                await msg.ModifyAsync(m => m.Components = null, new RequestOptions { Timeout = 5000 });
+                BotLogger.Info(LogCategory.Discord, $"[EvAuthor] buttons removed guild={guildId} event={eventId}");
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] remove buttons error guild={guildId} event={eventId}: {ex.Message}");
+            }
+        }
+
+        private async Task HandleEventAuthorSelectAsync(SocketMessageComponent component)
+        {
+            // 🩹 hang-fix: defer первым действием (type 6, таймаут/ретраи), далее все ответы —
+            // Followup/ModifyOriginal. @original после defer = сообщение с меню, поэтому
+            // замена меню подтверждением через ModifyOriginalResponseAsync сохраняется.
+            var sw = Stopwatch.StartNew();
+            if (!await Common.ComponentPreDefer.TryDeferAsync(component, "ev_author_select"))
+                return;
+            try
+            {
+                // Формат: ev_author_select:{guildId}:{eventId}
+                var parts = component.Data.CustomId.Split(':');
+                if (parts.Length < 3 || !ulong.TryParse(parts[1], out var guildId) || !ulong.TryParse(parts[2], out var eventId))
+                {
+                    await component.FollowupAsync("Некорректный идентификатор события.", ephemeral: true);
+                    return;
+                }
+
+                var user = component.User as SocketGuildUser;
+                if (!EvAuthorCanManage(user, guildId))
+                {
+                    await component.FollowupAsync("Менять автора события могут только администраторы, суперюзеры и мастера.", ephemeral: true);
+                    return;
+                }
+
+                var selectedRaw = component.Data.Values?.FirstOrDefault();
+                if (!ulong.TryParse(selectedRaw, out var newCreatorId) || newCreatorId == 0)
+                {
+                    await component.FollowupAsync("Не удалось определить выбранного мастера.", ephemeral: true);
+                    return;
+                }
+
+                if (_eventAnnouncementStore?.TryGet(guildId, eventId) is not { } entry)
+                {
+                    await component.FollowupAsync("Анонс события не найден — смена невозможна.", ephemeral: true);
+                    return;
+                }
+
+                var guild = _client!.GetGuild(guildId);
+                var newUser = guild?.GetUser(newCreatorId);
+                var newUserName = newUser?.DisplayName ?? newUser?.Username ?? $"user {newCreatorId}";
+
+                // 1) Стор: override автора (переживает рестарт).
+                entry.EvCreatorOverrideId = newCreatorId;
+                try { _eventAnnouncementStore.UpdateEntry(entry); }
+                catch (Exception ex)
+                {
+                    BotLogger.Error(LogCategory.Discord, $"[EvAuthor] store update error guild={guildId} event={eventId}: {ex.Message}");
+                }
+
+                // 2) Перезарисовка поля «👤 Создал» во всех поверхностях анонса:
+                //    канал + DM + Telegram (если есть).
+                try
+                {
+                    if (_eventAuthorSwap != null)
+                        await _eventAuthorSwap.ApplyMasterSwapAsync(entry, newCreatorId);
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Error(LogCategory.Discord, $"[EvAuthor] surfaces re-render error guild={guildId} event={eventId}: {ex.Message}");
+                }
+
+                // 3) Уведомление + автоудаление кнопок через 60 секунд.
+                ScheduleEvAuthorAutoRemoveTimer(guildId, eventId);
+
+                var cancelHint = newUser != null
+                    ? $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)} ({newUserName})."
+                    : $"Имя мастера изменено: теперь автор события — {MentionUtils.MentionUser(newCreatorId)}.";
+                cancelHint += "\nЕсли всё верно — нажми **Готово**, либо кнопки уберутся автоматически через минуту.";
+                try
+                {
+                    await component.ModifyOriginalResponseAsync(msg =>
+                    {
+                        msg.Content = cancelHint;
+                        msg.Components = new ComponentBuilder().Build();
+                    }, new RequestOptions { Timeout = 5000 });
+                }
+                catch (Exception ex)
+                {
+                    BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] edit menu failed (fallback followup): {ex.Message}");
+                    try
+                    {
+                        await component.FollowupAsync(cancelHint, ephemeral: true);
+                    }
+                    catch (Exception fex)
+                    {
+                        BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] followup confirm failed: {fex.Message}");
+                    }
+                }
+                BotLogger.Info(LogCategory.Discord, $"[EvAuthor] author swapped guild={guildId} event={eventId} newCreator={newCreatorId} by={component.User.Id}");
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Error(LogCategory.Discord, $"[EvAuthor] select handler error: {ex.Message}");
+            }
+            finally
+            {
+                sw.Stop();
+                if (sw.Elapsed.TotalMilliseconds > 2000)
+                    BotLogger.Warn(LogCategory.Discord, $"[EvAuthor] select handler SLOW took={sw.Elapsed.TotalMilliseconds:F0}ms user={component.User?.Id}");
+            }
+        }
+
+        private static void CancelEvAuthorConfirmTimer(ulong guildId, ulong eventId)
+        {
+            lock (_evAuthorConfirmTimers)
+            {
+                var key = $"{guildId}:{eventId}";
+                if (_evAuthorConfirmTimers.Remove(key, out var cts))
+                {
+                    try { cts.Cancel(); } catch { }
+                    cts.Dispose();
+                }
+            }
+        }
+
+        private async Task<bool> TryHandleEventNotifyDirectMessageAsync(SocketUserMessage message)
+        {
+            return await TryHandleEventNotifyDirectMessageCoreAsync(message);
+        }
+        private async Task<bool> TryHandleEventNotifyDirectMessageCoreAsync(SocketUserMessage message)
+        {
+            var text = (message.Content ?? string.Empty).Trim();
+            if (text.Length == 0)
+            return false;
+
+            // Нормализуем пробелы и приводим к нижнему регистру
+            var normalized = Regex.Replace(text, "\\s+", " ").Trim().ToLowerInvariant();
+            var userId = message.Author.Id;
+
+            if (_eventNotifications == null)
+            return false;
+
+            if (normalized is "стоп" or "хватит" or "stop")
+            {
+            _eventNotifications.Pause(userId);
+            await message.AddReactionAsync(new Emoji("✅"));
+            var saved = await message.Channel.SendMessageAsync("[Сохранено] Отключил личные уведомления о новых событиях. Чтобы включить обратно — напиши мне «хочу» или подпишись заново через /event_notify subscribe на сервере.");
+            ScheduleDmNoticeAutoDeleteAsync(saved, 30);
+            return true;
+            }
+
+            if (normalized is "хочу" or "включи" or "start")
+            {
+            _eventNotifications.Unpause(userId);
+            await message.AddReactionAsync(new Emoji("✅"));
+            var saved = await message.Channel.SendMessageAsync("[Сохранено] Личные уведомления снова включены (если ты был подписан на сервере). Проверить/подписаться: /event_notify status или /event_notify subscribe в нужном сервере.");
+            ScheduleDmNoticeAutoDeleteAsync(saved, 30);
+            return true;
+            }
+
+            if (normalized is "статус" or "status")
+            {
+            var paused = _eventNotifications.IsPaused(userId);
+            await message.AddReactionAsync(new Emoji("✅"));
+            var saved = await message.Channel.SendMessageAsync(paused
+            ? "[Статус] Сейчас личные уведомления поставлены на паузу. Чтобы вернуть — напиши «хочу»."
+            : "[Статус] Сейчас личные уведомления не на паузе. Подписка на конкретный сервер проверяется командой /event_notify status на сервере.");
+            ScheduleDmNoticeAutoDeleteAsync(saved, 30);
+            return true;
+            }
+
+            if (normalized is "подписка" or "subscribe" or "отписка" or "unsubscribe")
+            {
+            await message.Channel.SendMessageAsync("Подписка/отписка делается на конкретном сервере: используй /event_notify subscribe или /event_notify unsubscribe в нужном сервере.");
+            return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Локальный автоудалитель DM-уведомлений: через delaySeconds тихо
+        /// удаляет сообщение, все сбои глотаются.
+        /// </summary>
+        private static void ScheduleDmNoticeAutoDeleteAsync(IUserMessage message, int delaySeconds)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+                    await message.DeleteAsync();
+                }
+                catch { /* сообщение уже удалено / нет доступа — не критично */ }
+            });
+        }
         private bool CanUseSuperUserActions(SocketGuildUser? user, ulong guildId)
         {
             if (user == null)
@@ -12275,7 +7912,7 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("/settings action:reload — перечитать настройки всех серверов из serverconfigs.json.");
         sb.AppendLine();
         sb.AppendLine("Передача значений:");
-                        sb.AppendLine("- Для каналов (moderation_channel, welcome_channel, general_rg_channel, roll_channel, vtm_roll_channel, vtm_sheet_channel, stats_channel, record_channel)");
+                        sb.AppendLine("- Для каналов (moderation_channel, welcome_channel, general_rg_channel, roll_channel, stats_channel, record_channel)");
                         sb.AppendLine("  используйте либо параметр channel (выбор канала из списка), либо value с ID или названием канала.");
         sb.AppendLine("  Если указаны оба, приоритет у channel.");
                         sb.AppendLine("- Для ролей (default_role, master_role, super_user_role) указывайте ID роли или её название в value.");
@@ -12292,7 +7929,6 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine("/settings action:set key:moderation_channel channel:#модерация");
         sb.AppendLine("/settings action:set key:moderation_channel value:123456789012345678");
         sb.AppendLine("/settings action:set key:default_role value:@Игрок");
-        sb.AppendLine("/settings action:set key:vtm_sheet_channel value:112233445566778899");
         sb.AppendLine("/settings action:set key:master_role value:Мастер НРИ");
         sb.AppendLine("/settings action:set key:swear_filter toggle:true");
         sb.AppendLine("/settings action:set key:swear_words value:слово1,слово2,слово3");
@@ -12322,8 +7958,6 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         sb.AppendLine($"moderation_channel: {sconfig.ModerateChannelID}");
         sb.AppendLine($"welcome_channel: {sconfig.WelcomeChannelID}");
         sb.AppendLine($"roll_channel: {sconfig.RollChannelID}");
-        sb.AppendLine($"vtm_roll_channel: {sconfig.VtMRollChannelID}");
-        sb.AppendLine($"vtm_sheet_channel: {sconfig.VtMSheetChannelID}");
         sb.AppendLine($"stats_channel: {sconfig.StatsChannelID}");
         sb.AppendLine($"record_channel: {sconfig.RecordChannelID}");
         sb.AppendLine($"general_rg_channel: {sconfig.GeneralRGChannelID}");
@@ -12366,8 +8000,6 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
         "moderation_channel" => sconfig.ModerateChannelID.ToString(),
         "welcome_channel" => sconfig.WelcomeChannelID.ToString(),
         "roll_channel" => sconfig.RollChannelID.ToString(),
-        "vtm_roll_channel" => sconfig.VtMRollChannelID.ToString(),
-        "vtm_sheet_channel" => sconfig.VtMSheetChannelID.ToString(),
         "stats_channel" => sconfig.StatsChannelID.ToString(),
         "record_channel" => sconfig.RecordChannelID.ToString(),
         "welcome_message" => sconfig.WelcomeMessage ?? "",
@@ -12407,8 +8039,6 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                         {
                             case "moderation_channel":
                             case "roll_channel":
-                            case "vtm_roll_channel":
-                            case "vtm_sheet_channel":
                             case "stats_channel":
                             case "welcome_channel":
                             case "general_rg_channel":
@@ -12435,12 +8065,6 @@ private async Task EventNotifyCommand(SocketSlashCommand command)
                                             break;
                                         case "roll_channel":
                                             sconfig.RollChannelID = id.Value;
-                                            break;
-                                        case "vtm_roll_channel":
-                                            sconfig.VtMRollChannelID = id.Value;
-                                            break;
-                                        case "vtm_sheet_channel":
-                                            sconfig.VtMSheetChannelID = id.Value;
                                             break;
                                         case "stats_channel":
                                             sconfig.StatsChannelID = id.Value;
@@ -13036,15 +8660,6 @@ private Task LogStartup(string message)
         private async Task LogInfo(string infoMessage)
             => await BotLogger.InfoAsync(LogCategory.Discord, infoMessage).ConfigureAwait(false);
 
-        // Временная функция бета-теста VtM-модуля (см. RPBot/VtM/BetaTesterFlow.cs).
-        // Подписка: см. SetupDiscordEvents. УДАЛИТЬ после завершения беты.
-        private Task BetaOnUserJoined(SocketGuildUser user)
-            => RPBot.VtM.BetaTesterFlow.HandleUserJoinedAsync(user);
-
-        // Запускается на присвоение роли «Тестировщик»: и авто-выдача ботом при входе,
-        // и ручная выдача ST — перезаход на сервер для получения заданий не нужен.
-        private Task BetaOnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> before, SocketGuildUser after)
-            => RPBot.VtM.BetaTesterFlow.HandleRolesGrantedAsync(before, after);
 
         private async Task UserJoined(SocketGuildUser user)
         {

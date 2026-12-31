@@ -631,8 +631,6 @@ namespace RPBot
         AddCommandOutput($"Приветственный канал: {selectedGuild.GetTextChannel(cfg.WelcomeChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Основной РГ-канал: {selectedGuild.GetTextChannel(cfg.GeneralRGChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал бросков: {selectedGuild.GetTextChannel(cfg.RollChannelID)?.Name ?? "не задан"}");
-        AddCommandOutput($"Канал VtM-бросков: {selectedGuild.GetTextChannel(cfg.VtMRollChannelID)?.Name ?? "не задан"}");
-        AddCommandOutput($"Канал VtM-листов: {selectedGuild.GetTextChannel(cfg.VtMSheetChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал статистики: {selectedGuild.GetTextChannel(cfg.StatsChannelID)?.Name ?? "не задан"}");
         AddCommandOutput($"Канал записей: {selectedGuild.GetTextChannel(cfg.RecordChannelID)?.Name ?? "не задан"}");
                                 // ✅ pred-parallelization: помечено как "(deprecated)" — единого event-канала больше нет,
@@ -665,8 +663,6 @@ namespace RPBot
     ("welcome_channel", "Приветственный канал"),
         ("general_rg_channel", "Основной РГ-канал"),
         ("roll_channel", "Канал бросков"),
-        ("vtm_roll_channel", "Канал VtM-бросков"),
-    ("vtm_sheet_channel", "Канал VtM-листов"),
         ("stats_channel", "Канал статистики"),
         ("record_channel", "Канал записей"),
         ("event_voice_channel", "Event-голосовой канал"),
@@ -699,8 +695,6 @@ namespace RPBot
         "welcome_channel" => cfg.WelcomeChannelID.ToString(),
         "general_rg_channel" => cfg.GeneralRGChannelID.ToString(),
         "roll_channel" => cfg.RollChannelID.ToString(),
-                        "vtm_roll_channel" => cfg.VtMRollChannelID.ToString(),
-                        "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
         "stats_channel" => cfg.StatsChannelID.ToString(),
         "record_channel" => cfg.RecordChannelID.ToString(),
         #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, no-op
@@ -1520,8 +1514,6 @@ namespace RPBot
                 "moderation_channel",
                 "record_channel",
                 "roll_channel",
-                "vtm_roll_channel",
-                "vtm_sheet_channel",
                 "stats_channel",
                 "swear_filter",
                 "swear_words",
@@ -1832,8 +1824,6 @@ namespace RPBot
                                             AddCommandOutput($"welcome_channel: {cfg.WelcomeChannelID}");
                                             AddCommandOutput($"general_rg_channel: {cfg.GeneralRGChannelID}");
                                             AddCommandOutput($"roll_channel: {cfg.RollChannelID}");
-                                            AddCommandOutput($"vtm_roll_channel: {cfg.VtMRollChannelID}");
-                                            AddCommandOutput($"vtm_sheet_channel: {cfg.VtMSheetChannelID}");
                                             AddCommandOutput($"stats_channel: {cfg.StatsChannelID}");
                                             AddCommandOutput($"record_channel: {cfg.RecordChannelID}");
                                             #pragma warning disable CS0618
@@ -1878,8 +1868,6 @@ namespace RPBot
                                             "welcome_channel" => cfg.WelcomeChannelID.ToString(),
                                             "general_rg_channel" => cfg.GeneralRGChannelID.ToString(),
                                             "roll_channel" => cfg.RollChannelID.ToString(),
-                        "vtm_roll_channel" => cfg.VtMRollChannelID.ToString(),
-                        "vtm_sheet_channel" => cfg.VtMSheetChannelID.ToString(),
                                             "stats_channel" => cfg.StatsChannelID.ToString(),
                                             "record_channel" => cfg.RecordChannelID.ToString(),
                                             #pragma warning disable CS0618 // ✅ pred-parallelization: deprecated, no-op

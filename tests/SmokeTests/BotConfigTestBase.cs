@@ -49,7 +49,6 @@ public abstract class IsolatedDataTestBase : IDisposable
         Directory.CreateDirectory(_tmp);
         Environment.SetEnvironmentVariable(BotConfig.DataRootEnvVar, _tmp);
         BotConfig.ResetForTests();
-        HelpCatalogCacheReset.ResetAll();
     }
 
     public virtual void Dispose()
@@ -57,7 +56,6 @@ public abstract class IsolatedDataTestBase : IDisposable
         try { Directory.Delete(_tmp, recursive: true); } catch { /* ignore */ }
         Environment.SetEnvironmentVariable(BotConfig.DataRootEnvVar, _previousDataDir);
         BotConfig.ResetForTests();
-        HelpCatalogCacheReset.ResetAll();
     }
 
     protected string TempDir => _tmp;
