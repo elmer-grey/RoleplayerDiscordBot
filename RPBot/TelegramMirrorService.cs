@@ -305,12 +305,15 @@ namespace RPBot
                 // Апдейты посторонних типов (my_chat_member, edited_message и пр.)
                 // ОБЯЗАТЕЛЬНО подтверждаем смещением offset'а: иначе Telegram возвращает
                 // их каждый тик, long-poll отвечает мгновенно и цикл разгоняется до
-                // десятков опросов в секунду. Без лога: это штатный случай, а тикать
-                // он может раз в 30-90 секунд — в лог попадал чистый шум.
+                // десятков опросов в секунду. Тихий сдвиг при НЕпустом батче теперь
+                // виден: если апдейты приходили, а постов среди них не было — INFO.
                 // Обработанные private-сообщения визарда попадают сюда же — offset по
                 // ним уже сдвинут (allMaxUpdateId включает их update_id).
                 if (allMaxUpdateId >= 0)
                 {
+                    if (privateMessages.Count == 0 && callbackQueries.Count == 0)
+                        BotLogger.Info(LogCategory.Tg,
+                            $"[tg_mirror] poll: {json.Split("\"update_id\"").Length - 1} апдейтов, постов=0 (не channel_post/не распознано) — офсет сдвинут до {allMaxUpdateId + 1}");
                     _offsetsByToken[token] = allMaxUpdateId + 1;
                     SaveOffsets();
                 }
@@ -1091,6 +1094,11 @@ namespace RPBot
                     if (updIdVal > maxUpdateId) maxUpdateId = updIdVal;
                 }
 
+                // Диагностика потери постов (проблема 2027-01-01: channel_post не дошёл
+                // ни до отправки, ни до INFO-дропа «все от бота» — апдейты съедались
+                // тихо). Показываем ТИП каждого не-зеркального апдейта, чтобы видеть,
+                // что реально приходит от Telegram в тишине: message в не-private чате
+                // (связанная группа обсуждений канала) или channel_post чужого чата.
                 // Апдейты визарда: "message" в private-чате.
                 if (update.TryGetProperty("message", out var msgEl)
                     && msgEl.ValueKind == JsonValueKind.Object
@@ -1118,6 +1126,19 @@ namespace RPBot
                     if (msgEl.TryGetProperty("photo", out var pmPhoto) && pmPhoto.ValueKind == JsonValueKind.Array)
                         pm.PhotoFileId = ExtractLargestPhotoFileId(pmPhoto);
                     privateMessages.Add(pm);
+                    continue;
+                }
+                // message есть, но НЕ private (группа обсуждений, чужая группа и т.п.)
+                if (update.TryGetProperty("message", out var nonPrivEl)
+                    && nonPrivEl.ValueKind == JsonValueKind.Object
+                    && nonPrivEl.TryGetProperty("chat", out var nonPrivChat))
+                {
+                    var nonPrivChatIdStr = nonPrivChat.TryGetProperty("id", out var npcId) ? npcId.ToString() : "?";
+                    var chatType2 = nonPrivChat.TryGetProperty("type", out var npcType) ? npcType.GetString() : "?";
+                    var midStr = nonPrivEl.TryGetProperty("message_id", out var npmId) ? npmId.ToString() : "?";
+                    var hasText = nonPrivEl.TryGetProperty("text", out _);
+                    BotLogger.Info(LogCategory.Tg,
+                        $"[tg_mirror] poll: апдейт upd={updIdVal} типа message (НЕ private) chat={nonPrivChatIdStr} type={chatType2} msg={midStr} text={hasText} — зеркалом не обрабатывается");
                     continue;
                 }
 
@@ -1155,19 +1176,38 @@ namespace RPBot
                 {
                     isEdit = true; // правка поста канала
                 }
-                else continue;
+                else
+                {
+                    // Ни channel_post, ни message, ни callback — прочий тип апдейта.
+                    // Логируем, чтобы тихий съеденный апдейт был виден (см. выше).
+                    var kinds = string.Join(",", update.EnumerateObject().Select(p => p.Name));
+                    BotLogger.Info(LogCategory.Tg,
+                        $"[tg_mirror] poll: апдейт upd={updIdVal} прочего типа [{kinds}] — зеркалом не обрабатывается");
+                    continue;
+                }
 
                 var post = new TgChannelPost { IsEdit = isEdit };
                 if (updIdRead) post.UpdateId = updIdVal;
                 if (postEl.TryGetProperty("message_id", out var mid)) post.MessageId = mid.GetInt32();
                 if (postEl.TryGetProperty("chat", out var chat) && chat.TryGetProperty("id", out var chatId))
                     post.ChatId = chatId.GetInt64();
+                else
+                    BotLogger.Info(LogCategory.Tg,
+                        $"[tg_mirror] poll: {(isEdit ? "правка" : "пост")} tg_msg={post.MessageId} БЕЗ chat.id — не сматчится с целью зеркала");
                 if (postEl.TryGetProperty("date", out var dateEl) && dateEl.ValueKind == JsonValueKind.Number)
                     post.DateUnix = dateEl.GetInt64();
                 if (postEl.TryGetProperty("from", out var from))
                 {
                     if (from.TryGetProperty("id", out var fromId)) post.AuthorId = fromId.GetInt64();
                     if (from.TryGetProperty("is_bot", out var fromBot)) post.AuthorIsBot = fromBot.GetBoolean();
+                }
+                else
+                {
+                    // Канальные посты бывают без from (анонимно от имени канала). Диагностика
+                    // 2027-01-01: пост «как от бота» с is_bot=true дропается фильтром автора —
+                    // оставляем маркер, чтобы такой случай был виден в логе.
+                    BotLogger.Info(LogCategory.Tg,
+                        $"[tg_mirror] poll: {(isEdit ? "правка" : "пост")} tg_msg={post.MessageId} БЕЗ from (анонимно от канала) author=0 isBot=false");
                 }
                 if (postEl.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String)
                     post.Text = textEl.GetString() ?? "";
